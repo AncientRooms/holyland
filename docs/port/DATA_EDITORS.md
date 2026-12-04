@@ -1,6 +1,6 @@
 # Developer data editors
 
-Open the Developer settings with backtick or F1 after loading a map. These sections edit
+Open the Developer settings with backtick or Shift+F1 after loading a map. These sections edit
 the live game data on the game thread:
 
 | Section | Records | Data |

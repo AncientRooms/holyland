@@ -7,7 +7,7 @@ Each record contains 0x450 bytes; the transfer includes unknown fields and is tr
 the existing character preset controls. Changes affect loaded parameters in memory, not
 the disc. Reload the map to let newly spawned characters use the changed parameters.
 
-Open the Developer overlay (backtick or F1), then expand **Character Editor** while a map is loaded.
+Open the Developer overlay (backtick or Shift+F1), then expand **Character Editor** while a map is loaded.
 Choose a `chr.prm` record number from 0 to 255. The named fields edit the loaded character
 parameters in memory. The advanced byte editor accepts a decimal offset from 0 to 1103
 (`0x44F`) and a byte value from 0 to 255. Use the raw editor only when the offset's meaning

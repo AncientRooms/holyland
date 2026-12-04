@@ -19,6 +19,7 @@ PortOptions port_options; /* no pad script */
 #define PAD_L1 0x0400
 #define PAD_R1 0x0800
 #define PAD_TRIANGLE 0x1000
+#define PAD_SQUARE 0x8000
 
 /* Input_SetDefaultControls */
 static const MoveButtons defaults = {PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_L1, PAD_R1, PAD_R2, PAD_L2};
@@ -121,22 +122,44 @@ static void test_ladder(void) {
           twin_stick_ladder_held(twin_stick_held(wa, wa, centred, defaults), wa, centred, defaults) == (PAD_UP | PAD_L1));
 }
 
+/* Issue #267: Attack on R2 and Magic on L2 (the game's Key Config). Input_ReadPort makes R2 of the right
+   stick pushed up and L2 of it down; with twin-stick on, those must not attack or cast. */
+static void test_stick_actions(void) {
+    const unsigned short actions = PAD_R2 | PAD_L2 | PAD_SQUARE; /* attack, magic, and something else */
+    const unsigned short dpad_actions = PAD_UP;                 /* attack moved to the d-pad's up */
+
+    check("stick up's R2 (pressed, not on the pad) is dropped", twin_stick_without_actions(PAD_R2, 0, actions) == 0);
+    check("stick down's L2 is dropped", twin_stick_without_actions(PAD_L2, 0, actions) == 0);
+    check("the real R2 still attacks", twin_stick_without_actions(PAD_R2, PAD_R2, actions) == PAD_R2);
+    check("the real R2 with the stick up still attacks",
+          twin_stick_without_actions(PAD_R2 | PAD_L2, PAD_R2, actions) == PAD_R2);
+    check("a real Square kept beside the stick's R2",
+          twin_stick_without_actions(PAD_R2 | PAD_SQUARE, PAD_SQUARE, actions) == PAD_SQUARE);
+    check("stick buttons bound to no action are kept (the menus' and twin_stick_held's)",
+          twin_stick_without_actions(PAD_R2 | PAD_UP, 0, PAD_SQUARE) == (PAD_R2 | PAD_UP));
+    check("the left stick's d-pad up dropped when attack is on the d-pad's up",
+          twin_stick_without_actions(PAD_UP | PAD_LEFT, 0, dpad_actions) == PAD_LEFT);
+    check("only the sticks' buttons can be dropped (Square is not one)",
+          twin_stick_without_actions(PAD_SQUARE, 0, actions) == PAD_SQUARE);
+}
+
 /* Instant WASD acceleration: the keys as before, the left stick at full throw and no buttons */
 static void test_instant(void) {
     int axis[4] = {0x80, 0x80, 0x80, 0x80};
     unsigned short held;
 
-    check("instant WASD acceleration off by default", !port_walk_keys_instant_setting() && !port_walk_keys_instant());
+    check("eased by default (the PS2's)", !port_walk_keys_instant_setting());
     port_walk_keys_set_instant(1);
-    check("on when set on", port_walk_keys_instant());
+    check("instant in live play", port_walk_keys_instant());
+    port_walk_keys_set_instant(0);
+    check("setting off: eased in live play", !port_walk_keys_instant());
+    port_walk_keys_set_instant(1);
     port_options.input = "script.pad";
     check("not while a pad script plays", !port_walk_keys_instant());
     port_options.input = NULL;
     port_options.record_input = "record.pad";
     check("not while one is recorded", !port_walk_keys_instant());
     port_options.record_input = NULL;
-    port_walk_keys_set_instant(0);
-    check("off when set off", !port_walk_keys_instant());
 
     held = walk_keys_read(WALK_KEY_FORWARD, 1, defaults, 1, axis);
     check("instant W: the left stick full up, no buttons, the right stick untouched",
@@ -154,6 +177,7 @@ int main(void) {
     test_instant();
     test_twin_stick();
     test_ladder();
+    test_stick_actions();
     printf("%d of %d checks passed\n", checked - failed, checked);
     return failed != 0;
 }

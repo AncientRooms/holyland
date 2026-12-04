@@ -1,7 +1,7 @@
 diff --git a/src/game/player/attack.c b/src/game/player/attack.c
 --- a/src/game/player/attack.c
 +++ b/src/game/player/attack.c
-@@ -4,8 +4,15 @@
+@@ -4,8 +4,18 @@
  #include "player/player.h"
  #include "core/game.h"
  #include "player/magic_ladder.h"
@@ -14,10 +14,13 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
++/* PC: an enemy's wind-up committed by its strike (game/attack_tracking.h) */
++void AttackTracking_NoteHit(Entity *owner, float half_arc, float reach);
++void AttackTracking_NoteShot(Entity *owner);
  
  #define IS_PLAYER(owner) ((owner) == (Entity *)&player_state)
  #define LARGER(first, second) ((first) < (second) ? (second) : (first))
-@@ -24,7 +31,7 @@
+@@ -24,7 +34,7 @@
      if (strength - whole > 0.001f) { \
          (dest) = whole + 1; \
      }
@@ -26,7 +29,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
  
  s32 Attack_RunSphere(Unk1B1470Request *, Unk1B1470Extra *);
  int func_001B1B80(void);
-@@ -33,10 +40,9 @@
+@@ -33,10 +43,9 @@
  void Attack_HitPlayer(Unk1B1470Request *, Unk1B1470Extra *);
  void Attack_HitEntity(Unk1B1470Request *, Unk1B1470Extra *, Entity *, f32);
  void Attack_HitMapObject(Unk1B1470Request *, Unk1B1470Extra *, MapObject *);
@@ -38,7 +41,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
  void Vector_Scale(float *, float *, float);
  void Vector_Subtract(void *, void *, void *);
  void Vector_Copy(void *, void *);
-@@ -53,9 +59,6 @@
+@@ -53,9 +62,6 @@
  void Player_TakeDamage(int);
  void Player_KnockBackFromHit(void *, int);
  void Player_TiltViewFromHit(int);
@@ -48,7 +51,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
  int Attack_StrengthDamage(int, int, int, int);
  void Attack_RollEntityAilments(Entity *, EntityParamsUnk240PartUnk12 *);
  void Attack_WearWeapon(int, int);
-@@ -70,7 +73,6 @@
+@@ -70,7 +76,6 @@
  int File_Open(char *, int, int);
  int File_Read(int, void *, int);
  int File_Close(int);
@@ -56,7 +59,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
  s32 Attack_Run(Unk1B1470Request *, Unk1B1470Extra *);
  
  // match: declared without a size, so it is not addressed through $gp
-@@ -89,15 +91,15 @@
+@@ -89,15 +94,15 @@
  extern GameStatus game_status;
  extern Entity entity_pool[][0x80];
  extern u32 frame_counter;
@@ -75,7 +78,17 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
  extern char magic_param_path[];
  
  int Attack_TestMapModel(ModelInstance *, void *, f32);
-@@ -220,7 +222,7 @@
+@@ -113,6 +118,9 @@
+ /* Runs an attack request against the world, by the request's shape (0 to 3). Only shapes
+    0 and 3 do anything. */
+ s32 Attack_Run(Unk1B1470Request *request, Unk1B1470Extra *extra) {
++    if (request->target_mask & 1) {
++        AttackTracking_NoteHit(request->owner, request->half_angle, request->radius); /* PC (game/attack_tracking.h) */
++    }
+     COLLISION_RESULT->floor_material = 6;
+     switch ((u8)((Unk1B1470RequestWord *)request)->flags & 3) {
+     case 0:
+@@ -220,7 +228,7 @@
                      if (!(body->unk00.flags & ENTITY_BODY_USED)) {
                          continue;
                      }
@@ -84,7 +97,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
                      if (!(body->unk00.flags & ENTITY_BODY_ROUND)) {
                          Collision_SphereCylinder(point, request, body->radius * scale, body->height * ENTITY_MODEL(entity)->scale_y,
                                        request->radius);
-@@ -235,7 +237,7 @@
+@@ -235,7 +243,7 @@
              }
          }
      }
@@ -93,7 +106,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
          kind = 0;
      } else if (request->target_mask & 8) {
          kind = 1;
-@@ -265,10 +267,9 @@
+@@ -265,10 +273,9 @@
                      request->position[2] < record->lowest[2] - reach || record->highest[2] + reach < request->position[2]) {
                      continue;
                  }
@@ -106,7 +119,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
                      switch (result) {
                      case 1:
                          result = 8;
-@@ -381,7 +382,7 @@
+@@ -381,7 +388,7 @@
                      if (!(body->unk00.flags & ENTITY_BODY_USED)) {
                          continue;
                      }
@@ -115,7 +128,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
                      if (!(body->unk00.flags & ENTITY_BODY_ROUND)) {
                          if (IS_PLAYER(request->owner)) {
                              Collision_CylinderArcPitch(point, request, body->radius * width_scale, body->height * ENTITY_MODEL(entity)->scale_y,
-@@ -456,6 +457,26 @@
+@@ -456,6 +463,26 @@
      return 0;
  }
  
@@ -142,7 +155,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
  /* Tests a hit's sphere against four of a map model's strip lists (0, 1, 2 and 5). When it
     touches a triangle the result is left in the scratchpad and the list's number returned. */
  int Attack_TestMapModel(ModelInstance *model, void *request, f32 reach) {
-@@ -475,69 +496,35 @@
+@@ -475,69 +502,35 @@
      mesh = (CollisionMeshLists *)model->strips;
      COLLISION_RESULT->hit = 0;
      if (mesh == NULL) {
@@ -221,7 +234,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
                  if (COLLISION_RESULT->hit != 0) {
                      COLLISION_RESULT->floor_material = Collision_GetFloorMaterial(strip_point->material_first, strip_point->material_second, strip_point->material_third);
                      return lists.lists[list];
-@@ -547,6 +534,7 @@
+@@ -547,6 +540,7 @@
              strip = (CollisionStrip *)&strip_point[2];
          }
      }
@@ -229,7 +242,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
  }
  
  /* Attack_TestMapModel for strip lists 1 and 5 only: returns 1 when the sphere touches a triangle
-@@ -568,69 +556,35 @@
+@@ -568,69 +562,35 @@
      mesh = (CollisionMeshLists *)model->strips;
      COLLISION_RESULT->hit = 0;
      if (mesh == NULL) {
@@ -308,7 +321,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
                  if (COLLISION_RESULT->hit != 0) {
                      COLLISION_RESULT->floor_material = Collision_GetFloorMaterial(strip_point->material_first, strip_point->material_second, strip_point->material_third);
                      return 1;
-@@ -662,69 +616,35 @@
+@@ -662,69 +622,35 @@
      mesh = (CollisionMeshLists *)model->strips;
      COLLISION_RESULT->hit = 0;
      if (mesh == NULL) {
@@ -387,7 +400,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
                  if (COLLISION_RESULT->hit != 0) {
                      COLLISION_RESULT->floor_material = Collision_GetFloorMaterial(strip_point->material_first, strip_point->material_second, strip_point->material_third);
                      return 0;
-@@ -734,6 +654,7 @@
+@@ -734,6 +660,7 @@
              strip = (CollisionStrip *)&strip_point[2];
          }
      }
@@ -395,7 +408,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
  }
  
  /* A hit lands on the player: marks the attacking entity, works out the damage from the
-@@ -746,7 +667,7 @@
+@@ -746,7 +673,7 @@
      s32 percent;
      s32 damage;
  
@@ -404,7 +417,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
          if (extra->is_magic_shot == 0) {
              owner->flags |= ENTITY_FLAG_RAISE_ATTACK_WEIGHT;
          } else {
-@@ -913,7 +834,7 @@
+@@ -913,7 +840,7 @@
      }
  
      // match: the range test (not one of the entities) is always true for the player
@@ -413,7 +426,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
          entity->flags |= ENTITY_FLAG_HIT_BY_PLAYER;
      }
      if (extra->is_magic_shot == 1) {
-@@ -1018,11 +939,8 @@
+@@ -1018,11 +945,8 @@
              Player_BounceWeapon();
              return;
          }
@@ -427,7 +440,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
      }
  
      if (damage <= 0) {
-@@ -1210,12 +1128,12 @@
+@@ -1210,12 +1134,12 @@
  }
  
  /* An attack struck the map: the player's weapon wears and bounces off. */
@@ -442,7 +455,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
              }
          }
      }
-@@ -1252,7 +1170,7 @@
+@@ -1252,7 +1176,7 @@
              STORE_ROUNDED_UP(out->unk00[7], request->unk50.unk00[7] + (f32)extra->player_magic * request->unk50.unk00[7] / 50.0f + extra->worn_magic_bonus[4] / 50.0f);
              STORE_ROUNDED_UP(out->unk00[8], request->unk50.unk00[8] + (f32)extra->player_magic * request->unk50.unk00[8] / 50.0f + extra->worn_magic_bonus[5] / 50.0f);
          }
@@ -451,7 +464,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
          if (extra->is_magic_shot == 0) {
              *out = request->unk50;
          } else {
-@@ -1322,15 +1240,50 @@
+@@ -1322,15 +1246,50 @@
      PlayerItemDef *item;
      LevelRecord *rec;
      LevelDef *def;
@@ -504,7 +517,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
                  rec->level--;
                  if (rec->level < 0x33) {
                      rec->level = 0x32;
-@@ -1416,6 +1369,56 @@
+@@ -1416,6 +1375,56 @@
  void Attack_WearWornItem(int idx, int amount) {
      LevelRecord *rec = &worn_item_level_records[idx];
      LevelDef *def = &worn_name_defs[idx];
@@ -561,6 +574,14 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
  
      if (rec->level >= 0x33 && idx != ITEM_WORN_INDEX(ITEM_SHIELD_NONE) && idx != ITEM_WORN_INDEX(ITEM_HELM_NONE)
          && idx != ITEM_WORN_INDEX(ITEM_ARMOR_NONE) && idx != ITEM_WORN_INDEX(ITEM_GAUNTLET_NONE)
+@@ -1459,6 +1468,7 @@
+     if (entry->item_menu_magic != 0) {
+         return 0;
+     }
++    AttackTracking_NoteShot(entity); /* PC (game/attack_tracking.h) */
+     return Effect_Spawn(entry->effect_id, from, angles, entity, effect_id, shot);
+ }
+ 
 diff --git a/src/game/player/held_weapon.c b/src/game/player/held_weapon.c
 index 8bd1a9253937cf843f00ebfcaa6f78c2ed7306ce..b3ad5af997297de86f9ef76ba9191c46e8d5e66e 100644
 --- a/src/game/player/held_weapon.c
@@ -858,664 +879,67 @@ index 8bd1a9253937cf843f00ebfcaa6f78c2ed7306ce..b3ad5af997297de86f9ef76ba9191c46
          Packet_AddGsRegister(GS_REG_ZBUF_1, 0xA000118);
          Packet_EndGsRegisters();
 diff --git a/src/game/player/interact.c b/src/game/player/interact.c
-index 2dd7e3a28c7dcd32e01114557118f2cce488dc67..f3a7b71701d95f33976bd6dd22b5c52c845a3c9d 100644
 --- a/src/game/player/interact.c
 +++ b/src/game/player/interact.c
-@@ -1,317 +1,318 @@
--#include "core/game.h"
--#include "player/player.h"
--#include "map/map.h"
--#include "entity/entity.h"
--#include "map_object/map_object.h"
--#include "collision/collision.h"
--#include "math/vu0.h"
+@@ -5,21 +5,19 @@
+ #include "map_object/map_object.h"
+ #include "collision/collision.h"
+ #include "math/vu0.h"
 -
 -void sceVu0RotMatrixX(float *, float *, float);
 -void sceVu0RotMatrixY(float *, float *, float);
--int Timer_GetTicks(void);
--void Interact_UpdateViewRay(void);
--void Collision_CastRayAtMapLists(f32, void *, void *, s32);
--float Interact_GetDistanceWithin(float, float *, float *);
--void Collision_RayCylinder(f32, f32, f32, void *, void *, void *);
--void Collision_HitRayObj(MapObject *, f32 *, f32 *, f32);
--void sceVu0SubVector(void *, void *, void *);
--void sceVu0Normalize(float *, float *);
--float sceVu0InnerProduct(float *, float *);
--float sqrtf(float);
--int MapItem_IsPickable(void *);
--int ModelMotion_GetLastFrame(char *); // match: its u16 is halved as an int
--int Script_Start(int, int);
--int Script_IsRunning(int);
--int MapItem_StartPickup(ItemNode *);
--extern GameStatus game_status;
--extern PlayerState player_state;
--extern EventRunner view_ray_status;
--extern CameraState camera_state;
--extern f32 identity_matrix[16];
--extern MapSlot map_slots[2];
--extern MapObject map_slot_objects[][0x200];
--extern s32 map_object_counts[2];
--extern int current_map_slot;
--extern ItemNode *lying_items;
--extern ItemNode *pickup_item;
--extern f32 D_00446A08[];
--extern float D_00446A0C[];
--
--/* Keep last frame's view ray, then rebuild it: from the player's eyes (or the camera, in a cutscene) along the
--   direction looked in. */
--void Interact_UpdateViewRay(void) {
--    f32 rotation[16];
--    f32 pitch;
--    f32 heading;
--
--    Vector_Copy(view_ray_status.prev_view_origin, view_ray_status.view_origin);
--    Vector_Copy(view_ray_status.prev_view_direction, view_ray_status.view_direction);
--    view_ray_status.prev_view_distance = view_ray_status.view_distance;
--    if (game_status.camera_mode == 0) {
--        Vector_Copy(view_ray_status.view_origin, &player_state);
--        view_ray_status.view_origin[1] = view_ray_status.view_origin[1] - 220.0f + player_state.landing_dip_offset + camera_state.height_offset;
--        pitch = player_state.rotation.x - player_state.view_tilt_pitch;
--        if (pitch > 1.012291f) {
--            pitch = 1.012291f;
--        } else if (pitch < -1.012291f) {
--            pitch = -1.012291f;
--        }
--        heading = player_state.rotation.y;
--    } else {
--        Vector_Copy(view_ray_status.view_origin, &camera_state);
--        pitch = camera_state.pitch;
--        heading = camera_state.yaw;
--    }
--    view_ray_status.view_direction[2] = 1.0f;
--    view_ray_status.view_direction[0] = 0.0f;
--    view_ray_status.view_direction[1] = 0.0f;
--    view_ray_status.view_direction[3] = 0.0f;
--    sceVu0RotMatrixX(rotation, identity_matrix, pitch);
--    Vector_ApplyMatrix(view_ray_status.view_direction, rotation, view_ray_status.view_direction);
--    sceVu0RotMatrixY(rotation, identity_matrix, heading);
--    Vector_ApplyMatrix(view_ray_status.view_direction, rotation, view_ray_status.view_direction);
--}
--
--/* Finds what is in front of the player: how far the view reaches before a wall or a map object (unk40), and the
--   entity, map object or item near enough to act on. Then, when an event may start (GameStatus.bit1), starts the
--   script of whichever was found. */
--void Interact_FindTarget(void) {
--    f32 delta[4];
--    f32 unit[4];
--    f32 nearest;
--    f32 reach;
--    f32 distance;
--    Entity *entity;
--    MapObject *object;
--    MapObject *facing;
--    MapObject *used;
--    ItemNode *pickup;
--    Entity *user;
--    s32 item_map;
--    ItemNode *node;
--    MapItemDef *def;
--    s32 map;
--    s32 count;
--    s32 i;
--    s32 is_plain;
--    s32 frame;
--    s32 can_act;
--    f32 limit;
--    f32 turn;
--
--    Timer_GetTicks();
--    Interact_UpdateViewRay();
--    nearest = view_ray_status.target_distance = view_ray_status.view_distance = D_00446A08[0];
--    view_ray_status.facing_entity = NULL;
--    view_ray_status.current = NULL;
--    view_ray_status.facing_item = NULL;
--    Collision_CastRayAtMapLists(2000.0f, view_ray_status.view_origin, view_ray_status.view_direction, 7);
--    if (COLLISION_RESULT->hit != 0) {
--        view_ray_status.view_distance = COLLISION_RESULT->distance;
--        nearest = COLLISION_RESULT->distance;
--    }
--    for (entity = active_entities_head; entity != NULL; entity = entity->next) {
--        if ((entity->flags & (ENTITY_FLAG_LIVE | ENTITY_FLAG_DYING_MASK)) != 2) {
--            continue;
--        }
--        reach = entity->radius + 100.0f + 200.0f;
--        distance = Interact_GetDistanceWithin(reach, (float *)&player_state, (float *)&ENTITY_MODEL(entity)->position);
--        if (distance < nearest) {
--            nearest = distance;
--        }
--        if (view_ray_status.view_distance <= distance) {
--            continue;
--        }
--        if (view_ray_status.target_distance <= distance) {
--            continue;
--        }
--        Collision_RayCylinder(entity->radius, entity->height, reach, &ENTITY_MODEL(entity)->position, view_ray_status.view_origin,
--                      view_ray_status.view_direction);
--        if (COLLISION_RESULT->hit != 0) {
--            view_ray_status.target_distance = distance;
--            view_ray_status.facing_entity = entity;
--        }
--    }
--    for (map = 0; map < 2; map++) {
--        if (map_slots[map].loaded == 0) {
--            continue;
--        }
--        count = map_object_counts[map];
--        object = map_slot_objects[map];
--        for (i = 0; i < count; i++, object++) {
--            if (!(object->state_flags & MAP_OBJECT_IN_USE)) {
--                continue;
--            }
--            if (!(object->state_flags & 4)) {
--                continue;
--            }
--            reach = object->interact_radius + 200.0f < 2000.0f ? 2000.0f : object->interact_radius + 200.0f;
--            is_plain = object->source->collision_mesh_index == 0xFFFF && !(object->definition->kind == 1 || object->definition->kind == 2 ||
--                       object->definition->kind == 6 || object->definition->kind == 0x11);
--            if (is_plain) {
--                sceVu0SubVector(delta, &object->model->position, &camera_state);
--                sceVu0Normalize(delta, delta);
--                if (sceVu0InnerProduct(delta, view_ray_status.view_direction) < 0.866025f) {
--                    continue;
--                }
--                sceVu0SubVector(delta, &object->model->position, &camera_state);
--                distance = sqrtf(delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]);
--            } else {
--                Collision_HitRayObj(object, (f32 *)&camera_state, view_ray_status.view_direction, reach);
--                if (COLLISION_RESULT->hit == 0) {
--                    continue;
--                }
--                sceVu0SubVector(delta, COLLISION_RESULT, &camera_state);
--                distance = sqrtf(delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]);
--            }
--            if (distance < object->interact_radius + 100.0f && distance < view_ray_status.target_distance) {
--                view_ray_status.facing_entity = NULL;
--                view_ray_status.current = object;
--                view_ray_status.target_distance = distance;
--            }
--            if (!is_plain && distance < view_ray_status.view_distance) {
--                view_ray_status.view_distance = distance;
--            }
--        }
--    }
--    facing = view_ray_status.current;
--    if (facing != NULL && facing->definition->facing_angle != 0.0f) {
--        turn = MapObject_GetTurnToward(facing, &player_state.position);
--        limit = ((MapObject *)view_ray_status.current)->definition->facing_angle;
--        if (turn < -limit || limit < turn) {
--            view_ray_status.current = NULL;
--        }
--    }
--    for (node = lying_items; node != NULL; node = node->next) {
--        if (!MapItem_IsPickable(node)) {
--            continue;
--        }
--        if (node->model->position.y < player_state.position.y - 50.0f - 230.0f) {
--            continue;
--        }
--        if (player_state.position.y + 50.0f < node->model->position.y) {
--            continue;
--        }
--        sceVu0SubVector(delta, &node->model->position, &camera_state);
--        distance = delta[0] * delta[0] + delta[2] * delta[2];
--        if (90000.0f < distance) {
--            continue;
--        }
--        sceVu0Normalize(unit, delta);
--        if (sceVu0InnerProduct(unit, view_ray_status.view_direction) < 0.866025f) {
--            continue;
--        }
--        distance = sqrtf(delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]);
--        if (view_ray_status.view_distance < distance) {
--            continue;
--        }
--        def = node->def;
--        if (def != NULL) {
--            item_map = node->flags & 1;
--            if (map_slots[item_map].loaded != 0) {
--                object = NULL;
--                switch (map_slots[item_map].tag) {
--                case 0xC:
--                    if (def->slot_id == 0xFA) {
--                        object = MapObject_GetById(item_map, def->slot_id);
--                    }
--                    break;
--                case 0x11:
--                    if (def->slot_id == 0xC9) {
--                        object = MapObject_GetById(item_map, def->slot_id + 0x32);
--                    }
--                    break;
--                case 0x12:
--                case 0x13:
--                    if (def->slot_id == 0xC9 || def->slot_id == 0xCA) {
--                        object = MapObject_GetById(item_map, def->slot_id + 0x32);
--                    }
--                    break;
--                case 0x6D:
--                    if (def->slot_id >= 0xFA && def->slot_id <= 0xFD) {
--                        object = MapObject_GetById(item_map, def->slot_id);
--                    }
--                    break;
--                }
--                if (object != NULL && (object->state_flags & MAP_OBJECT_IN_USE) && MODEL_CHANNEL(object->model) != NULL) {
--                    if (!(object->state_flags & MAP_OBJECT_ON)) {
--                        continue;
--                    }
--                    frame = MODEL_CHANNEL(object->model)->frame;
--                    if (frame != 1 && !(ModelMotion_GetLastFrame((char *)object->model) / 2 < frame)) {
--                        continue;
--                    }
--                }
--            }
--        }
--        view_ray_status.target_distance = distance;
--        view_ray_status.facing_entity = NULL;
--        view_ray_status.current = NULL;
--        view_ray_status.facing_item = node;
--    }
--    if (view_ray_status.view_distance == D_00446A08[0]) {
--        view_ray_status.view_distance = 2000.0f;
--    }
--    if (player_state.death_timer == 0) {
--        can_act = game_status.bit1;
--        pickup = view_ray_status.facing_item;
--        if (pickup != NULL && can_act) {
--            if (pickup->def != NULL && pickup->def->pickup_script != 0) {
--                if ((pickup->flags & 1) == current_map_slot) {
--                    Script_Start(pickup->def->pickup_script, 0);
--                }
--                can_act = FALSE;
--            } else if (pickup_item == NULL) {
--                MapItem_StartPickup(view_ray_status.facing_item);
--                can_act = FALSE;
--            }
--        }
--        user = view_ray_status.facing_entity;
--        if (user != NULL) {
--            if (can_act && user->spawn_info->talk_script_id != 0) {
--                if (user->group_id == current_map_slot) {
--                    if (user->spawn_info->item_script_id == 0 || Script_IsRunning(user->spawn_info->item_script_id) == 0) {
--                        Script_Start(((Entity *)view_ray_status.facing_entity)->spawn_info->talk_script_id, 0);
--                    }
--                }
--                game_status.bit1 = FALSE;
--            }
--        } else {
--            used = view_ray_status.current;
--            if (used != NULL && can_act && used->source->use_script != 0) {
--                if ((MAP_OBJECT_BYTES(used)->map_slot & 1) == current_map_slot) {
--                    if (used->source->item_use_script == 0 || Script_IsRunning(used->source->item_use_script) == 0) {
--                        Script_Start(((MapObject *)view_ray_status.current)->source->use_script, 0);
--                    }
--                }
--                game_status.bit1 = FALSE;
--            }
--        }
--    }
--    view_ray_status.nearest_entity_distance = nearest;
--}
--
--/* Moves the event runner's position and its copy from the frame before by offset (the other map slot became
--   the current one). */
--void Interact_OffsetViewRay(f32 *offset) {
--    Vector_Add(view_ray_status.view_origin, view_ray_status.view_origin, offset);
--    Vector_Add(view_ray_status.prev_view_origin, view_ray_status.prev_view_origin, offset);
--}
--
--/* Distance from pos to target if within radius on every axis and overall, else D_00446A0C. */
--float Interact_GetDistanceWithin(float radius, float *pos, float *target) {
--    float diff[4];
--    float dist;
--
--    if (pos[0] < target[0] - radius || target[0] + radius < pos[0]
--        || pos[1] < target[1] - radius || target[1] + radius < pos[1]
--        || pos[2] < target[2] - radius || target[2] + radius < pos[2]) {
--        return D_00446A0C[0];
--    }
--    Vector_Subtract(diff, pos, target);
--    dist = sqrtf(diff[0] * diff[0] + diff[1] * diff[1] + diff[2] * diff[2]);
--    if (dist <= radius) {
--        return dist;
--    }
--    return D_00446A0C[0];
--}
-+#include "core/game.h"
-+#include "player/player.h"
-+#include "map/map.h"
-+#include "entity/entity.h"
-+#include "map_object/map_object.h"
-+#include "collision/collision.h"
-+#include "math/vu0.h"
 +#include <math.h>
 +#include <libvu0.h>
 +
 +#include "entity/npc.h"
 +void Player_ShowLynnOffer(Entity *entity);
-+int Timer_GetTicks(void);
-+void Interact_UpdateViewRay(void);
-+void Collision_CastRayAtMapLists(f32, void *, void *, s32);
-+float Interact_GetDistanceWithin(float, float *, float *);
-+void Collision_RayCylinder(f32, f32, f32, void *, void *, void *);
-+void Collision_HitRayObj(MapObject *, f32 *, f32 *, f32);
-+int MapItem_IsPickable(void *);
+ int Timer_GetTicks(void);
+ void Interact_UpdateViewRay(void);
+ void Collision_CastRayAtMapLists(f32, void *, void *, s32);
+ float Interact_GetDistanceWithin(float, float *, float *);
+ void Collision_RayCylinder(f32, f32, f32, void *, void *, void *);
+ void Collision_HitRayObj(MapObject *, f32 *, f32 *, f32);
+-void sceVu0SubVector(void *, void *, void *);
+-void sceVu0Normalize(float *, float *);
+-float sceVu0InnerProduct(float *, float *);
+-float sqrtf(float);
+ int MapItem_IsPickable(void *);
+-int ModelMotion_GetLastFrame(char *); // match: its u16 is halved as an int
 +u16 ModelMotion_GetLastFrame(char *);
-+int Script_Start(int, int);
-+int Script_IsRunning(int);
-+int MapItem_StartPickup(ItemNode *);
-+extern GameStatus game_status;
-+extern PlayerState player_state;
-+extern EventRunner view_ray_status;
-+extern CameraState camera_state;
-+extern f32 identity_matrix[16];
-+extern MapSlot map_slots[2];
-+extern MapObject map_slot_objects[][0x200];
-+extern s32 map_object_counts[2];
-+extern int current_map_slot;
-+extern ItemNode *lying_items;
-+extern ItemNode *pickup_item;
-+extern f32 D_00446A08[];
-+extern float D_00446A0C[];
-+
-+/* Keep last frame's view ray, then rebuild it: from the player's eyes (or the camera, in a cutscene) along the
-+   direction looked in. */
-+void Interact_UpdateViewRay(void) {
-+    f32 rotation[16];
-+    f32 pitch;
-+    f32 heading;
-+
-+    Vector_Copy(view_ray_status.prev_view_origin, view_ray_status.view_origin);
-+    Vector_Copy(view_ray_status.prev_view_direction, view_ray_status.view_direction);
-+    view_ray_status.prev_view_distance = view_ray_status.view_distance;
-+    if (game_status.camera_mode == 0) {
-+        Vector_Copy(view_ray_status.view_origin, &player_state);
-+        view_ray_status.view_origin[1] = view_ray_status.view_origin[1] - 220.0f + player_state.landing_dip_offset + camera_state.height_offset;
-+        pitch = player_state.rotation.x - player_state.view_tilt_pitch;
-+        if (pitch > 1.012291f) {
-+            pitch = 1.012291f;
-+        } else if (pitch < -1.012291f) {
-+            pitch = -1.012291f;
-+        }
-+        heading = player_state.rotation.y;
-+    } else {
-+        Vector_Copy(view_ray_status.view_origin, &camera_state);
-+        pitch = camera_state.pitch;
-+        heading = camera_state.yaw;
-+    }
-+    view_ray_status.view_direction[2] = 1.0f;
-+    view_ray_status.view_direction[0] = 0.0f;
-+    view_ray_status.view_direction[1] = 0.0f;
-+    view_ray_status.view_direction[3] = 0.0f;
-+    sceVu0RotMatrixX(rotation, identity_matrix, pitch);
-+    Vector_ApplyMatrix(view_ray_status.view_direction, rotation, view_ray_status.view_direction);
-+    sceVu0RotMatrixY(rotation, identity_matrix, heading);
-+    Vector_ApplyMatrix(view_ray_status.view_direction, rotation, view_ray_status.view_direction);
-+}
-+
-+/* Finds what is in front of the player: how far the view reaches before a wall or a map object (unk40), and the
-+   entity, map object or item near enough to act on. Then, when an event may start (GameStatus.bit1), starts the
-+   script of whichever was found. */
-+void Interact_FindTarget(void) {
-+    f32 delta[4];
-+    f32 unit[4];
-+    f32 nearest;
-+    f32 reach;
-+    f32 distance;
-+    Entity *entity;
-+    MapObject *object;
-+    MapObject *facing;
-+    MapObject *used;
-+    ItemNode *pickup;
-+    Entity *user;
-+    s32 item_map;
-+    ItemNode *node;
-+    MapItemDef *def;
-+    s32 map;
-+    s32 count;
-+    s32 i;
-+    s32 is_plain;
-+    s32 frame;
-+    s32 can_act;
-+    f32 limit;
-+    f32 turn;
-+
-+    Timer_GetTicks();
-+    Interact_UpdateViewRay();
-+    nearest = view_ray_status.target_distance = view_ray_status.view_distance = D_00446A08[0];
-+    view_ray_status.facing_entity = NULL;
-+    view_ray_status.current = NULL;
-+    view_ray_status.facing_item = NULL;
-+    Collision_CastRayAtMapLists(2000.0f, view_ray_status.view_origin, view_ray_status.view_direction, 7);
-+    if (COLLISION_RESULT->hit != 0) {
-+        view_ray_status.view_distance = COLLISION_RESULT->distance;
-+        nearest = COLLISION_RESULT->distance;
-+    }
-+    for (entity = active_entities_head; entity != NULL; entity = entity->next) {
-+        if ((entity->flags & (ENTITY_FLAG_LIVE | ENTITY_FLAG_DYING_MASK)) != 2) {
-+            continue;
-+        }
-+        reach = entity->radius + 100.0f + 200.0f;
-+        distance = Interact_GetDistanceWithin(reach, (float *)&player_state, (float *)&ENTITY_MODEL(entity)->position);
-+        if (distance < nearest) {
-+            nearest = distance;
-+        }
-+        if (view_ray_status.view_distance <= distance) {
-+            continue;
-+        }
-+        if (view_ray_status.target_distance <= distance) {
-+            continue;
-+        }
-+        Collision_RayCylinder(entity->radius, entity->height, reach, &ENTITY_MODEL(entity)->position, view_ray_status.view_origin,
-+                      view_ray_status.view_direction);
-+        if (COLLISION_RESULT->hit != 0) {
-+            view_ray_status.target_distance = distance;
-+            view_ray_status.facing_entity = entity;
-+        }
-+    }
-+    for (map = 0; map < 2; map++) {
-+        if (map_slots[map].loaded == 0) {
-+            continue;
-+        }
-+        count = map_object_counts[map];
-+        object = map_slot_objects[map];
-+        for (i = 0; i < count; i++, object++) {
-+            if (!(object->state_flags & MAP_OBJECT_IN_USE)) {
-+                continue;
-+            }
-+            if (!(object->state_flags & 4)) {
-+                continue;
-+            }
-+            reach = object->interact_radius + 200.0f < 2000.0f ? 2000.0f : object->interact_radius + 200.0f;
-+            is_plain = object->source->collision_mesh_index == 0xFFFF && !(object->definition->kind == 1 || object->definition->kind == 2 ||
-+                       object->definition->kind == 6 || object->definition->kind == 0x11);
-+            if (is_plain) {
-+                sceVu0SubVector(delta, &object->model->position, &camera_state);
-+                sceVu0Normalize(delta, delta);
-+                if (sceVu0InnerProduct(delta, view_ray_status.view_direction) < 0.866025f) {
-+                    continue;
-+                }
-+                sceVu0SubVector(delta, &object->model->position, &camera_state);
-+                distance = sqrtf(delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]);
-+            } else {
-+                Collision_HitRayObj(object, (f32 *)&camera_state, view_ray_status.view_direction, reach);
-+                if (COLLISION_RESULT->hit == 0) {
-+                    continue;
-+                }
-+                sceVu0SubVector(delta, COLLISION_RESULT, &camera_state);
-+                distance = sqrtf(delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]);
-+            }
-+            if (distance < object->interact_radius + 100.0f && distance < view_ray_status.target_distance) {
-+                view_ray_status.facing_entity = NULL;
-+                view_ray_status.current = object;
-+                view_ray_status.target_distance = distance;
-+            }
-+            if (!is_plain && distance < view_ray_status.view_distance) {
-+                view_ray_status.view_distance = distance;
-+            }
-+        }
-+    }
-+    facing = view_ray_status.current;
-+    if (facing != NULL && facing->definition->facing_angle != 0.0f) {
-+        turn = MapObject_GetTurnToward(facing, &player_state.position);
-+        limit = ((MapObject *)view_ray_status.current)->definition->facing_angle;
-+        if (turn < -limit || limit < turn) {
-+            view_ray_status.current = NULL;
-+        }
-+    }
-+    for (node = lying_items; node != NULL; node = node->next) {
-+        if (!MapItem_IsPickable(node)) {
-+            continue;
-+        }
-+        if (node->model->position.y < player_state.position.y - 50.0f - 230.0f) {
-+            continue;
-+        }
-+        if (player_state.position.y + 50.0f < node->model->position.y) {
-+            continue;
-+        }
-+        sceVu0SubVector(delta, &node->model->position, &camera_state);
-+        distance = delta[0] * delta[0] + delta[2] * delta[2];
-+        if (90000.0f < distance) {
-+            continue;
-+        }
-+        sceVu0Normalize(unit, delta);
-+        if (sceVu0InnerProduct(unit, view_ray_status.view_direction) < 0.866025f) {
-+            continue;
-+        }
-+        distance = sqrtf(delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]);
-+        if (view_ray_status.view_distance < distance) {
-+            continue;
-+        }
-+        def = node->def;
-+        if (def != NULL) {
-+            item_map = node->flags & 1;
-+            if (map_slots[item_map].loaded != 0) {
-+                object = NULL;
-+                switch (map_slots[item_map].tag) {
-+                case 0xC:
-+                    if (def->slot_id == 0xFA) {
-+                        object = MapObject_GetById(item_map, def->slot_id);
-+                    }
-+                    break;
-+                case 0x11:
-+                    if (def->slot_id == 0xC9) {
-+                        object = MapObject_GetById(item_map, def->slot_id + 0x32);
-+                    }
-+                    break;
-+                case 0x12:
-+                case 0x13:
-+                    if (def->slot_id == 0xC9 || def->slot_id == 0xCA) {
-+                        object = MapObject_GetById(item_map, def->slot_id + 0x32);
-+                    }
-+                    break;
-+                case 0x6D:
-+                    if (def->slot_id >= 0xFA && def->slot_id <= 0xFD) {
-+                        object = MapObject_GetById(item_map, def->slot_id);
-+                    }
-+                    break;
-+                }
-+                if (object != NULL && (object->state_flags & MAP_OBJECT_IN_USE) && MODEL_CHANNEL(object->model) != NULL) {
-+                    if (!(object->state_flags & MAP_OBJECT_ON)) {
-+                        continue;
-+                    }
-+                    frame = MODEL_CHANNEL(object->model)->frame;
-+                    if (frame != 1 && !(ModelMotion_GetLastFrame((char *)object->model) / 2 < frame)) {
-+                        continue;
-+                    }
-+                }
-+            }
-+        }
-+        view_ray_status.target_distance = distance;
-+        view_ray_status.facing_entity = NULL;
-+        view_ray_status.current = NULL;
-+        view_ray_status.facing_item = node;
-+    }
-+    if (view_ray_status.view_distance == D_00446A08[0]) {
-+        view_ray_status.view_distance = 2000.0f;
-+    }
-+    if (player_state.death_timer == 0) {
-+        can_act = game_status.bit1;
-+        pickup = view_ray_status.facing_item;
-+        if (pickup != NULL && can_act) {
-+            if (pickup->def != NULL && pickup->def->pickup_script != 0) {
-+                if ((pickup->flags & 1) == current_map_slot) {
-+                    Script_Start(pickup->def->pickup_script, 0);
-+                }
-+                can_act = FALSE;
-+            } else if (pickup_item == NULL) {
-+                MapItem_StartPickup(view_ray_status.facing_item);
-+                can_act = FALSE;
-+            }
-+        }
-+        user = view_ray_status.facing_entity;
-+        if (user != NULL) {
+ int Script_Start(int, int);
+ int Script_IsRunning(int);
+ int MapItem_StartPickup(ItemNode *);
+@@ -268,7 +266,10 @@
+         }
+         user = view_ray_status.facing_entity;
+         if (user != NULL) {
+-            if (can_act && user->spawn_info->talk_script_id != 0) {
 +            if (can_act && user->group_id == current_map_slot && Npc_IsGeneratedLynn(user)) {
 +                Player_ShowLynnOffer(user);
 +                game_status.bit1 = FALSE;
 +            } else if (can_act && user->spawn_info->talk_script_id != 0) {
-+                if (user->group_id == current_map_slot) {
-+                    if (user->spawn_info->item_script_id == 0 || Script_IsRunning(user->spawn_info->item_script_id) == 0) {
-+                        Script_Start(((Entity *)view_ray_status.facing_entity)->spawn_info->talk_script_id, 0);
-+                    }
-+                }
-+                game_status.bit1 = FALSE;
-+            }
-+        } else {
-+            used = view_ray_status.current;
-+            if (used != NULL && can_act && used->source->use_script != 0) {
-+                if ((MAP_OBJECT_BYTES(used)->map_slot & 1) == current_map_slot) {
-+                    if (used->source->item_use_script == 0 || Script_IsRunning(used->source->item_use_script) == 0) {
-+                        Script_Start(((MapObject *)view_ray_status.current)->source->use_script, 0);
-+                    }
-+                }
-+                game_status.bit1 = FALSE;
-+            }
-+        }
-+    }
-+    view_ray_status.nearest_entity_distance = nearest;
-+}
-+
-+/* Moves the event runner's position and its copy from the frame before by offset (the other map slot became
-+   the current one). */
-+void Interact_OffsetViewRay(f32 *offset) {
-+    Vector_Add(view_ray_status.view_origin, view_ray_status.view_origin, offset);
-+    Vector_Add(view_ray_status.prev_view_origin, view_ray_status.prev_view_origin, offset);
-+}
-+
-+/* Distance from pos to target if within radius on every axis and overall, else D_00446A0C. */
-+float Interact_GetDistanceWithin(float radius, float *pos, float *target) {
-+    float diff[4];
-+    float dist;
-+
-+    if (pos[0] < target[0] - radius || target[0] + radius < pos[0]
-+        || pos[1] < target[1] - radius || target[1] + radius < pos[1]
-+        || pos[2] < target[2] - radius || target[2] + radius < pos[2]) {
-+        return D_00446A0C[0];
-+    }
-+    Vector_Subtract(diff, pos, target);
-+    dist = sqrtf(diff[0] * diff[0] + diff[1] * diff[1] + diff[2] * diff[2]);
-+    if (dist <= radius) {
-+        return dist;
-+    }
-+    return D_00446A0C[0];
-+}
+                 if (user->group_id == current_map_slot) {
+                     if (user->spawn_info->item_script_id == 0 || Script_IsRunning(user->spawn_info->item_script_id) == 0) {
+                         Script_Start(((Entity *)view_ray_status.facing_entity)->spawn_info->talk_script_id, 0);
 diff --git a/src/game/player/magic_ladder.c b/src/game/player/magic_ladder.c
-index 4de22ce7a94b1152afc14ce49dd13566f006b1d8..649e220e2916b5101e5b34a95fc0f1cd41d9ff0d 100644
 --- a/src/game/player/magic_ladder.c
 +++ b/src/game/player/magic_ladder.c
 @@ -3,10 +3,10 @@
  #include "effect/effect.h"
  #include "effect/shot.h"
  #include "entity/entity.h"
-+#include "port/generated_map_image.h"
-+#include <math.h>
-+#include <string.h>
- 
+-
 -void *memset(void *, s32, u32);
 -float sqrtf(float);
 -float sinf(float);
++#include "port/generated_map_image.h"
++#include <math.h>
++#include <string.h>
++
  
  extern PlayerState player_state;
  extern PlayerState player_previous;
-@@ -17,7 +17,8 @@ extern PlayerShot *channeled_shot;
+@@ -17,7 +17,8 @@
  extern u32 frame_counter;
  /* 0x4145C8 the ladder's state handlers, one per LadderState (Ladder_DispatchPad picks one) */
  void (*ladder_state_handlers[6])(u16, u16) = {
@@ -1525,7 +949,7 @@ index 4de22ce7a94b1152afc14ce49dd13566f006b1d8..649e220e2916b5101e5b34a95fc0f1cd
  };
  extern u16 forward_button;
  extern u16 back_button;
-@@ -137,16 +138,20 @@ int Player_CastMagic(int magic_id) {
+@@ -137,16 +138,20 @@
              player_state.timed_flags[5] = 0;
          }
          if (stats->heal_total >= 999) {
@@ -1549,7 +973,7 @@ index 4de22ce7a94b1152afc14ce49dd13566f006b1d8..649e220e2916b5101e5b34a95fc0f1cd
              if (player_state.hp_step_remaining == 0) {
                  player_state.hp_step_period = 0;
              } else {
-@@ -429,8 +434,8 @@ void Ladder_Start(ObjectReference *object, int from_far_end) {
+@@ -429,8 +434,8 @@
      if ((s32)(player_state.status_bits >> 34) & 1) {
          return;
      }
@@ -1560,7 +984,7 @@ index 4de22ce7a94b1152afc14ce49dd13566f006b1d8..649e220e2916b5101e5b34a95fc0f1cd
      Vector_Subtract(&ladder_span, &ladder_top_point, &ladder_bottom_point);
      PLAYER_STATUS_BITS(&player_state)->bit36 = TRUE;
      PLAYER_STATUS_BITS(&player_state)->bit34 = FALSE;
-@@ -470,7 +475,7 @@ void Ladder_Start(ObjectReference *object, int from_far_end) {
+@@ -470,7 +475,7 @@
  /* Clears ladder approach state when the player is knocked off during a climb. */
  void Ladder_CancelApproach(void) {
      ladder_state_index = 0;
@@ -1569,7 +993,7 @@ index 4de22ce7a94b1152afc14ce49dd13566f006b1d8..649e220e2916b5101e5b34a95fc0f1cd
  }
  
  /* Dispatches pad input to the ladder state handler when the player is on a ladder. */
-@@ -501,13 +506,13 @@ void Ladder_WalkToFoot(void) {
+@@ -501,13 +506,13 @@
  /* Waits on a rung; up/down input starts climbing or leaves the ladder. */
  void Ladder_WaitOnRung(u16 buttons) {
      if (!(ladder_object->flags & 0x10000)) {
@@ -1586,7 +1010,7 @@ index 4de22ce7a94b1152afc14ce49dd13566f006b1d8..649e220e2916b5101e5b34a95fc0f1cd
      }
      if (forward_button & buttons) {
          ladder_current_rung++;
-@@ -527,7 +532,7 @@ void Ladder_WaitOnRung(u16 buttons) {
+@@ -527,7 +532,7 @@
              return;
          }
      }
@@ -1595,7 +1019,7 @@ index 4de22ce7a94b1152afc14ce49dd13566f006b1d8..649e220e2916b5101e5b34a95fc0f1cd
  }
  
  /* Moves the player one rung up along a sine ease and plays a step sound. */
-@@ -537,13 +542,13 @@ void Ladder_ClimbRungUp(u16 buttons) {
+@@ -537,13 +542,13 @@
      f32 fraction;
  
      if (!(ladder_object->flags & 0x10000)) {
@@ -1612,7 +1036,7 @@ index 4de22ce7a94b1152afc14ce49dd13566f006b1d8..649e220e2916b5101e5b34a95fc0f1cd
      }
      ladder_rung_anim_frame++;
      angle = 1.9198622f;
-@@ -567,13 +572,13 @@ void Ladder_ClimbRungDown(u16 buttons) {
+@@ -567,13 +572,13 @@
      f32 fraction;
  
      if (!(ladder_object->flags & 0x10000)) {
@@ -1629,12 +1053,13 @@ index 4de22ce7a94b1152afc14ce49dd13566f006b1d8..649e220e2916b5101e5b34a95fc0f1cd
      }
      ladder_rung_anim_frame--;
      angle = 1.6580628f;
-@@ -607,4 +612,5 @@ int Ladder_PlayStepSound(void) {
+@@ -607,4 +612,5 @@
              break;
          }
      }
+-}
 +    return 0; /* retail leaves v0 as it was; the callers do not read it */
- }
++}
 diff --git a/src/game/player/player.h b/src/game/player/player.h
 index 5fed52f43a02121c69e6429e409a764a4d7d3b37..e687429b4534d3bc41747b303286fcd8e24bcf39 100644
 --- a/src/game/player/player.h
@@ -2029,7 +1454,20 @@ diff --git a/src/game/player/player_items.c b/src/game/player/player_items.c
          }
      } else if (index >= 0) {
          def = &item_common_defs[index];
-@@ -89,11 +172,217 @@
+@@ -77,7 +160,11 @@
+                 Menu_AddKeyItem(index);
+             }
+         } else {
+-            Message_ShowNotice(0, 0, 0, 0, 0x2D, MSG_CANT_CARRY_ANY_MORE);
++            NoticeDetail detail; /* PC: "Can't carry any more: Herb" with the player menu's "Detailed notices" */
++
++            NoticeDetail_Start(&detail);
++            NoticeDetail_ItemName(&detail, index);
++            Message_ShowNoticeDetail(0, 0, 0, 0, 0x2D, MSG_CANT_CARRY_ANY_MORE, &detail);
+         }
+     }
+ }
+@@ -89,11 +176,217 @@
      }
  }
  
@@ -2248,7 +1686,7 @@ diff --git a/src/game/player/player_items.c b/src/game/player/player_items.c
      Entity *entity;
      MapObject *object;
      MapObject *stood_on;
-@@ -106,7 +395,19 @@
+@@ -106,7 +399,19 @@
          game_status.bit6 = FALSE;
          game_status.item_use_cooldown = 1;
          if (item_counts[item] != 0) {
@@ -2268,7 +1706,7 @@ diff --git a/src/game/player/player_items.c b/src/game/player/player_items.c
              if (entity != NULL && entity->spawn_info->item_script_id != 0 && entity->group_id == current_map_slot) {
                  if (entity->spawn_info->talk_script_id != 0 && Script_IsRunning(entity->spawn_info->talk_script_id) != 0) {
                      return;
-@@ -123,13 +424,22 @@
+@@ -123,13 +428,22 @@
                  return;
              }
              Player_ApplyItem(item);
@@ -2293,7 +1731,7 @@ diff --git a/src/game/player/player_items.c b/src/game/player/player_items.c
                  if (player_state.mp_now > player_state.mp_max) {
                      player_state.mp_now = player_state.mp_max;
                  }
-@@ -168,7 +478,7 @@
+@@ -168,7 +482,7 @@
                  }
                  break;
              case 2:
@@ -2302,12 +1740,41 @@ diff --git a/src/game/player/player_items.c b/src/game/player/player_items.c
                  if (stood_on == NULL || stood_on->definition->kind != MAP_OBJECT_KIND_SYMBOL_OF_PASSAGE || !MapChange_StartPassage(item)) {
                      Message_ShowNotice(0, 0, 0, 1, 0x2D, MSG_NOTHING_HAPPENED);
                      return;
-@@ -279,8 +589,13 @@
+@@ -217,7 +531,11 @@
+         break;
+     case ITEM_WISE_MANS_FRUIT:
+         if (player_state.magic_base < 999) {
+-            Message_ShowNotice(0, 0, 0, 1, 0x2D, MSG_MAGIC_POWER_UP);
++            NoticeDetail detail; /* PC: "Magic Power UP: 102" with the player menu's "Detailed notices" */
++
++            NoticeDetail_Start(&detail);
++            NoticeDetail_Number(&detail, player_state.magic_base + 1); /* (raised just below) */
++            Message_ShowNoticeDetail(0, 0, 0, 1, 0x2D, MSG_MAGIC_POWER_UP, &detail);
+             player_state.magic_base++;
+         } else {
+             Message_ShowNotice(0, 0, 0, 1, 0x2D, MSG_NOTHING_HAPPENED);
+@@ -225,8 +543,12 @@
+         break;
+     case ITEM_FOOLS_FRUIT:
+         if (player_state.power_base < 999) {
++            NoticeDetail detail; /* PC: "Physical UP: 104" with the player menu's "Detailed notices" */
++
+             player_state.power_base++;
+-            Message_ShowNotice(0, 0, 0, 1, 0x2D, MSG_PHYSICAL_UP);
++            NoticeDetail_Start(&detail);
++            NoticeDetail_Number(&detail, player_state.power_base);
++            Message_ShowNoticeDetail(0, 0, 0, 1, 0x2D, MSG_PHYSICAL_UP, &detail);
+         } else {
+             Message_ShowNotice(0, 0, 0, 1, 0x2D, MSG_NOTHING_HAPPENED);
+         }
+@@ -279,10 +601,18 @@
  /* Item 18 (Poison Water) poisons the player (timed_flags[0]) for 1800 frames. */
  void Player_ApplyPoisonWater(int kind) {
      if (kind == 0x12) {
 -        player_state.timed_flags[0] = 1800;
 -        player_state.ailment0_start_frame = frame_counter;
+-    }
+-}
 +        if (port_generated_ancient_water()) {
 +            player_state.timed_flags[1] = 60;
 +            player_state.ailment1_start_frame = frame_counter;
@@ -2315,9 +1782,22 @@ diff --git a/src/game/player/player_items.c b/src/game/player/player_items.c
 +            player_state.timed_flags[0] = 1800;
 +            player_state.ailment0_start_frame = frame_counter;
 +        }
-     }
- }
++    }
++}
++
++/* PC: the magic Player_LearnSpellInRow learned last (its effect id at level 1), for the "Magic Learned" notice */
++s32 player_learned_magic;
  
+ /* Learns the next magic of a spell row: the first of its five slots at level 0 goes to 1. FALSE if all are learned. */
+ int Player_LearnSpellInRow(int row) {
+@@ -291,6 +621,7 @@
+     for (i = 0; i < 5; i++) {
+         if (spell_levels[row][i] == 0) {
+             spell_levels[row][i] = 1;
++            player_learned_magic = (row * 5 + i) * 3 + 1; /* PC: slot (row, i), level 1 */
+             return TRUE;
+         }
+     }
 diff --git a/src/game/player/player_state.c b/src/game/player/player_state.c
 index 96836aaddc6a6e0c72785357643b2c0d1c2851c3..5891f8d9a776cd0b4b6885acea7595a7beedf86c 100644
 --- a/src/game/player/player_state.c
@@ -2338,7 +1818,6 @@ index 96836aaddc6a6e0c72785357643b2c0d1c2851c3..5891f8d9a776cd0b4b6885acea7595a7
 -asm(".globl player_status_bits\nplayer_status_bits = player_previous + 0x1C8\n");  /* unk1C8 status bits */
 -asm(".globl player_previous_fade_level\nplayer_previous_fade_level = player_previous + 0x2A4\n");  /* fade_area: the map record byte 0x4C under the player, the frame before */
 diff --git a/src/game/player/player_status.c b/src/game/player/player_status.c
-index bf8c6b33fb9766311b354add70cb34a9460d0813..4e1de108d7960a954026710953fb83a9dcbf9f0a 100644
 --- a/src/game/player/player_status.c
 +++ b/src/game/player/player_status.c
 @@ -5,9 +5,10 @@
@@ -2353,7 +1832,7 @@ index bf8c6b33fb9766311b354add70cb34a9460d0813..4e1de108d7960a954026710953fb83a9
  
  void Vector_Normalize(void *dst, void *src);
  void Input_StartRumble(u8, u8, u8);
-@@ -21,13 +22,12 @@ int ModelMotion_BlendInto(ModelInstance *model, u8 index, u16 speed);
+@@ -21,13 +22,12 @@
  void Packet_BeginGsRegisters(void);
  void Packet_AddGsRegister(int, s64);
  void Packet_EndGsRegisters(void);
@@ -2370,7 +1849,7 @@ index bf8c6b33fb9766311b354add70cb34a9460d0813..4e1de108d7960a954026710953fb83a9
  /* 0x414580 the tint the damage and the statuses fade the screen with (Player_DrawScreenTints draws it) */
  PlayerScreenTint player_screen_tint = { 0 };
  extern PlayerItemDef weapon_defs[];
-@@ -36,6 +36,7 @@ extern LevelRecord weapon_level_records[70];
+@@ -36,6 +36,7 @@
  extern LevelRecord worn_item_level_records[];
  extern LevelRecordDef worn_defs[];
  extern const PlayerLevelStep player_level_steps[];
@@ -2378,7 +1857,7 @@ index bf8c6b33fb9766311b354add70cb34a9460d0813..4e1de108d7960a954026710953fb83a9
  extern GameStatus game_status;
  extern MapSlot map_slots[];
  extern DisplayContext *held_item_model_ptr;
-@@ -122,13 +123,13 @@ void Player_AddItemBonuses(int index) {
+@@ -122,13 +123,13 @@
              player_state.worn_drain_active = 1;
              break;
          case 3:
@@ -2394,7 +1873,7 @@ index bf8c6b33fb9766311b354add70cb34a9460d0813..4e1de108d7960a954026710953fb83a9
              break;
          case 6:
              player_state.mp_drain_period += amounts[i];
-@@ -175,7 +176,7 @@ void Player_TakeDamage(int damage)
+@@ -175,7 +176,7 @@
  
      if (Player_LoseHp(damage) != 0) {
          Player_FlashDamage();
@@ -2403,7 +1882,7 @@ index bf8c6b33fb9766311b354add70cb34a9460d0813..4e1de108d7960a954026710953fb83a9
          if (tint >= 0x100)
              tint = 0xFF;
          Input_StartRumble(tint, 4, 0);
-@@ -193,6 +194,9 @@ void Player_TakeDamageNoRumble(int value) {
+@@ -193,6 +194,9 @@
     (GameStatus.player_control clear or bit 0 of unk30 set). */
  int Player_LoseHp(int amount) {
      if (amount > 0 && game_status.player_control != 0 && !(game_status.update_hold_flags & 1)) {
@@ -2413,7 +1892,7 @@ index bf8c6b33fb9766311b354add70cb34a9460d0813..4e1de108d7960a954026710953fb83a9
          if (amount < player_state.hp_now) {
              player_state.hp_now -= amount;
          } else {
-@@ -250,10 +254,16 @@ void Player_TiltViewFromHit(int damage) {
+@@ -250,10 +254,16 @@
      PlayerState *player;
      int frames;
  
@@ -2431,7 +1910,7 @@ index bf8c6b33fb9766311b354add70cb34a9460d0813..4e1de108d7960a954026710953fb83a9
              if (player->view_tilt_frames < frames) {
                  float angle = player->view_tilt_pitch;
  
-@@ -265,7 +275,7 @@ void Player_TiltViewFromHit(int damage) {
+@@ -265,7 +275,7 @@
      }
  }
  
@@ -2440,7 +1919,7 @@ index bf8c6b33fb9766311b354add70cb34a9460d0813..4e1de108d7960a954026710953fb83a9
  
  /* Stops the last footstep sound (footstep_voice), if one plays. */
  void Player_StopFootstepSound(void) {
-@@ -277,7 +287,7 @@ void Player_StopFootstepSound(void) {
+@@ -277,7 +287,7 @@
  
  /* Kills the player: HP and the drawn bar to 0, and the dying starts. */
  void Player_Kill(void) {
@@ -2449,7 +1928,7 @@ index bf8c6b33fb9766311b354add70cb34a9460d0813..4e1de108d7960a954026710953fb83a9
          player_state.hp_now = 0;
          player_state.hp_bar_level = 0;
          Player_UpdateDying();
-@@ -368,9 +378,9 @@ void Player_UpdateScreenFade(void) {
+@@ -368,9 +378,9 @@
  
      slot = &map_slots[current_map_slot];
      player = &player_state;
@@ -2461,7 +1940,7 @@ index bf8c6b33fb9766311b354add70cb34a9460d0813..4e1de108d7960a954026710953fb83a9
          player->screen_fade_step = -0x30;
      }
      step = player->screen_fade_step;
-@@ -401,7 +411,7 @@ void Player_DrawScreenFade(void) {
+@@ -401,7 +411,7 @@
      if (player_state.screen_fade != 0.0f) {
          Packet_BeginGsRegisters();
          Packet_AddGsRegister(GS_REG_TEST_1, 0x30000);
@@ -2470,7 +1949,7 @@ index bf8c6b33fb9766311b354add70cb34a9460d0813..4e1de108d7960a954026710953fb83a9
          Packet_EndGsRegisters();
          if (player_state.screen_fade > 0.0f) {
              GsDraw_FillScreen(0xFF, 0xFF, 0xFF, (int)player_state.screen_fade, 0x48);
-@@ -409,7 +419,7 @@ void Player_DrawScreenFade(void) {
+@@ -409,7 +419,7 @@
              GsDraw_FillScreen(0, 0, 0, (int)-player_state.screen_fade, 0x44);
          }
          Packet_BeginGsRegisters();
@@ -2479,13 +1958,14 @@ index bf8c6b33fb9766311b354add70cb34a9460d0813..4e1de108d7960a954026710953fb83a9
          Packet_EndGsRegisters();
      }
  }
-@@ -417,8 +427,12 @@ void Player_DrawScreenFade(void) {
+@@ -417,8 +427,12 @@
  /* Adds experience (twice as much while Fortune is worn) and takes every level it now reaches ("Level UP"). */
  void Player_AddExperience(int amount) {
      int level;
-+    const PlayerLevelStep *step;
- 
+-
 -    if (player_state.equipment[EQUIP_BRACELET] == ITEM_WORN_INDEX(ITEM_FORTUNE)) {
++    const PlayerLevelStep *step;
++
 +    int generated_multiplier = port_generated_exp_multiplier();
 +    if (generated_multiplier >= 0) {
 +        amount *= generated_multiplier;
@@ -2493,7 +1973,7 @@ index bf8c6b33fb9766311b354add70cb34a9460d0813..4e1de108d7960a954026710953fb83a9
          amount *= 2;
      }
      player_state.experience += amount;
-@@ -426,12 +440,13 @@ void Player_AddExperience(int amount) {
+@@ -426,13 +440,20 @@
          player_state.experience = 999999;
      }
      for (level = player_state.level + 1; level < 100; level++) {
@@ -2505,14 +1985,22 @@ index bf8c6b33fb9766311b354add70cb34a9460d0813..4e1de108d7960a954026710953fb83a9
 -            player_state.mp_base += player_level_steps[level].mp_gain;
 -            player_state.power_base += player_level_steps[level].power_gain;
 -            player_state.magic_base += player_level_steps[level].magic_gain;
-+            player_state.hp_base += step->hp_gain;
-+            player_state.mp_base += step->mp_gain;
-+            player_state.power_base += step->power_gain;
-+            player_state.magic_base += step->magic_gain;
-             Message_ShowNotice(0, 0, 0, 0, 0x2D, MSG_LEVEL_UP);
+-            Message_ShowNotice(0, 0, 0, 0, 0x2D, MSG_LEVEL_UP);
++            player_state.hp_base += (*step).hp_gain;
++            player_state.mp_base += (*step).mp_gain;
++            player_state.power_base += (*step).power_gain;
++            player_state.magic_base += (*step).magic_gain;
++            { /* PC: "Level UP: 51" with the player menu's "Detailed notices" */
++                NoticeDetail detail;
++
++                NoticeDetail_Start(&detail);
++                NoticeDetail_Number(&detail, player_state.level);
++                Message_ShowNoticeDetail(0, 0, 0, 0, 0x2D, MSG_LEVEL_UP, &detail);
++            }
          }
      }
-@@ -445,6 +460,8 @@ void Player_CountMagicUse(int effect_id) {
+ }
+@@ -445,6 +466,8 @@
      int column;
      u32 uses;
      u16 clamped_uses;
@@ -2521,7 +2009,7 @@ index bf8c6b33fb9766311b354add70cb34a9460d0813..4e1de108d7960a954026710953fb83a9
  
      slot = (effect_id - 1) / 3;
      row = slot / 5;
-@@ -465,8 +482,8 @@ void Player_CountMagicUse(int effect_id) {
+@@ -465,10 +488,18 @@
              uses = 150;
          }
          clamped_uses = uses;
@@ -2530,9 +2018,35 @@ index bf8c6b33fb9766311b354add70cb34a9460d0813..4e1de108d7960a954026710953fb83a9
 +        if ((clamped_uses >= first_threshold && spell_levels[row][column] < 2)
 +            || (clamped_uses >= second_threshold && spell_levels[row][column] < 3)) {
              spell_levels[row][column]++;
-             Message_ShowNotice(0, 0, 0, 0, 0x2D, MSG_MAGIC_LEVEL_UP);
+-            Message_ShowNotice(0, 0, 0, 0, 0x2D, MSG_MAGIC_LEVEL_UP);
++            { /* PC: "Magic Level UP: Fire Ball Lv 2" with the player menu's "Detailed notices" */
++                NoticeDetail detail;
++
++                NoticeDetail_Start(&detail);
++                NoticeDetail_Name(&detail, &fx_table[effect_id]);
++                NoticeDetail_Ascii(&detail, " Lv ");
++                NoticeDetail_Number(&detail, spell_levels[row][column]);
++                Message_ShowNoticeDetail(0, 0, 0, 0, 0x2D, MSG_MAGIC_LEVEL_UP, &detail);
++            }
              if (player_state.equipped_magic == effect_id) {
-@@ -491,12 +508,15 @@ void Player_CountWeaponUse(int weapon) {
+                 player_state.equipped_magic = effect_id + 1;
+             } else if (player_state.shortcut_type == 2 && player_state.shortcut == effect_id) {
+@@ -479,7 +510,13 @@
+     player_state.magic_use_count = (player_state.magic_use_count + 1) % 100;
+     if (player_state.magic_use_count == 0 && player_state.magic_base < 999) {
+         player_state.magic_base++;
+-        Message_ShowNotice(0, 0, 0, 0, 0x2D, MSG_MAGIC_POWER_UP);
++        { /* PC: "Magic Power UP: 102" with the player menu's "Detailed notices" */
++            NoticeDetail detail;
++
++            NoticeDetail_Start(&detail);
++            NoticeDetail_Number(&detail, player_state.magic_base);
++            Message_ShowNoticeDetail(0, 0, 0, 0, 0x2D, MSG_MAGIC_POWER_UP, &detail);
++        }
+     }
+ }
+ 
+@@ -491,15 +528,26 @@
      int new_uses;
      int count;
      PlayerState *player;
@@ -2548,9 +2062,35 @@ index bf8c6b33fb9766311b354add70cb34a9460d0813..4e1de108d7960a954026710953fb83a9
 +            || (record->level_index == 1 && new_uses >= second_threshold)) {
              if (record->level_index < 2) {
                  record->level_index++;
-                 Message_ShowNotice(0, 0, 0, 0, 0x2D, MSG_WEAPON_LEVEL_UP);
+-                Message_ShowNotice(0, 0, 0, 0, 0x2D, MSG_WEAPON_LEVEL_UP);
++                { /* PC: "Weapon Level UP: Moonlight Sword Lv 2" with the player menu's "Detailed notices" */
++                    NoticeDetail detail;
++
++                    NoticeDetail_Start(&detail);
++                    NoticeDetail_ItemName(&detail, ITEM_WEAPON_FIRST + weapon);
++                    NoticeDetail_Ascii(&detail, " Lv ");
++                    NoticeDetail_Number(&detail, record->level_index + 1);
++                    Message_ShowNoticeDetail(0, 0, 0, 0, 0x2D, MSG_WEAPON_LEVEL_UP, &detail);
++                }
+             }
+         }
+     }
+@@ -509,7 +557,13 @@
+     if (count == 0) {
+         if (player->power_base < 0x3E7) {
+             player->power_base++;
+-            Message_ShowNotice(0, 0, 0, 0, 0x2D, MSG_PHYSICAL_UP);
++            { /* PC: "Physical UP: 104" with the player menu's "Detailed notices" */
++                NoticeDetail detail;
++
++                NoticeDetail_Start(&detail);
++                NoticeDetail_Number(&detail, player->power_base);
++                Message_ShowNoticeDetail(0, 0, 0, 0, 0x2D, MSG_PHYSICAL_UP, &detail);
++            }
+         }
+     }
+ }
 diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
-index 0bb4b0efa70e9591ff4b71939f79236f831481a0..a4ee1e27dc121b949370f4342267945656764f79 100644
 --- a/src/game/player/player_update.c
 +++ b/src/game/player/player_update.c
 @@ -8,12 +8,24 @@
@@ -2578,7 +2118,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..a4ee1e27dc121b949370f43422679456
  static PlayerShot *item_shot;                     /* 0x44711C shot for projectile and bow handlers */
  static s32 bow_request_ring_index;                /* 0x447120 next slot in bow_shot_requests for bow shots */
  static f32 movement_top_speed;                    /* 0x447124 top walk speed this frame (for footsteps) */
-@@ -35,7 +47,8 @@ extern SoundLoadQueue sound_load_queue;
+@@ -35,7 +47,8 @@
  extern u16 pad_state[];
  extern u8 item_counts[];
  extern s8 game_options[];
@@ -2588,7 +2128,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..a4ee1e27dc121b949370f43422679456
  extern int current_map_slot;
  extern u32 frame_counter;
  extern int sacrificial_mask_cooldown;              /* frames until the item 0x32 may launch its effect again */
-@@ -52,6 +65,29 @@ extern u16 step_right_button;              /* step right */
+@@ -52,6 +65,29 @@
  extern u16 step_left_button;              /* step left */
  extern u16 look_down_button;              /* look down */
  extern u16 look_up_button;              /* look up */
@@ -2618,7 +2158,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..a4ee1e27dc121b949370f43422679456
  extern u16 attack_button;
  extern u16 magic_button;
  extern u16 action_button;              /* run; pressed: use what is in front */
-@@ -86,9 +122,6 @@ void (*item_step_handlers[8])(u16, u16) = {
+@@ -86,9 +122,6 @@
      (void (*)(u16, u16))Player_HolsterWeapon, 0, 0, 0,
  };
  
@@ -2628,7 +2168,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..a4ee1e27dc121b949370f43422679456
  int Sound_PlayFootstep(int);
  int Sound_PlayCommon(int);
  int Attack_LaunchMagicEffect(u16, void *, void *, void *, void *);
-@@ -114,8 +147,7 @@ void Attack_WearWeapon(int, int);
+@@ -114,8 +147,7 @@
  void Attack_WearWornItem(int idx, int amount);
  
  extern u8 spell_levels[6][5];
@@ -2638,12 +2178,14 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..a4ee1e27dc121b949370f43422679456
  extern LevelRecord weapon_level_records[70];
  extern LevelDef item_name_defs[0x17C];
  
-@@ -147,3 +179,3 @@
+@@ -145,8 +177,32 @@
+         player_state.timed_flags[index] = 0; \
+     }
  /* one of the nine values: the item's row for its level plus what it gained, scaled by LevelRecord.level in percent */
 -#define SET_SCALED(n)     player_state.attack_stats.values[n] = (item_def->attack_by_level[record->level_index].values[n] + record->gained_values[n]) * record->level / 100
+-
 +#define SET_SCALED(n)     player_state.attack_stats.values[n] = port_generated_scale_equipment_stat(item_def->attack_by_level[record->level_index].values[n] + record->gained_values[n], record->level)
- 
-@@ -150,1 +182,25 @@
++
 +void Player_RecomputeStats(void);
 +void Player_PickChargingMagic(void);
 +void Sound_StopVoice(s8 slot);
@@ -2669,7 +2211,9 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..a4ee1e27dc121b949370f43422679456
 +    }
 +}
  /* Sets the player up for a new game. */
-@@ -253,12 +309,19 @@ void Player_Update(void) {
+ void Player_ResetForNewGame(void) {
+     int i;
+@@ -253,12 +309,19 @@
      }
      held = pad_state[0];
      pressed = pad_state[1];
@@ -2689,7 +2233,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..a4ee1e27dc121b949370f43422679456
      if (game_status.player_control != 0 && !(game_status.update_hold_flags & 1)) {
          PLAYER_STATUS(&player_state)->bit38 = FALSE;
          PLAYER_STATUS(&player_state)->bit39 = FALSE;
-@@ -378,8 +441,15 @@ void Player_Update(void) {
+@@ -378,8 +441,15 @@
      }
      if (game_status.player_control != 0 && !(game_status.update_hold_flags & 1)) {
          Player_Move(held, pressed);
@@ -2707,7 +2251,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..a4ee1e27dc121b949370f43422679456
          Player_UpdateBreath();
          Player_UpdateAilmentImmunity();
          Player_UpdateDying();
-@@ -515,7 +585,7 @@ void Player_Update(void) {
+@@ -515,7 +585,7 @@
      game_status.movement_input_enabled = 1;
  }
  
@@ -2716,7 +2260,10 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..a4ee1e27dc121b949370f43422679456
  
  /* Draws the colours that lie over the screen (PlayerScreenTint). */
  void Player_DrawScreenTints(void) {
-@@ -719,1 +789,8 @@ void Player_UpdateActions(u16 held, u16 pressed) {
+@@ -716,6 +786,13 @@
+ void Player_UpdateActions(u16 held, u16 pressed) {
+     PlayerItemDef *def;
+ 
 +    if (destroyed_equipment_models_pending) {
 +        if (game_status.bit14) {
 +            player_state.frames_since_item_action = 2;
@@ -2725,7 +2272,9 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..a4ee1e27dc121b949370f43422679456
 +        destroyed_equipment_models_pending = 0;
 +    }
      player_state.cast_launched_shot = 0;
-@@ -890,11 +967,10 @@ void Player_SwingWeapon(u16 held, u16 pressed) {
+     def = &weapon_defs[player_state.weapon];
+     player_state.magic1_asked = 0;
+@@ -890,11 +967,10 @@
      }
  }
  
@@ -2738,7 +2287,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..a4ee1e27dc121b949370f43422679456
  }
  
  /* Handler of an item that shoots: on the button, starts the motion and launches the item's shot. */
-@@ -921,7 +997,7 @@ void Player_FireProjectile(u16 held, u16 pressed) {
+@@ -921,7 +997,7 @@
      }
  }
  
@@ -2747,22 +2296,25 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..a4ee1e27dc121b949370f43422679456
  static u8 D_0057A348[8] __attribute__((section(".bss")));  /* 0x57A348 the eight bytes before the requests */
  static Unk1B1470Request bow_shot_requests[32];                     /* 0x57A350 the bow's requests, one per shot */
  
-@@ -1019,11 +1095,12 @@ void Player_HolsterWeapon(void) {
+@@ -1019,11 +1095,12 @@
      ModelMotion_Step(WEAPON_MODEL);
      if (MODEL_CHANNEL(WEAPON_MODEL)->blend_left == 0) {
          Effect_FreePlayerWeaponKinds();
 -        player_weapon_step[0] = 0;
-+        player_state.item_action_step = 0;
-     }
- }
- 
+-    }
+-}
+-
 -extern float view_ray_direction[];
++        player_state.item_action_step = 0;
++    }
++}
++
 +extern EventRunner view_ray_status;
 +#define view_ray_direction (view_ray_status.view_direction)
  
  int Player_CanFireAtAim(void) {
      float vec[4];
-@@ -1039,8 +1116,6 @@ int Player_CanFireAtAim(void) {
+@@ -1039,8 +1116,6 @@
      return result;
  }
  
@@ -2771,7 +2323,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..a4ee1e27dc121b949370f43422679456
  
  void Player_UpdateWeaponAim(void) {
      float vec[4];
-@@ -1060,11 +1135,6 @@ extern f32 identity_matrix[16];
+@@ -1060,11 +1135,6 @@
  
  /* the pad bits of each control */
  
@@ -2783,7 +2335,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..a4ee1e27dc121b949370f43422679456
  float Angle_Wrap(float);
  int Angle_Approach(float *, float, float);
  int Sound_PlayMap(int);
-@@ -1074,8 +1144,8 @@ void Player_FindFloorMaterial(void);
+@@ -1074,8 +1144,8 @@
  void Player_CollideWithEntities(int);
  void Player_CollideWithMapObjects(int);
  
@@ -2794,7 +2346,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..a4ee1e27dc121b949370f43422679456
  
  #define STEP_LENGTH 25.0f
  
-@@ -1348,6 +1418,30 @@ void Player_Move(u16 buttons, u16 unused_pressed) {
+@@ -1348,6 +1418,30 @@
          }
      }
  
@@ -2825,10 +2377,11 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..a4ee1e27dc121b949370f43422679456
      /* falling */
      if (game_status.player_control != 0 && !(game_status.update_hold_flags & 1) && !((s32)(player_state.status_bits >> 36) & 1)) {
          if ((s32)(player_state.status_bits >> 33) & 1) {
-@@ -1365,6 +1459,21 @@ void Player_Move(u16 buttons, u16 unused_pressed) {
+@@ -1364,6 +1458,21 @@
+     if ((u16)player_state.timed_flags[4] != 0) {
          delta.x *= 0.5f;
          delta.y *= 0.5f;
-     }
++    }
 +    {
 +        /* PC: mouse look (port/sdk/controls.c, opt-in): the mouse turns with the pad, and looks before
 +           the pad's look speed and the limits; never while the view is being levelled */
@@ -2843,11 +2396,10 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..a4ee1e27dc121b949370f43422679456
 +                player_state.rotation.x += mouse_pitch;
 +            }
 +        }
-+    }
+     }
      player_state.rotation.y = Angle_Wrap(player_state.rotation.y + delta.y);
      player_state.rotation.x += delta.x;
-     if (player_state.rotation.x > 1.012291f) {
-@@ -1447,7 +1556,7 @@ void Player_Move(u16 buttons, u16 unused_pressed) {
+@@ -1447,7 +1556,7 @@
      }
  
      if ((s32)(player_state.status_bits >> 37) & 1) {
@@ -2856,7 +2408,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..a4ee1e27dc121b949370f43422679456
          if (player_state.landing_dip_frame++ >= player_state.landing_dip_frames) {
              player_state.status_bits &= ~PLAYER_FLAG_37;
              player_state.landing_dip_offset = 0.0f;
-@@ -1500,7 +1609,7 @@ void Player_Move(u16 buttons, u16 unused_pressed) {
+@@ -1500,7 +1609,7 @@
          }
      }
  
@@ -2865,7 +2417,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..a4ee1e27dc121b949370f43422679456
          player_state.hp_now = 0;
          player_state.hp_bar_level = 0;
          Player_UpdateDying();
-@@ -1509,7 +1618,7 @@ void Player_Move(u16 buttons, u16 unused_pressed) {
+@@ -1509,7 +1618,7 @@
  
  /* What the ground under the player does to him: death, poison (by chance or at once), damage, or experience. */
  void Player_ApplyGroundEffects(void) {
@@ -2874,7 +2426,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..a4ee1e27dc121b949370f43422679456
          player_state.hp_now = 0;
          player_state.hp_bar_level = 0;
          if (player_state.death_timer == 0) {
-@@ -1575,7 +1684,7 @@ void Player_TakeFallDamage(float speed) {
+@@ -1575,7 +1684,7 @@
      if (player_state.stepped_on_entity != 0) {
          amount = amount * 60 / 100;
      } else if ((player_state.status_bits >> 38 & 1) == 1) {
@@ -2883,7 +2435,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..a4ee1e27dc121b949370f43422679456
              amount = amount * 80 / 100;
          }
      }
-@@ -1608,7 +1717,7 @@ void Player_StopWalking(void) {
+@@ -1608,7 +1717,7 @@
      player_state.look_speed = 0.0f;
      player_state.turn_speed = 0.0f;
      player_state.stride_phase = 0;
@@ -2892,7 +2444,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..a4ee1e27dc121b949370f43422679456
  }
  
  /* The breath bar under water (status bit 39, which Player_CollideWithMap sets while the water surface, strip
-@@ -1623,7 +1732,7 @@ void Player_UpdateBreath(void) {
+@@ -1623,7 +1732,7 @@
      int filled;
  
      player = &player_state;
@@ -2901,7 +2453,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..a4ee1e27dc121b949370f43422679456
      is_set = (player->status_bits >> 39) & 1;
      if (is_set != was_set) {
          if (is_set != 0) {
-@@ -2096,7 +2205,10 @@ void Player_RecomputeStats(void) {
+@@ -2096,7 +2205,10 @@
      if (player_state.equipment[EQUIP_HELM] == ITEM_WORN_INDEX(ITEM_ANGELIC_CROWN)) {
          player_state.mp_max += player_state.mp_max / 5;
      }

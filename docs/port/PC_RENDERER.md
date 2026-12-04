@@ -182,6 +182,88 @@ samples, about 140 MB each), and there are three sets (kf4-pc's, the pump's, the
 holds 2.4 GB. Less needs fewer or smaller copies (only the rows of the buffer shown, or only the surfaces the walk
 draws on).
 
+## Known uploads: the textures named by where they come from (2026-12-03)
+
+The game sends most of its textures again every frame: each slot's texture table is a list of DMA REF tags to upload
+packets built once, when the table was loaded (decomp's `gfx/texture_table.c`). Until now the renderer was handed
+every byte of them each frame (2.6-7.7 MB: copied into kf4-pc's inbox, gathered by the GIF front end, then hashed and
+compared by the texture store to find the upload it already had).
+
+Now the DMA thread names them (`port/gs/shared/known_uploads.h`). An IMAGE tag whose data is whole in a feed read
+straight from EE RAM is a block, found by its EE address and size and compared byte for byte with the copy kept when
+it was first sent; a new block, or new bytes at a known place, is kept once under a new id in `KnownBlocks`, which the
+two threads share. The renderer's feed (only the renderer's: paraLLEl-GS, GS captures and frame_interp.c's replays
+still get the game's bytes) has the IMAGE tag replaced by one A+D write of the port's register 0x7A naming the block.
+The front end reads the block's bytes in its place and reports `image_upload_known`; the texture store makes the
+upload again from the chunk it kept for that block at that place (`TextureStore::upload_known`: nothing hashed or
+compared), or takes it as an ordinary upload. Blocks the DMA thread lets go (new bytes at their place, or past a
+128 MB cap, least recently named first) are forgotten through the same register, after the writes that named them.
+A named feed is smaller than the game's packets it stands for, so it carries their size too (`pcr_gif_named`): the
+shell counts a frame's stretch in the game's bytes, as frame_interp.c does, or no frame would be kept for its pictures
+between (the first build's fault: every picture between drawn without the frame, 959 a second, caught by the pace
+test). VIF1's DIRECT now hands its whole payload to gs.c at once, not 4 KB at a time, so that a texture's IMAGE data is
+whole in one feed. `KF4_KNOWN_UPLOADS=0` turns it off (to compare).
+
+- Exact: pictures byte for byte the same on and off (headless dumps at 009, 000, 099 and 056, widescreen, `--renderer
+  pc`; all 64 maps loaded one after another in one run: 64 of 64 the same; at 009 at `--frame-rate 240` with
+  `KF4_INTERP_DRAW_ALL=1`, the pictures between too: 32 of 32, the same frames kept, 794 of 795); `known_uploads_test` feeds the same
+  streams to two front ends, one through the naming, and wants the same events; `pcr_textures_test`'s
+  `known_uploads_same` wants the same VRAM and textures from `upload_known` as from `upload`. ASan, UBSan and TSan
+  runs clean.
+- What it names: at 009, 65,641 of 76,398 uploads in a 2,600-vblank run (4.1 GB the renderer was not sent), from
+  117 blocks (6 MB kept); over all 64 maps, 177,161 of 217,559 from 2,212 blocks, 6 of them met with new bytes at
+  their place, 256 let go at the cap.
+- Speed: no measurable change in pictures a second. `pace_test.py --frame-rate unlocked`, three runs each, alternated,
+  one build with `KF4_KNOWN_UPLOADS` 0 and 1: 009 162.6 off (156-173) against 174.6 on (172-179); 000 227.5 off
+  (213-244) against 212.2 on (201-228); both inside the runs' spread, and in opposite directions. Before it, the
+  upload path was about 5% of kf4-pc's time at 009, and what it takes away (the hash and compare, the gathering,
+  about 2-3%) is less than the noise; the store's ownership walk (`own`, about 2.7%) is still made for every upload.
+  What it does take away: 3 GB of 5 GB of packets the renderer is handed in a 3,000-vblank run at 009.
+
+## Screen shaders: the CRT look (2026-12-03)
+
+Display > CRT > Screen Shader (`display.screen_shader`, `--screen-shader`): the picture drawn into the window like a
+CRT TV shows it, in place of the Scaling Filter. Ported from Verdite1 (its `port/renderer/vulkan/shaders/screen*`):
+Scanlines, Timothy Lottes' CRT flat and curved (public domain) and Hyllian's CRT (MIT, two passes, notice kept in
+`port/platform/shaders/hyllian.glsl`), with Hyllian's phosphor mask, curvature, scanline strength and brightness as
+settings shown with it. Verdite1's Sharp bilinear and LCD were left out.
+
+- The Vulkan presenter draws it (`port/platform/present_vk_screen.cpp`), in its render pass, from the PC renderer's
+  picture at its own size (`GsnScanout::image_view`); the renderer is told not to scale while a shader is on. The SDL
+  presenter has none. Menus and the overlay draw over it untouched.
+- The grid (`port_screen_grid`, tested by `screen_shader_test`): the game's 448 lines are 448 beams where the
+  letterbox has 3 window pixels a line (1344 high or more), else 224 beams of two lines averaged, so the gaps show.
+- A shader is a table entry in `port/include/port/screen_shader.h` and one in `present_vk_screen.cpp`'s `STAGES`;
+  `tools/screen_shaders.sh` compiles them into the committed `port/platform/shaders/screen_spirv.h`.
+- Cost (RX 9070 XT, 2560 x 1440, 009:0, the presenter's own GPU time, `KF4_PRESENT_TIME=1`): off 0.054 ms a
+  picture (a copy of the renderer's scaled picture; the renderer's scaling is not counted there), Scanlines 0.067,
+  CRT and Curved CRT 0.24, Hyllian 0.12.
+
+## Drivers without synchronization2 (2026-11-22)
+
+Granite makes no device without `VK_KHR_synchronization2` (Vulkan 1.3's core; an extension before it): "KHR_synchronization2
+is not supported. This is a hard requirement for Granite." A player's driver had Vulkan 1.2.170 (early 2021) and
+stopped there. The game now builds Khronos's synchronization2 layer (`third_party/vk-sync2-layer`,
+`cmake/vk_sync2_layer.cmake`) into `vk_layers/` beside `kf4`, and the launcher keeps that folder in a build.
+
+- At start, before any thread (`port_gs_find_vulkan_layers`, `pcr::sync2::let_loader_find_layer`), the game adds
+  `vk_layers/` to the loader's layer folders: `VK_ADD_LAYER_PATH` from loader 1.3.207 on. An older loader has only
+  `VK_LAYER_PATH`, which replaces the system's explicit layer folders (no validation layer on such a loader).
+- `make_instance` (pcr.cpp) makes Granite's instance as before, then asks each GPU. When one is below 1.3 as the instance
+  uses it and has no `VK_KHR_synchronization2`, the instance is made again with the layer
+  (`[pcr] VK_KHR_synchronization2 from VK_LAYER_KHRONOS_synchronization2`). Without the layer it says so, and Granite
+  stops as before.
+- On a driver with the extension, nothing changes: the layer is never enabled.
+- Granite falls back to the extension's `...KHR` functions when the core ones are missing (`PROMOTE_CALL`), and those
+  are the layer's.
+- Checked on RADV, 2026-11-22, by making Granite take Vulkan 1.2 and the KHR functions (temporary edits, not kept)
+  with `VK_SYNCHRONIZATION2_FORCE_ENABLE=1`. The layer then did the barriers and submits, and pictures 400, 900
+  and 1490 of `tests/newgame.pad` were byte for byte the same as without it. A run in a window, through 009, was fine too.
+  The same on the player's loader, Vulkan-Loader v1.2.170 built from source (`LD_LIBRARY_PATH`): the layer found through
+  `VK_LAYER_PATH`, its manifest taken, the same pictures.
+  Not yet run on a real Vulkan 1.2 driver, or on Windows (the DLL builds, with the loader's entry points).
+- Only the PC and scene renderers' instance; paraLLEl-GS (`--renderer gs`) still needs a driver with the extension.
+
 ## The reflection cut at the water (2026-11-14; `--reflection-clip`)
 
 A zombie standing in a pond had its feet in the water's reflection, sticking up behind its legs. The PS2 does the

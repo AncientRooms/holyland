@@ -14,7 +14,8 @@ layout(push_constant, std430) uniform Push {
     uint texa;       // TEXA: TA0 0-7, AEM 15, TA1 16-23
     uint tex1;       // TEX1: MMAG 0, MMIN 1-3, MXL 4-6, LCM 7, L 8-9; log2 of the anisotropy 10-12, the GPU's own
                      // level (PCR_TEX1_GPU_LEVELS) 13, the texture detail's bias to the GS's level 16-31 (signed,
-                     // 256ths; pcr_canvas.cpp's sampling_bits)
+                     // 256ths; pcr_canvas.cpp's sampling_bits); with the GPU's own level, 16-31 hold instead log2 of
+                     // the image's texels across one of the texture's (a finer font sheet's; 0 for the rest)
     float lod_k;     // TEX1's K
     uint levels;     // the texture's levels (mipmaps read: TEX1's MXL + 1 at most)
     ivec2 src_offset; // a texture from a surface: where in the surface's copy (GS pixels) it starts
@@ -136,6 +137,17 @@ layout(location = 4) flat in uint v_record_at;
 uint pcr_record_at = 0u;
 void pcr_take_record() {}
 #define pc u_records.r[pcr_record_at]
+#ifdef PCR_MOLTENVK
+// (macOS: each pixel its own record, no loop. Apple's GPUs load a field a pixel as cheaply, and the loop round the
+// whole shader cost its registers: Metal's compiler kept 180 values in copies across it, the shader ran a sixth of the
+// simdgroups it could at once, and the scene's world was the GPU's largest cost, 2026-12-02. The texture table's index
+// is then nonuniformEXT: pcr_prim.h's PCR_TABLE_AT.)
+#define PCR_EACH_RECORD(body) \
+    { \
+        pcr_record_at = v_record_at; \
+        body; \
+    }
+#else
 #define PCR_EACH_RECORD(body) \
     { \
         uint pcr_mine_ = v_record_at; \
@@ -148,6 +160,7 @@ void pcr_take_record() {}
             } \
         } \
     }
+#endif
 #else
 layout(location = 4) flat in uvec4 v_record[6];
 PcrRecord pcr_record;

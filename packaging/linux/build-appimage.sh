@@ -5,6 +5,7 @@
 #   usr/bin/<APP_ID>                  the launcher (built here with the release's own tools)
 #   usr/bin/libSDL3.so.0              its SDL3 (packaging/linux/build-sdl3.sh)
 #   usr/share/<APP_ID>/content/       the game's source, the tools, manifest.txt
+#   recomplauncher.json               how RecompLauncher sets the game up and starts it (docs/port/LAUNCHER.md)
 #
 # It does NOT need the disc: the game is built on the player's computer. Run it on Ubuntu 22.04 (the release
 # workflow does) or give an SDL3 built there: packaging/linux/build-appimage.sh [SDL3_PREFIX]. The game's tree
@@ -77,7 +78,7 @@ chmod +x "$APPDIR/AppRun"
 for d in "$APPDIR/usr/share/applications/$APP_ID.desktop" "$APPDIR/$APP_ID.desktop"; do
     { cat "$ROOT/packaging/shared/$APP_ID.desktop"; echo "X-AppImage-Version=$VERSION"; } > "$d"
 done
-# no mark of its own yet: a transparent square, so appimagetool accepts the entry
+# the mark (packaging/shared/holyland.png); without one, a transparent square, so appimagetool accepts the entry
 ICON="$ROOT/packaging/shared/$APP_ID.png"
 if [ ! -f "$ICON" ]; then
     ICON="$OUT/$APP_ID-blank.png"
@@ -94,11 +95,14 @@ PY
 fi
 cp "$ICON" "$APPDIR/usr/share/icons/hicolor/256x256/apps/$APP_ID.png"
 cp "$ICON" "$APPDIR/$APP_ID.png"
+cp "$ROOT/recomplauncher.json" "$APPDIR/"
 mkdir -p "$APPDIR/usr/share/doc/$APP_ID"
 [ -f "$ROOT/LICENSE" ] && cp "$ROOT/LICENSE" "$APPDIR/usr/share/doc/$APP_ID/"
 
 echo "==> appimagetool"
 TOOL="$("$ROOT/packaging/fetch.sh" appimagetool)"
 chmod +x "$TOOL"
-ARCH=x86_64 "$TOOL" --no-appstream --comp zstd "$APPDIR" "$OUT/$NAME-$VERSION-x86_64.AppImage"
+# -no-xattrs: files copied from a Fedora tree carry SELinux labels, and with them mksquashfs writes extended
+# symlink inodes that RecompLauncher's SquashFS reader (backhand) can't parse, so it won't unpack the image (issue 270)
+ARCH=x86_64 "$TOOL" --no-appstream --comp zstd --mksquashfs-opt -no-xattrs "$APPDIR" "$OUT/$NAME-$VERSION-x86_64.AppImage"
 echo "done: $OUT/$NAME-$VERSION-x86_64.AppImage ($(du -h "$OUT/$NAME-$VERSION-x86_64.AppImage" | cut -f1))"

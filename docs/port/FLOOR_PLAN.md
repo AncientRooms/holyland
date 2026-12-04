@@ -225,3 +225,13 @@ protect existing floor space and keep wall regions connected. Door/beam transiti
 anchors retain their original positions. Curve resolution samples each guide span
 as in the reference, avoiding unnecessary cell-by-cell subdivisions and excess
 model memory. Controls are retained across portal regeneration.
+
+## Upstream integration
+
+Ancient Rooms retains the Developer tools on Shift+F1 or backtick alongside
+upstream's F1 player menu. Generator notices use the player menu's notice API.
+Native game patches are merged as C sources, then regenerated against the pinned
+decompilation; generated maps keep their separate loading and gameplay modifiers.
+The fork has its own mod game-interface ID in `modding/game_interface.txt` because
+its native declarations differ from upstream. Mods built for upstream may require
+rebuilding against the fork's interface.

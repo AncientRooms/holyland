@@ -7,7 +7,8 @@
 // - or paraLLEl-GS's (--renderer gs): its pixels, copied into a buffer
 //   and from there into an image of the presenter's own;
 // blitted into the swapchain's image, scaled and placed as port_video_fit says (4:3 or the widescreen
-// 16:9, with black bars, or stretched), filtered as "Smooth scaling" says. Dear ImGui's draw lists
+// 16:9, with black bars, or stretched), filtered as "Smooth scaling" says; or, with a screen shader (a CRT's look,
+// port/include/port/screen_shader.h), drawn by it from the picture at its own size (present_vk_screen.cpp). Dear ImGui's draw lists
 // (the settings overlay, port/overlay/overlay.cpp) go over it in a render
 // pass, with ImGui's own Vulkan backend (third_party/imgui/backends/imgui_impl_vulkan.cpp), and the player menu's
 // triangles (port/include/port/player_ui.h) with its own pipeline (present_vk_ui.cpp), under ImGui's.
@@ -38,6 +39,7 @@
 #include "imgui.h"
 #include "flash_ring.h"
 #include "port/zone_scope.hpp"
+#include "present_vk_screen.hpp"
 #ifdef KF4_HAVE_PLAYER_UI
 #include "present_vk_ui.hpp"
 #endif
@@ -47,6 +49,7 @@ extern "C" {
 #include "port/mouse_lead.h"
 #include "port/overlay.h"
 #include "port/debug.h"
+#include "port/exit_codes.h"
 #include "port/platform.h"
 #include "port/player_ui.h"
 #include "port/present_vk.h"
@@ -72,6 +75,7 @@ namespace {
     X(vkDestroySwapchainKHR)                                                                               \
     X(vkGetSwapchainImagesKHR)                                                                             \
     X(vkAcquireNextImageKHR)                                                                               \
+    X(vkGetFenceStatus)                                                                                    \
     X(vkQueuePresentKHR)                                                                                   \
     X(vkQueueSubmit)                                                                                       \
     X(vkQueueWaitIdle)                                                                                     \
@@ -200,6 +204,9 @@ struct Presenter {
     VkSurfaceFormatKHR format = {};
     VkSwapchainKHR swapchain = VK_NULL_HANDLE;
     VkExtent2D extent = {};
+    int made_for_w = -1, made_for_h = -1; // (the window's size in pixels the swapchain was made for: its extent is the
+                                          // surface's, which may differ, and it is not made again for each picture)
+    bool failing = false;                 // (making the swapchain failed, logged once until one is made)
     bool can_read = false; // the swapchain's images can be copied from (KF4_OVERLAY_SHOT)
     std::vector<SwapImage> images;
     bool stale = true;     // the swapchain is to be made again (a new size, vsync, or out of date)
@@ -244,12 +251,75 @@ struct Presenter {
 };
 Presenter pr;
 
+// (a stopgap until ImGui is retired, docs/port/PLAYER_UI.md) The overlay's draw lists as the game's thread made them at
+// its last vblank, copied, for the pictures' thread's presents (port_vk_overlay_keep). Under video.c's present lock,
+// as every use of ImGui's draw lists and textures here is: Textures is ImGui's own list, which the backend updates as it
+// draws.
+class KeptOverlay {
+public:
+    KeptOverlay() = default;
+    KeptOverlay(const KeptOverlay &) = delete;
+    KeptOverlay &operator=(const KeptOverlay &) = delete;
+    ~KeptOverlay() {
+        forget();
+    }
+
+    void keep(const ImDrawData *from) {
+        forget();
+        if (from == nullptr || !from->Valid) {
+            return;
+        }
+        for (const ImDrawList *list : from->CmdLists) {
+            data_.AddDrawList(list->CloneOutput());
+        }
+        data_.DisplayPos = from->DisplayPos;
+        data_.DisplaySize = from->DisplaySize;
+        data_.FramebufferScale = from->FramebufferScale;
+        data_.OwnerViewport = from->OwnerViewport;
+        data_.Textures = from->Textures;
+        data_.Valid = true;
+    }
+
+    void forget() {
+        for (ImDrawList *list : data_.CmdLists) {
+            IM_DELETE(list);
+        }
+        data_.Clear();
+    }
+
+    // The kept draw lists, or nullptr
+    ImDrawData *data() {
+        return data_.Valid ? &data_ : nullptr;
+    }
+
+private:
+    ImDrawData data_;
+};
+KeptOverlay kept_overlay;
+
 void fold_check_print(); // (KF4_PRESENT_FOLD_CHECK's, below)
 
-void check(VkResult result) {
-    if (result < 0) {
-        std::fprintf(stderr, "[present] Vulkan error %d\n", int(result));
+// A lost device (the driver reset the GPU: on Windows a "TDR", or a driver update or crash) never comes back, and
+// every wait and submit after it fails at once: the game would go on behind a frozen picture. It ends, as the PC
+// renderer's hang watch does, with the code the launcher's crash page explains.
+[[noreturn]] void device_lost(const char *where) {
+    std::fprintf(stderr, "[present] the GPU was lost (%s): its driver reset it or stopped; the game ends\n", where);
+    std::fflush(stderr);
+    std::_Exit(PORT_EXIT_GPU_LOST);
+}
+
+void check(VkResult result, const char *where) {
+    if (result == VK_ERROR_DEVICE_LOST) {
+        device_lost(where);
     }
+    if (result < 0) {
+        std::fprintf(stderr, "[present] Vulkan error %d (%s)\n", int(result), where);
+    }
+}
+
+// (the ImGui overlay's Vulkan calls: ImGui_ImplVulkan's callback)
+void check_overlay(VkResult result) {
+    check(result, "the overlay");
 }
 
 // ---- Memory --------------------------------------------------------------------------------------
@@ -319,7 +389,7 @@ void free_buffer(VkBuffer *buffer, VkDeviceMemory *memory) {
 // Every command buffer of the presenter's has run
 void wait_frames() {
     for (Frame &f : pr.frames) {
-        vk.vkWaitForFences(pr.device, 1, &f.done, VK_TRUE, UINT64_MAX);
+        check(vk.vkWaitForFences(pr.device, 1, &f.done, VK_TRUE, UINT64_MAX), "waiting for a frame");
     }
 }
 
@@ -384,6 +454,107 @@ void wait_queue() {
     gsr_queue_unlock();
 }
 
+// A new surface for the window, after one was lost: false if none can be made now (logged once until one is; tried
+// again at each picture by make_swapchain)
+bool make_surface() {
+    static bool failing;
+    if (!SDL_Vulkan_CreateSurface(pr.window, pr.instance, nullptr, &pr.surface)) {
+        if (!failing) {
+            std::fprintf(stderr, "[present] no Vulkan surface for the window: %s; tried again at each picture\n",
+                         SDL_GetError());
+        }
+        failing = true;
+        pr.surface = VK_NULL_HANDLE;
+        return false;
+    }
+    VkBool32 supported = VK_FALSE;
+    VkResult asked = vk.vkGetPhysicalDeviceSurfaceSupportKHR(pr.gpu, pr.family, pr.surface, &supported);
+    if (asked != VK_SUCCESS || !supported) {
+        check(asked, "vkGetPhysicalDeviceSurfaceSupportKHR");
+        if (!failing) {
+            std::fprintf(stderr, "[present] the new surface cannot be presented to (VkResult %d); tried again at each "
+                                 "picture\n",
+                         int(asked));
+        }
+        failing = true;
+        vk.vkDestroySurfaceKHR(pr.instance, pr.surface, nullptr);
+        pr.surface = VK_NULL_HANDLE;
+        return false;
+    }
+    if (failing) {
+        std::fprintf(stderr, "[present] the window has a surface again\n");
+    }
+    failing = false;
+    return true;
+}
+
+// (VK_ERROR_SURFACE_LOST_KHR) The window's surface made again, and the swapchain at the next picture: without it
+// every acquire after a lost surface fails and the window stays black or frozen
+void remake_surface() {
+    wait_queue();
+    drop_swapchain_images();
+    if (pr.swapchain != VK_NULL_HANDLE) {
+        vk.vkDestroySwapchainKHR(pr.device, pr.swapchain, nullptr);
+        pr.swapchain = VK_NULL_HANDLE;
+    }
+    if (pr.surface != VK_NULL_HANDLE) {
+        vk.vkDestroySurfaceKHR(pr.instance, pr.surface, nullptr);
+        pr.surface = VK_NULL_HANDLE;
+    }
+    pr.stale = true;
+    std::fprintf(stderr, "[present] the window's surface was lost: made again\n");
+    make_surface();
+}
+
+// (vkQueueSubmit failed, with the queue lock held: out of memory, as a lost GPU has ended the game) The frame put
+// back as if it had run: its fence was reset and nothing would signal it, so the next wait for it would never
+// return, the game held on its last picture with its sound going on. An empty batch takes the swapchain image's
+// semaphore and signals the fence; the image is not presented, so the swapchain is made again.
+void frame_not_submitted(Frame &f) {
+    VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    VkSubmitInfo empty = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    empty.waitSemaphoreCount = 1;
+    empty.pWaitSemaphores = &f.acquired;
+    empty.pWaitDstStageMask = &stage;
+    VkResult result = vk.vkQueueSubmit(pr.queue, 1, &empty, f.done);
+    if (result != VK_SUCCESS) {
+        check(result, "vkQueueSubmit (an empty batch)");
+        device_lost("nothing can be submitted to the GPU's queue"); // (rather than wait for ever)
+    }
+    pr.stale = true;
+}
+
+// (an acquire's or a present's result, past out of date and suboptimal) A swapchain or surface that cannot be used
+// is made again at the next picture, not used again as it is
+void swapchain_error(VkResult result, const char *where) {
+    check(result, where);
+    if (result == VK_ERROR_SURFACE_LOST_KHR) {
+        remake_surface();
+        return;
+    }
+    if (result < 0) {
+        pr.stale = true;
+    }
+}
+
+// The longest a picture waits for a swapchain image: a compositor or driver that stops giving them back (a hidden
+// window on some, a swapchain gone bad) held the game on its last picture for good, with its sound going on
+constexpr uint64_t ACQUIRE_MOST_NS = 1'000'000'000;
+
+// (an acquire that waited ACQUIRE_MOST_NS for nothing) The picture not shown, and the swapchain made again at the
+// next; the first few in the log
+void acquire_timed_out() {
+    enum { LOGGED_MOST = 4 };
+    static int logged;
+    if (logged < LOGGED_MOST) {
+        logged++;
+        std::fprintf(stderr, "[present] no swapchain image for %llu ms: the picture not shown, the swapchain made "
+                             "again%s\n",
+                     (unsigned long long)(ACQUIRE_MOST_NS / 1000000), logged == LOGGED_MOST ? " (no more logged)" : "");
+    }
+    pr.stale = true;
+}
+
 // The swapchain mode asked for over vsync's (Presenter::mode_wanted), from the options as they are now
 int wanted_mode() {
     if (port_options.adaptive_sync) {
@@ -395,13 +566,30 @@ int wanted_mode() {
     return port_options.tearing ? 2 : 1;
 }
 
+// A swapchain that could not be made, in the log once until one is made: nothing is presented meanwhile, and the
+// window shows black or the last picture
+void swapchain_failed(const char *why, VkResult result) {
+    if (!pr.failing) {
+        std::fprintf(stderr, "[present] no swapchain: %s (VkResult %d); nothing is shown until one is made\n", why,
+                     int(result));
+    }
+    pr.failing = true;
+}
+
 // The swapchain for the window's size and the vsync setting: false if there is none now (the window
-// is minimised, or it failed)
+// is minimised, or it failed). Made again at the next picture until it is made.
 bool make_swapchain() {
+    pr.stale = true;
+    if (pr.surface == VK_NULL_HANDLE && !make_surface()) {
+        return false; // (lost, and not made again yet: logged)
+    }
     int drawable_w = 0, drawable_h = 0;
     SDL_GetWindowSizeInPixels(pr.window, &drawable_w, &drawable_h);
     VkSurfaceCapabilitiesKHR caps;
-    if (vk.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(pr.gpu, pr.surface, &caps) != VK_SUCCESS) {
+    VkResult asked = vk.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(pr.gpu, pr.surface, &caps);
+    if (asked != VK_SUCCESS) {
+        check(asked, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+        swapchain_failed("the window's surface could not be asked about", asked);
         return false;
     }
     VkExtent2D extent = caps.currentExtent;
@@ -459,7 +647,7 @@ bool make_swapchain() {
         usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     }
     if ((caps.supportedUsageFlags & usage) != usage) {
-        std::fprintf(stderr, "[present] the swapchain's images cannot be drawn into by a copy\n");
+        swapchain_failed("the swapchain's images cannot be drawn into by a copy", VK_SUCCESS);
         return false;
     }
     VkCompositeAlphaFlagBitsKHR alpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
@@ -496,11 +684,15 @@ bool make_swapchain() {
         pr.swapchain = VK_NULL_HANDLE;
     }
     if (result != VK_SUCCESS) {
-        std::fprintf(stderr, "[present] no swapchain (%d)\n", int(result));
+        check(result, "vkCreateSwapchainKHR");
+        swapchain_failed("vkCreateSwapchainKHR failed", result);
         return false;
     }
     pr.swapchain = swapchain;
     pr.extent = extent;
+    pr.made_for_w = drawable_w;
+    pr.made_for_h = drawable_h;
+    pr.failing = false;
 
     vk.vkGetSwapchainImagesKHR(pr.device, swapchain, &count, nullptr);
     std::vector<VkImage> list(count);
@@ -777,6 +969,7 @@ struct Flash {
     VkImage image = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
     uint32_t width = 0, height = 0, layers = 0;
+    uint32_t layers_asked = 0; // (flash_ring_size's: layers is fewer when the driver's layout took more than the most)
     bool fresh = false; // made, and not yet in its layout (GENERAL)
     uint32_t head = 0, count = 0;
     std::vector<FlashPicture> pictures;
@@ -791,6 +984,7 @@ struct Flash {
     char folder[1100] = {};
     std::atomic<int> wanted{0};
     std::atomic<int> writing{0};
+    bool newest_only = false; // (set before wanted) the newest picture alone, the ring kept, no message (a report's)
     SDL_Thread *thread = nullptr;
     // the writer's copy of the ring's order
     uint32_t first = 0, n = 0;
@@ -815,8 +1009,20 @@ void flash_free() {
     }
     fl.image = VK_NULL_HANDLE;
     fl.memory = VK_NULL_HANDLE;
-    fl.layers = fl.width = fl.height = fl.head = fl.count = 0;
+    fl.layers = fl.layers_asked = fl.width = fl.height = fl.head = fl.count = 0;
     fl.megabytes = 0;
+}
+
+// The ring's image made (fl.image) and what memory it needs: false, and logged, when it could not be made
+bool flash_image(const VkImageCreateInfo &info, VkMemoryRequirements &req) {
+    if (vk.vkCreateImage(pr.device, &info, nullptr, &fl.image) != VK_SUCCESS) {
+        fl.image = VK_NULL_HANDLE;
+        std::fprintf(stderr, "[present] the flash recorder's ring (%u x %u x %u) could not be made\n", info.extent.width,
+                     info.extent.height, info.arrayLayers);
+        return false;
+    }
+    vk.vkGetImageMemoryRequirements(pr.device, fl.image, &req);
+    return true;
 }
 
 // The ring for a picture of w x h (its place in the window): false when there is none (off, or not made)
@@ -848,7 +1054,7 @@ bool flash_ring(int w, int h) {
     }
     const FlashRingSize size = flash_ring_size(seconds, hz, rows, w, h, fl.most_bytes);
     const uint32_t layers = size.layers, width = size.width, height = size.height;
-    if (fl.image != VK_NULL_HANDLE && fl.layers == layers && fl.width == width && fl.height == height) {
+    if (fl.image != VK_NULL_HANDLE && fl.layers_asked == layers && fl.width == width && fl.height == height) {
         return true;
     }
     if (fl.writing.load() || (fl.failed && fl.seconds_made == seconds && fl.height_made == rows)) {
@@ -870,13 +1076,20 @@ bool flash_ring(int w, int h) {
     info.tiling = VK_IMAGE_TILING_OPTIMAL;
     info.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    if (vk.vkCreateImage(pr.device, &info, nullptr, &fl.image) != VK_SUCCESS) {
-        fl.image = VK_NULL_HANDLE;
-        std::fprintf(stderr, "[present] the flash recorder's ring (%u x %u x %u) could not be made\n", width, height, layers);
+    VkMemoryRequirements req;
+    if (!flash_image(info, req)) {
         return false;
     }
-    VkMemoryRequirements req;
-    vk.vkGetImageMemoryRequirements(pr.device, fl.image, &req);
+    // (held to the most as allocated: a driver's layout of the pictures can take far more than their texels)
+    const uint32_t fitting = flash_ring_layers_allocated(layers, req.size, fl.most_bytes);
+    if (fitting != layers) {
+        vk.vkDestroyImage(pr.device, fl.image, nullptr);
+        fl.image = VK_NULL_HANDLE;
+        info.arrayLayers = fitting;
+        if (!flash_image(info, req)) {
+            return false;
+        }
+    }
     VkMemoryAllocateInfo alloc = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     alloc.allocationSize = req.size;
     int type = memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
@@ -887,19 +1100,27 @@ bool flash_ring(int w, int h) {
         std::fprintf(stderr, "[present] no GPU memory for the flash recorder's ring (%.0f MB)\n", double(req.size) / 1048576.0);
         return false;
     }
-    vk.vkBindImageMemory(pr.device, fl.image, fl.memory, 0);
+    if (vk.vkBindImageMemory(pr.device, fl.image, fl.memory, 0) != VK_SUCCESS) {
+        vk.vkDestroyImage(pr.device, fl.image, nullptr);
+        vk.vkFreeMemory(pr.device, fl.memory, nullptr);
+        fl.image = VK_NULL_HANDLE;
+        fl.memory = VK_NULL_HANDLE;
+        std::fprintf(stderr, "[present] the flash recorder's ring could not be bound to its memory\n");
+        return false;
+    }
     fl.failed = false;
     fl.fresh = true;
     fl.width = width;
     fl.height = height;
-    fl.layers = layers;
+    fl.layers = info.arrayLayers;
+    fl.layers_asked = layers;
     fl.head = fl.count = 0;
     fl.megabytes = double(req.size) / 1048576.0;
-    fl.pictures.assign(layers, FlashPicture());
+    fl.pictures.assign(fl.layers, FlashPicture());
     std::fprintf(stderr,
                  "[present] flash recorder: the last %u pictures kept on the GPU at %u x %u (%.0f MB; at most %.0f MB, "
                  "for %d a second)\n",
-                 layers, width, height, fl.megabytes, double(fl.most_bytes) / 1048576.0, hz);
+                 fl.layers, width, height, fl.megabytes, double(fl.most_bytes) / 1048576.0, hz);
     return true;
 }
 
@@ -994,14 +1215,20 @@ int flash_writer(void *) {
     if (pool != VK_NULL_HANDLE) {
         vk.vkDestroyCommandPool(pr.device, pool, nullptr); // (and its command buffer)
     }
-    if (done == fl.n && ok) {
+    if (fl.newest_only) {
+        if (done != fl.n || !ok) {
+            std::fprintf(stderr, "[present] the newest picture could not be written to %s\n", fl.folder);
+        }
+    } else if (done == fl.n && ok) {
         port_debug_set_message("recorded %u pictures (the last %.1f s, %u x %u) in %s, written in %.1f s", done,
                                fl.n ? fl.written[fl.n - 1].seconds - fl.written[0].seconds : 0.0, fl.width, fl.height, fl.folder,
                                port_wall_seconds() - start);
     } else {
         port_debug_set_message("flash recorder: wrote %u of %u pictures to %s", done, fl.n, fl.folder);
     }
-    port_overlay_notify_debug();
+    if (!fl.newest_only) {
+        port_player_ui_notice(port_debug_message(), 4000); // (this thread set it just now)
+    }
     fl.writing.store(0);
     return 0;
 }
@@ -1020,13 +1247,15 @@ void flash_start_writer() {
     if (fl.image == VK_NULL_HANDLE || fl.count == 0) {
         return;
     }
-    fl.n = fl.count;
-    fl.first = (fl.head + fl.layers - fl.count) % fl.layers;
+    fl.n = fl.newest_only ? 1 : fl.count;
+    fl.first = (fl.head + fl.layers - fl.n) % fl.layers;
     fl.written.resize(fl.n);
     for (uint32_t k = 0; k < fl.n; k++) {
         fl.written[k] = fl.pictures[(fl.first + k) % fl.layers];
     }
-    fl.count = 0; // (the next pictures start a new ring)
+    if (!fl.newest_only) {
+        fl.count = 0; // (the next pictures start a new ring)
+    }
     fl.writing.store(1);
     fl.thread = SDL_CreateThread(flash_writer, "flash recorder", nullptr);
     if (fl.thread == nullptr) {
@@ -1176,6 +1405,7 @@ void flash_read_timer(Frame &f) {
 
 // Everything made so far, undone (a start that failed: the window goes back to SDL_Renderer)
 void close_all() {
+    kept_overlay.forget();
     if (pr.device != VK_NULL_HANDLE && vk.vkQueueWaitIdle != nullptr) {
         flash_free();
         for (Frame &f : pr.frames) {
@@ -1210,6 +1440,7 @@ void close_all() {
         }
         gsr_present_sharpens(0);
         free_sharpen();
+        screen_vk_close();
         fold_check_print();
         for (Frame &f : pr.frames) {
             free_buffer(&f.check_a, &f.check_a_memory);
@@ -1359,7 +1590,7 @@ void add_square(void *context, int x, int y, int width, int height, unsigned int
 
 // The window read back after the frame (KF4_OVERLAY_SHOT), as RGBA
 void read_window(Frame &f) {
-    vk.vkWaitForFences(pr.device, 1, &f.done, VK_TRUE, UINT64_MAX);
+    check(vk.vkWaitForFences(pr.device, 1, &f.done, VK_TRUE, UINT64_MAX), "waiting for a frame");
     uint32_t w = pr.extent.width, h = pr.extent.height;
     std::vector<uint32_t> pixels(size_t(w) * h);
     const uint32_t *in = static_cast<const uint32_t *>(pr.readback_map);
@@ -1458,9 +1689,13 @@ extern "C" int port_vk_open(void *sdl_window) {
         std::fprintf(stderr, "[present] no pipeline for the sharpening: the PC renderer sharpens the pictures\n");
         free_sharpen();
     }
+    ScreenVkSetup screen_setup = {pr.get_instance_proc_addr, pr.instance, pr.gpu, pr.device, pr.pass, FRAMES};
+    screen_vk_open(screen_setup); // (logged: without it the picture is copied as before)
 #ifdef KF4_HAVE_PLAYER_UI
     UiVkSetup ui_setup = {pr.get_instance_proc_addr, pr.instance, pr.gpu, pr.device, pr.pass, FRAMES};
-    ui_vk_open(ui_setup); // (logged when it cannot: the player menu is then not drawn)
+    if (!ui_vk_open(ui_setup)) { // (logged)
+        port_player_ui_cannot_draw();
+    }
 #endif
     static bool waits;
     if (!waits) {
@@ -1502,66 +1737,104 @@ extern "C" int port_vk_imgui_init(void) {
     info.PipelineInfoMain.RenderPass = pr.pass;
     info.PipelineInfoMain.Subpass = 0;
     info.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
-    info.CheckVkResultFn = check;
+    info.CheckVkResultFn = check_overlay;
     pr.imgui = ImGui_ImplVulkan_Init(&info);
     return pr.imgui;
 }
 
 // The frame profiler's zones (port/include/port/zones.h)
 static const ZoneId present_zone = port_zone_id("present", ZONE_WORK);
-static const ZoneId present_wait_zone = port_zone_id("present: wait for its frame and a swapchain image", ZONE_WAIT);
+static const ZoneId present_frame_zone = port_zone_id("present: wait for its frame (the GPU done with it)", ZONE_WAIT);
+static const ZoneId present_image_zone = port_zone_id("present: wait for a swapchain image (the screen's)", ZONE_WAIT);
 static const ZoneId present_overlay_zone = port_zone_id("present: the overlay drawn (ImGui)", ZONE_WORK);
 static const ZoneId present_queue_zone = port_zone_id("present: submit and vkQueuePresentKHR", ZONE_WAIT);
 
-extern "C" void port_vk_present(const uint32_t *pixels, uint32_t width, uint32_t height, int image, uint64_t tag,
-                                int overlay) {
-    if (!pr.up) {
+extern "C" void port_vk_overlay_keep(void) {
+    if (!pr.up || !pr.imgui || !port_overlay_visible() || pr.extent.width == 0) {
+        kept_overlay.forget();
         return;
+    }
+    ZoneScope overlay_zone(present_overlay_zone);
+    int x, y, w, h;
+    port_video_fit(int(pr.extent.width), int(pr.extent.height), &x, &y, &w, &h);
+    port_overlay_draw(x, y, w, h);
+    kept_overlay.keep(static_cast<const ImDrawData *>(port_overlay_draw_data()));
+}
+
+// (no_wait) a present left out because the swapchain had no image free (FIFO's queue full): the picture's tag kept, so
+// that the next present, if it has nothing new, shows this one and not the one before
+static void skipped_waiting(int image, uint64_t tag) {
+    if (image) {
+        pr.source = SOURCE_NATIVE;
+        pr.tag = tag;
+    }
+}
+
+extern "C" int port_vk_present(const uint32_t *pixels, uint32_t width, uint32_t height, int image, uint64_t tag,
+                               int overlay, int no_wait) {
+    if (!pr.up) {
+        return 1;
     }
     ZoneScope zone(present_zone);
     flash_start_writer(); // (F8)
     bool fresh = pixels != nullptr || image;
     // with nothing new, the window is drawn again only for the overlay
     if (!fresh && (pr.source == SOURCE_NONE || !port_overlay_visible())) {
-        return;
+        return 1;
     }
     if (SDL_GetWindowFlags(pr.window) & SDL_WINDOW_MINIMIZED) {
-        return;
+        return 1;
     }
     int drawable_w = 0, drawable_h = 0;
     SDL_GetWindowSizeInPixels(pr.window, &drawable_w, &drawable_h);
     if (drawable_w <= 0 || drawable_h <= 0) {
-        return;
+        return 1;
     }
     pr.mode_wanted = wanted_mode();
     if (pr.stale || pr.vsync_made != pr.vsync_wanted || pr.mode_made != pr.mode_wanted ||
-        pr.extent.width != uint32_t(drawable_w) ||
-        pr.extent.height != uint32_t(drawable_h)) {
+        pr.made_for_w != drawable_w || pr.made_for_h != drawable_h) {
         if (!make_swapchain()) {
-            return;
+            return 1;
         }
     }
 
     Frame &f = pr.frames[pr.frame];
-    int waiting = port_zone_begin(present_wait_zone);
-    vk.vkWaitForFences(pr.device, 1, &f.done, VK_TRUE, UINT64_MAX);
+    if (no_wait && vk.vkGetFenceStatus(pr.device, f.done) != VK_SUCCESS) {
+        skipped_waiting(image, tag);
+        return 0;
+    }
+    int waiting = port_zone_begin(present_frame_zone);
+    check(vk.vkWaitForFences(pr.device, 1, &f.done, VK_TRUE, UINT64_MAX), "waiting for a frame");
+    if (waiting) {
+        port_zone_end(present_frame_zone);
+    }
     flash_read_timer(f);
     own_read_timer(f);
     fold_check_read(f);
     uint32_t index = 0;
-    VkResult result = vk.vkAcquireNextImageKHR(pr.device, pr.swapchain, UINT64_MAX, f.acquired, VK_NULL_HANDLE, &index);
+    waiting = port_zone_begin(present_image_zone);
+    VkResult result = vk.vkAcquireNextImageKHR(pr.device, pr.swapchain, no_wait ? 0 : ACQUIRE_MOST_NS, f.acquired,
+                                               VK_NULL_HANDLE, &index);
     if (waiting) {
-        port_zone_end(present_wait_zone);
+        port_zone_end(present_image_zone);
+    }
+    if (no_wait && (result == VK_TIMEOUT || result == VK_NOT_READY)) {
+        skipped_waiting(image, tag);
+        return 0;
+    }
+    if (result == VK_TIMEOUT || result == VK_NOT_READY) {
+        acquire_timed_out();
+        return 1;
     }
     if (result == VK_ERROR_OUT_OF_DATE_KHR) {
         pr.stale = true;
-        return;
+        return 1;
     }
     if (result == VK_SUBOPTIMAL_KHR) {
         pr.stale = true; // (drawn all the same, and made again for the next)
     } else if (result != VK_SUCCESS) {
-        check(result);
-        return;
+        swapchain_error(result, "vkAcquireNextImageKHR");
+        return 1;
     }
     SwapImage &target = pr.images[index];
 
@@ -1596,11 +1869,15 @@ extern "C" void port_vk_present(const uint32_t *pixels, uint32_t width, uint32_t
     // sharpening), this one when it was made at this size
     int x, y, w, h;
     port_video_fit(int(pr.extent.width), int(pr.extent.height), &x, &y, &w, &h);
+    // (a screen shader draws from the picture at its own size: the PC renderer need not scale it)
+    const int screen_shader = screen_vk_up() ? port_video_screen_shader() : PORT_SCREEN_OFF;
     {
         int scaling = port_video_scaling();
         float sharpen = port_video_sharpen();
 
-        if (scaling == PORT_SCALING_BEST || sharpen > 0) {
+        if (screen_shader != PORT_SCREEN_OFF) {
+            gsr_set_present_scale(0, 0, 0);
+        } else if (scaling == PORT_SCALING_BEST || sharpen > 0) {
             gsr_set_present_scale(w, h, sharpen);
         } else {
             gsr_set_present_scale(0, 0, 0);
@@ -1613,6 +1890,9 @@ extern "C" void port_vk_present(const uint32_t *pixels, uint32_t width, uint32_t
     ImDrawData *draw = nullptr;
     const ui::Frame *menu = nullptr;
     bool shot = false;
+    if (!overlay && pr.imgui && port_overlay_visible()) {
+        draw = kept_overlay.data(); // (the pictures' thread: the game thread's draw lists of its last vblank)
+    }
     if (overlay) {
         ZoneScope overlay_zone(present_overlay_zone);
 #ifdef KF4_HAVE_PLAYER_UI
@@ -1620,6 +1900,10 @@ extern "C" void port_vk_present(const uint32_t *pixels, uint32_t width, uint32_t
         menu = player_ui_frame();
 #endif
         port_overlay_draw(x, y, w, h);
+        // ImGui's frames are now this thread's own: the kept copy is left behind by them, and the textures it names
+        // can go (the font's grows as new letters are drawn, Japanese most of all) before the pictures' thread draws it
+        // again once the player menu closes. Kept afresh at the next vblank.
+        kept_overlay.forget();
         draw = pr.imgui ? static_cast<ImDrawData *>(port_overlay_draw_data()) : nullptr;
         shot = port_overlay_shot_due() && pr.can_read;
     }
@@ -1688,6 +1972,32 @@ extern "C" void port_vk_present(const uint32_t *pixels, uint32_t width, uint32_t
     // place of the copy (one full window's write and read fewer than the PC renderer sharpening it into its own image)
     const bool sharpen_here = pictured && source == VkImage(scanout.scaled) && scanout.sharpen > 0 &&
                               scanout.scaled_view != 0 && pr.sharpen.pipeline != VK_NULL_HANDLE;
+    // The picture drawn by a screen shader (present_vk_screen.hpp) from the picture at its own size: not a picture
+    // the PC renderer scaled before the shader was chosen (that one is copied, as before)
+    ScreenVkDraw screen = {};
+    bool screen_here = pictured && screen_shader != PORT_SCREEN_OFF && have_scanout && !scaled &&
+                       source == VkImage(scanout.image) && scanout.image != scanout.scaled && scanout.image_view != 0;
+    if (screen_here) {
+        screen.shader = screen_shader;
+        screen.picture = VkImageView(scanout.image_view);
+        screen.grid = port_screen_grid(int(scanout.width), int(scanout.height), port_gs_native_scale_x(),
+                                       port_gs_native_scale(), h);
+        screen.x = x;
+        screen.y = y;
+        screen.w = w;
+        screen.h = h;
+        screen.mask = port_settings.crt_mask;
+        screen.curvature = port_settings.crt_curvature != 0;
+        screen.scanlines = float(port_settings.crt_scanlines) / 100.0f;
+        screen.brightness = float(port_settings.crt_brightness) / 100.0f;
+        // (the PC renderer's picture written before, read by the fragment shaders)
+        VkMemoryBarrier read = {VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        read.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+        read.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        vk.vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 1, &read,
+                                0, nullptr, 0, nullptr);
+        screen_here = screen_vk_prepare(cmd, pr.frame, screen); // (false, logged once: copied instead)
+    }
     const bool inside = x >= 0 && y >= 0 && x + w <= int(pr.extent.width) && y + h <= int(pr.extent.height);
     bool pass_open = false;
     auto begin_pass = [&] {
@@ -1698,7 +2008,7 @@ extern "C" void port_vk_present(const uint32_t *pixels, uint32_t width, uint32_t
         vk.vkCmdBeginRenderPass(cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
         pass_open = true;
     };
-    if (sharpen_here) {
+    if (screen_here || sharpen_here) {
         image_barrier(cmd, target.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                       VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                       VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
@@ -1709,9 +2019,13 @@ extern "C" void port_vk_present(const uint32_t *pixels, uint32_t width, uint32_t
         vk.vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 1, &read,
                                 0, nullptr, 0, nullptr);
         begin_pass();
-        draw_sharpened(cmd, pr.frame, VkImageView(scanout.scaled_view), x, y, w, h, scanout.sharpen);
+        if (screen_here) {
+            screen_vk_draw(cmd, pr.frame, screen, pr.extent.width, pr.extent.height);
+        } else {
+            draw_sharpened(cmd, pr.frame, VkImageView(scanout.scaled_view), x, y, w, h, scanout.sharpen);
+        }
         const bool readable = inside && pr.can_read;
-        const bool check = readable && fold_check_now(f, scanout, w, h);
+        const bool check = !screen_here && readable && fold_check_now(f, scanout, w, h);
         if ((fresh && readable) || check) {
             // (the flash recorder's ring: the picture as it is shown, sharpened, from the swapchain's image)
             vk.vkCmdEndRenderPass(cmd);
@@ -1742,7 +2056,7 @@ extern "C" void port_vk_present(const uint32_t *pixels, uint32_t width, uint32_t
                           VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                           VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
         } else if (fresh) {
-            flash_take(cmd, f, source, 0, 0, source_w, source_h, w, h); // (not sharpened: no other way)
+            flash_take(cmd, f, source, 0, 0, source_w, source_h, w, h); // (not sharpened or shaded: no other way)
         }
         own_timer_mark(cmd, f, 1);
     } else {
@@ -1856,11 +2170,15 @@ extern "C" void port_vk_present(const uint32_t *pixels, uint32_t width, uint32_t
     vk.vkResetFences(pr.device, 1, &f.done);
     int queueing = port_zone_begin(present_queue_zone);
     gsr_queue_lock();
-    check(vk.vkQueueSubmit(pr.queue, 1, &submit, f.done));
+    VkResult submitted = vk.vkQueueSubmit(pr.queue, 1, &submit, f.done);
+    if (submitted != VK_SUCCESS) {
+        check(submitted, "vkQueueSubmit");
+        frame_not_submitted(f);
+    }
     if (have_scanout) {
         gsr_scanout_release(); // (submitted: whatever the PC renderer writes into it next comes after)
     }
-    result = vk.vkQueuePresentKHR(pr.queue, &present);
+    result = submitted == VK_SUCCESS ? vk.vkQueuePresentKHR(pr.queue, &present) : VK_SUCCESS;
     gsr_queue_unlock();
     if (queueing) {
         port_zone_end(present_queue_zone);
@@ -1869,15 +2187,17 @@ extern "C" void port_vk_present(const uint32_t *pixels, uint32_t width, uint32_t
     if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
         pr.stale = true;
     } else {
-        check(result);
+        swapchain_error(result, "vkQueuePresentKHR");
     }
     if (shot) {
         read_window(f);
     }
     pr.frame = (pr.frame + 1) % FRAMES;
+    return 1;
 }
 
-extern "C" int port_vk_flash_write(const char *folder, char *why, size_t size) {
+// The ring's checks before a write: true when one can be asked for, else false with why
+static bool flash_can_write(char *why, size_t size) {
     if (!pr.up) {
         std::snprintf(why, size, "the Vulkan presenter is not up");
         return 0;
@@ -1894,10 +2214,55 @@ extern "C" int port_vk_flash_write(const char *folder, char *why, size_t size) {
         std::snprintf(why, size, "none presented yet");
         return 0;
     }
+    return true;
+}
+
+extern "C" int port_vk_flash_write(const char *folder, char *why, size_t size) {
+    if (!flash_can_write(why, size)) {
+        return 0;
+    }
     std::snprintf(fl.folder, sizeof(fl.folder), "%s", folder);
     int pictures = int(fl.count);
+    fl.newest_only = false;
     fl.wanted.store(1);
     return pictures;
+}
+
+extern "C" int port_vk_flash_write_newest(const char *folder, char *why, size_t size) {
+    if (!flash_can_write(why, size)) {
+        return 0;
+    }
+    std::snprintf(fl.folder, sizeof(fl.folder), "%s", folder);
+    fl.newest_only = true;
+    fl.wanted.store(1);
+    return 1;
+}
+
+extern "C" void port_vk_describe(char *out, size_t size) {
+    if (!pr.up || pr.gpu == VK_NULL_HANDLE) {
+        std::snprintf(out, size, "(the Vulkan presenter is not up)\n");
+        return;
+    }
+    VkPhysicalDeviceProperties props;
+    vk.vkGetPhysicalDeviceProperties(pr.gpu, &props);
+    VkPhysicalDeviceMemoryProperties memory;
+    vk.vkGetPhysicalDeviceMemoryProperties(pr.gpu, &memory);
+    double local_mb = 0;
+    for (uint32_t k = 0; k < memory.memoryHeapCount; k++) {
+        if (memory.memoryHeaps[k].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
+            local_mb += double(memory.memoryHeaps[k].size) / 1048576.0;
+        }
+    }
+    static const char *const kinds[] = {"other", "integrated", "discrete", "virtual", "CPU"};
+    std::snprintf(out, size,
+                  "GPU: %s (%s; vendor 0x%04x, device 0x%04x)\n"
+                  "GPU driver version: 0x%08x; Vulkan %u.%u.%u\n"
+                  "GPU memory (device-local heaps): %.0f MB\n"
+                  "Presenting: %u x %u\n",
+                  props.deviceName, props.deviceType < 5 ? kinds[props.deviceType] : "?", props.vendorID,
+                  props.deviceID, props.driverVersion, VK_API_VERSION_MAJOR(props.apiVersion),
+                  VK_API_VERSION_MINOR(props.apiVersion), VK_API_VERSION_PATCH(props.apiVersion), local_mb,
+                  pr.extent.width, pr.extent.height);
 }
 
 extern "C" int port_vk_flash_info(int *pictures, int *width, int *height, double *megabytes) {

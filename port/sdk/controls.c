@@ -7,32 +7,30 @@
                      twin-stick is: port/include/port/walk_keys.h), move the menus' cursor
        arrows        the d-pad: walk and turn, move the menus' cursor
        I J K L       the right stick: turn and look
-       Space         square (attack)                 E          cross (use, talk, confirm)
+       Space         square (attack)                 F          cross (use, talk, confirm)
        Q             triangle (magic)                Escape, Tab  circle (the menu, back)
        Z / C         L1 / R1 (side steps, a menu's pages)
        Page Down / Up  L2 / R2 (look down / up)      Enter      start (pause)
-       Backspace     select (the shortcut)           Left Shift  run (the separate run mod)
+       Backspace     select (the shortcut)           Left Shift  run (held)
    The mouse, held while the player is in control (the window focused, no menu over the game): moving turns and
    looks; left square, right triangle, middle cross, the side buttons L1 / R1. Out of play (menus, pause,
    dialogue) left is cross, right circle, middle cross (the menu mouse), and the wheel up / down. On a menu
    screen that takes pointing (port/include/port/menu_pointer.h) the mouse is let go: the pointer moves the
    cursor to the line under it and the left button chooses the line clicked; a click on nothing does nothing.
    Elsewhere out of play (a message, a cutscene) the mouse stays held and the cursor hidden. A menu over the
-   game (the player menu, the developers' overlay) or another window lets it go; a click in play takes it back.
+   game (the player menu, the full map) or another window lets it go; a click in play takes it back.
 
-   While the mouse is let go its cursor shows only while the mouse is what is being used: a key or a controller
-   hides it, moving or clicking the mouse shows it again.
+   While the mouse is let go its cursor hides after a short idle period. Mouse input brings it back.
 
    A controller's buttons are the PS2 pad's (A cross, B circle, X square, Y triangle, the shoulders and triggers
    L1 R1 L2 R2). F2 / F4 take and load a quick save (port/platform/quicksave.c), F5 / F7 save and load the quick
    slot's save state, and F3 shows or hides the frame-rate counter.
 
-   With the separate run mod on (--separate-run, the player menu's Controls tab), Left Shift and the controller's left stick
-   press run while held, and the action button (cross) only uses things. Off, Run is not used and the action
-   button runs, as on the PS2. Twin-stick controls (port/include/port/twin_stick.h, on by default) make a
+   On the keyboard running is Run's (Left Shift, held), and the action key (F) only uses things. A controller
+   has no Run: its action button (cross) runs and uses, as on the PS2. Twin-stick controls (port/include/port/twin_stick.h, on by default) make a
    controller's left stick walk and step sideways and the right stick turn and look; off, the left stick is the
    d-pad (walk and turn), as on the PS2. It changes only the controller's sticks: W A S D are the same either way
-   (unless instant WASD acceleration is on: port/include/port/walk_keys.h).
+   (port/include/port/walk_keys.h).
 
    Mouse look turns the player in Player_Move, where the game adds the pad's turning (port_mouse_look): each
    movement is applied once, so it neither coasts nor builds speed. A mouse button held as play starts or stops
@@ -43,12 +41,14 @@
 
 #include "port/automap.h"
 #include "port/controls.h"
+#include "port/own_text.h" /* OWN_WORD */
 #include "port/debug.h"
 #include "port/host.h"
 #include "port/menu_pointer.h"
 #include "port/mouse_lead.h"
 #include "port/cinematic.h"
 #include "port/overlay.h"
+#include "port/player_ui.h"
 #include "port/platform.h"
 #include "port/present_vk.h"
 #include "port/savestate.h"
@@ -69,9 +69,12 @@
 static struct {
     int captured;                /* the mouse is held (SDL's relative mouse mode) */
     int wants_capture;           /* the player has not let it go (ACTION_CAPTURE_MOUSE) */
-    int mouse_last;              /* the mouse was used last, not a key or a controller: its cursor shows */
-    int cursor_shown;            /* SDL's cursor is shown (while the mouse is let go) */
-    uint32_t motion_after;       /* SDL_GetTicks before which mouse motion is not the player's (SDL's warp) */
+    uint64_t mouse_activity;     /* SDL_GetTicks at the last mouse input */
+    int mouse_turning;           /* the mouse turned the view since a controller was last used (port_mouse_turning) */
+    PortDevice device;           /* used last (port_controls_device) */
+    int device_used;             /* a key, the mouse or a controller has been used: a controller plugged in no longer
+                                    changes it */
+    uint64_t motion_after;       /* SDL_GetTicks before which mouse motion is not the player's (SDL's warp) */
     uint32_t gameplay_ms;        /* SDL_GetTicks at the last read in play */
     int focused;
     int blocked;                 /* the overlay is open */
@@ -89,7 +92,9 @@ static struct {
     int wheel;                   /* wheel movement since the last read: +1 up, -1 down */
     uint32_t tap_until[16];      /* a short press is held this long, so the game's frame sees it */
     uint32_t wheel_until[2];
-    int run;                     /* Run is held */
+    int run;                     /* Run is held, on the keyboard (a controller has no Run) */
+    unsigned int pad_buttons;    /* libpad's buttons held on the controller, at the last read */
+    unsigned int action_bit;     /* the game's action button, as its last Player_Update said (cross until then) */
     int listen_action;           /* rebinding: the slot waiting for a press (-1: none) */
     int listen_slot;
     uint32_t listen_until;
@@ -101,50 +106,50 @@ static const struct {
     const char *label;
     unsigned int bit; /* libpad's button (0: a stick or the PC's own) */
 } actions[ACTION_COUNT] = {
-    [ACTION_UP] = {"up", "D-pad up", 0x0010},
-    [ACTION_DOWN] = {"down", "D-pad down", 0x0040},
-    [ACTION_LEFT] = {"left", "D-pad left", 0x0080},
-    [ACTION_RIGHT] = {"right", "D-pad right", 0x0020},
-    [ACTION_CROSS] = {"cross", "Cross", 0x4000},
-    [ACTION_CIRCLE] = {"circle", "Circle", 0x2000},
-    [ACTION_SQUARE] = {"square", "Square", 0x8000},
-    [ACTION_TRIANGLE] = {"triangle", "Triangle", 0x1000},
-    [ACTION_L1] = {"l1", "L1", 0x0400},
-    [ACTION_R1] = {"r1", "R1", 0x0800},
-    [ACTION_L2] = {"l2", "L2", 0x0100},
-    [ACTION_R2] = {"r2", "R2", 0x0200},
-    [ACTION_L3] = {"l3", "L3 (left stick press)", 0x0002},
-    [ACTION_R3] = {"r3", "R3 (right stick press)", 0x0004},
-    [ACTION_START] = {"start", "Start", 0x0008},
-    [ACTION_SELECT] = {"select", "Select", 0x0001},
-    [ACTION_LEFT_STICK_UP] = {"left_stick_up", "Walk forward", 0},
-    [ACTION_LEFT_STICK_DOWN] = {"left_stick_down", "Walk back", 0},
-    [ACTION_LEFT_STICK_LEFT] = {"left_stick_left", "Step left", 0},
-    [ACTION_LEFT_STICK_RIGHT] = {"left_stick_right", "Step right", 0},
-    [ACTION_RIGHT_STICK_UP] = {"right_stick_up", "Right stick up", 0},
-    [ACTION_RIGHT_STICK_DOWN] = {"right_stick_down", "Right stick down", 0},
-    [ACTION_RIGHT_STICK_LEFT] = {"right_stick_left", "Right stick left", 0},
-    [ACTION_RIGHT_STICK_RIGHT] = {"right_stick_right", "Right stick right", 0},
-    [ACTION_RUN] = {"run", "Run (hold)", 0},
-    [ACTION_CAPTURE_MOUSE] = {"capture_mouse", "Release / take back the mouse", 0},
-    [ACTION_QUICK_SAVE] = {"quick_save", "Save state (debugging, same build)", 0},
-    [ACTION_QUICK_LOAD] = {"quick_load", "Load state (debugging, same build)", 0},
-    [ACTION_GAME_SAVE] = {"game_quick_save", "Quick save", 0},
-    [ACTION_GAME_LOAD] = {"game_quick_load", "Quick load", 0},
-    [ACTION_GS_CAPTURE] = {"gs_capture", "GS frame capture (debug)", 0},
-    [ACTION_STATE_DUMP] = {"state_dump", "Game state dump (debug)", 0},
-    [ACTION_AUDIO_TAIL] = {"audio_tail", "Last 20 s of sound (debug)", 0},
-    [ACTION_FLASH_RECORD] = {"flash_record", "Flash recorder: the last pictures (debug)", 0},
-    [ACTION_SHOW_FPS] = {"show_fps", "Show / hide the frame rate", 0},
-    [ACTION_STATS_PANEL] = {"stats_panel", "Show / hide the stats panel (mod)", 0},
-    [ACTION_MAP] = {"map", "Map (the automap mod)", 0},
-    [ACTION_WEAPON_SWAP] = {"weapon_swap", "Swap weapon (hands mod)", 0},
-    [ACTION_SPELL_SWAP] = {"spell_swap", "Swap spell (hands mod)", 0},
-    [ACTION_HOTKEY_NEXT] = {"hotkey_next", "Next hotkey (hands mod)", 0},
-    [ACTION_HOTKEY_PREVIOUS] = {"hotkey_previous", "Previous hotkey (hands mod)", 0},
-    [ACTION_CINEMATIC_CAMERA] = {"cinematic_camera", "Cinematic camera: fly / land (cheat)", 0},
-    [ACTION_FLY_UP] = {"fly_up", "Cinematic camera: fly up", 0},
-    [ACTION_FLY_DOWN] = {"fly_down", "Cinematic camera: fly down", 0},
+    [ACTION_UP] = {"up", OWN_WORD("D-pad up"), 0x0010},
+    [ACTION_DOWN] = {"down", OWN_WORD("D-pad down"), 0x0040},
+    [ACTION_LEFT] = {"left", OWN_WORD("D-pad left"), 0x0080},
+    [ACTION_RIGHT] = {"right", OWN_WORD("D-pad right"), 0x0020},
+    [ACTION_CROSS] = {"cross", OWN_WORD("Cross"), 0x4000},
+    [ACTION_CIRCLE] = {"circle", OWN_WORD("Circle"), 0x2000},
+    [ACTION_SQUARE] = {"square", OWN_WORD("Square"), 0x8000},
+    [ACTION_TRIANGLE] = {"triangle", OWN_WORD("Triangle"), 0x1000},
+    [ACTION_L1] = {"l1", OWN_WORD("L1"), 0x0400},
+    [ACTION_R1] = {"r1", OWN_WORD("R1"), 0x0800},
+    [ACTION_L2] = {"l2", OWN_WORD("L2"), 0x0100},
+    [ACTION_R2] = {"r2", OWN_WORD("R2"), 0x0200},
+    [ACTION_L3] = {"l3", OWN_WORD("L3 (left stick press)"), 0x0002},
+    [ACTION_R3] = {"r3", OWN_WORD("R3 (right stick press)"), 0x0004},
+    [ACTION_START] = {"start", OWN_WORD("Start"), 0x0008},
+    [ACTION_SELECT] = {"select", OWN_WORD("Select"), 0x0001},
+    [ACTION_LEFT_STICK_UP] = {"left_stick_up", OWN_WORD("Walk forward"), 0},
+    [ACTION_LEFT_STICK_DOWN] = {"left_stick_down", OWN_WORD("Walk back"), 0},
+    [ACTION_LEFT_STICK_LEFT] = {"left_stick_left", OWN_WORD("Step left"), 0},
+    [ACTION_LEFT_STICK_RIGHT] = {"left_stick_right", OWN_WORD("Step right"), 0},
+    [ACTION_RIGHT_STICK_UP] = {"right_stick_up", OWN_WORD("Right stick up"), 0},
+    [ACTION_RIGHT_STICK_DOWN] = {"right_stick_down", OWN_WORD("Right stick down"), 0},
+    [ACTION_RIGHT_STICK_LEFT] = {"right_stick_left", OWN_WORD("Right stick left"), 0},
+    [ACTION_RIGHT_STICK_RIGHT] = {"right_stick_right", OWN_WORD("Right stick right"), 0},
+    [ACTION_RUN] = {"run", OWN_WORD("Run (hold)"), 0},
+    [ACTION_CAPTURE_MOUSE] = {"capture_mouse", OWN_WORD("Release / take back the mouse"), 0},
+    [ACTION_QUICK_SAVE] = {"quick_save", OWN_WORD("Save state (debugging, same build)"), 0},
+    [ACTION_QUICK_LOAD] = {"quick_load", OWN_WORD("Load state (debugging, same build)"), 0},
+    [ACTION_GAME_SAVE] = {"game_quick_save", OWN_WORD("Quick save"), 0},
+    [ACTION_GAME_LOAD] = {"game_quick_load", OWN_WORD("Quick load"), 0},
+    [ACTION_GS_CAPTURE] = {"gs_capture", OWN_WORD("GS frame capture (debug)"), 0},
+    [ACTION_STATE_DUMP] = {"state_dump", OWN_WORD("Game state dump (debug)"), 0},
+    [ACTION_AUDIO_TAIL] = {"audio_tail", OWN_WORD("Last 20 s of sound (debug)"), 0},
+    [ACTION_FLASH_RECORD] = {"flash_record", OWN_WORD("Flash recorder: the last pictures (debug)"), 0},
+    [ACTION_SHOW_FPS] = {"show_fps", OWN_WORD("Show / hide the frame rate"), 0},
+    [ACTION_STATS_PANEL] = {"stats_panel", OWN_WORD("Show / hide the stats panel (mod)"), 0},
+    [ACTION_MAP] = {"map", OWN_WORD("Map (the automap mod)"), 0},
+    [ACTION_WEAPON_SWAP] = {"weapon_swap", OWN_WORD("Swap weapon (hands mod)"), 0},
+    [ACTION_SPELL_SWAP] = {"spell_swap", OWN_WORD("Swap spell (hands mod)"), 0},
+    [ACTION_HOTKEY_NEXT] = {"hotkey_next", OWN_WORD("Next hotkey (hands mod)"), 0},
+    [ACTION_HOTKEY_PREVIOUS] = {"hotkey_previous", OWN_WORD("Previous hotkey (hands mod)"), 0},
+    [ACTION_CINEMATIC_CAMERA] = {"cinematic_camera", OWN_WORD("Cinematic camera: fly / land (cheat)"), 0},
+    [ACTION_FLY_UP] = {"fly_up", OWN_WORD("Cinematic camera: fly up"), 0},
+    [ACTION_FLY_DOWN] = {"fly_down", OWN_WORD("Cinematic camera: fly down"), 0},
 };
 
 /* The hands mod's key of the action, -1 none */
@@ -163,17 +168,55 @@ static int hands_key_of(int action) {
     }
 }
 
+/* The mods' keys (ACTION_MOD_FIRST ...): named at start from the mods' mod.json (port/platform/mods.c) */
+static char mod_ids[ACTION_MOD_LAST - ACTION_MOD_FIRST + 1][128];
+static char mod_labels[ACTION_MOD_LAST - ACTION_MOD_FIRST + 1][128];
+static int mod_used[ACTION_MOD_LAST - ACTION_MOD_FIRST + 1];
+static volatile int mod_presses[ACTION_MOD_LAST - ACTION_MOD_FIRST + 1];
+static volatile int mod_held[ACTION_MOD_LAST - ACTION_MOD_FIRST + 1];
+
+static int is_mod_action(int action) {
+    return action >= ACTION_MOD_FIRST && action <= ACTION_MOD_LAST;
+}
+
 const char *port_controls_action_label(int action) {
+    if (is_mod_action(action)) {
+        return mod_labels[action - ACTION_MOD_FIRST]; /* (a stable buffer: the menu keeps the pointer) */
+    }
     return action >= 0 && action < ACTION_COUNT ? actions[action].label : "?";
 }
 
 const char *port_controls_action_id(int action) {
+    if (is_mod_action(action)) {
+        return mod_ids[action - ACTION_MOD_FIRST][0] ? mod_ids[action - ACTION_MOD_FIRST] : "mod.unused";
+    }
     return action >= 0 && action < ACTION_COUNT ? actions[action].id : "?";
 }
 
+void port_controls_mod_action_used(int action, int used) {
+    if (is_mod_action(action)) {
+        mod_used[action - ACTION_MOD_FIRST] = used;
+    }
+}
+
+int port_controls_mod_presses(int action) {
+    int presses;
+
+    if (!is_mod_action(action)) {
+        return 0;
+    }
+    presses = mod_presses[action - ACTION_MOD_FIRST];
+    mod_presses[action - ACTION_MOD_FIRST] = 0;
+    return presses;
+}
+
+int port_controls_mod_held(int action) {
+    return is_mod_action(action) && mod_held[action - ACTION_MOD_FIRST];
+}
+
 int port_controls_action_used(int action) {
-    if (action == ACTION_RUN) {
-        return port_options.separate_run;
+    if (is_mod_action(action)) {
+        return mod_used[action - ACTION_MOD_FIRST];
     }
     if (action == ACTION_STATS_PANEL) {
         return port_stats_options.on;
@@ -204,15 +247,15 @@ int port_controls_action_used(int action) {
 #endif
 
 /* Two keys or mouse buttons and a controller button an action. The game's buttons: square attacks, triangle
-   casts, cross uses (and runs, without the separate run mod), circle opens the menu, select the shortcut, start
+   casts, cross uses (and on a controller runs), circle opens the menu, select the shortcut, start
    pauses (Input_SetDefaultControls). In the menus cross chooses, circle goes back, and square and triangle do
    a screen's own things (triangle takes off what is worn). */
-static const int default_bindings[ACTION_COUNT][BINDING_SLOTS] = {
+static int default_bindings[ACTION_COUNT][BINDING_SLOTS] = { /* (the mods' keys' given at start) */
     [ACTION_UP] = {KEY(UP), 0, PAD(DPAD_UP)},
     [ACTION_DOWN] = {KEY(DOWN), 0, PAD(DPAD_DOWN)},
     [ACTION_LEFT] = {KEY(LEFT), 0, PAD(DPAD_LEFT)},
     [ACTION_RIGHT] = {KEY(RIGHT), 0, PAD(DPAD_RIGHT)},
-    [ACTION_CROSS] = {KEY(E), MOUSE(2), PAD(SOUTH)},
+    [ACTION_CROSS] = {KEY(F), MOUSE(2), PAD(SOUTH)},
     [ACTION_CIRCLE] = {KEY(ESCAPE), KEY(TAB), PAD(EAST)},
     [ACTION_SQUARE] = {KEY(SPACE), MOUSE(1), PAD(WEST)},
     [ACTION_TRIANGLE] = {KEY(Q), MOUSE(3), PAD(NORTH)},
@@ -224,7 +267,7 @@ static const int default_bindings[ACTION_COUNT][BINDING_SLOTS] = {
     [ACTION_R3] = {0, 0, PAD(RIGHT_STICK)},
     [ACTION_START] = {KEY(RETURN), 0, PAD(START)},
     [ACTION_SELECT] = {KEY(BACKSPACE), 0, PAD(BACK)},
-    [ACTION_RUN] = {KEY(LSHIFT), 0, PAD(LEFT_STICK)},
+    [ACTION_RUN] = {KEY(LSHIFT)},
     [ACTION_LEFT_STICK_UP] = {KEY(W)},
     [ACTION_LEFT_STICK_DOWN] = {KEY(S)},
     [ACTION_LEFT_STICK_LEFT] = {KEY(A)},
@@ -262,7 +305,7 @@ static int bindings[ACTION_COUNT][BINDING_SLOTS];
 static int menu_mouse[3];
 static double sensitivity;
 static int invert_y;
-static int mouse_lead = 1; /* instant mouse look (port/include/port/mouse_lead.h) */
+static int mouse_lead = 0; /* instant mouse look (port/include/port/mouse_lead.h) */
 
 static void reset_tables(void) {
     memcpy(bindings, default_bindings, sizeof(bindings));
@@ -282,6 +325,7 @@ static void tables_init(void) {
 void port_controls_reset(void) {
     tables_init();
     reset_tables();
+    port_gs_glyph_keys_changed();
 }
 
 int port_controls_binding(int action, int slot) {
@@ -293,11 +337,31 @@ int port_controls_binding(int action, int slot) {
 }
 
 void port_controls_bind(int action, int slot, int binding) {
-    if (action < 0 || action >= ACTION_COUNT || slot < 0 || slot >= BINDING_SLOTS) {
+    if (action < 0 || action >= ACTION_COUNT || slot < 0 || slot >= port_controls_action_slots(action)) {
         return;
     }
     tables_init();
     bindings[action][slot] = binding;
+    port_gs_glyph_keys_changed();
+}
+
+void port_controls_mod_action(int action, const char *id, const char *label, const char *binding) {
+    int code = BINDING_NONE, i = action - ACTION_MOD_FIRST;
+
+    if (!is_mod_action(action)) {
+        return;
+    }
+    snprintf(mod_ids[i], sizeof(mod_ids[i]), "%s", id);
+    snprintf(mod_labels[i], sizeof(mod_labels[i]), "%s", label);
+    if (binding != NULL && !port_controls_binding_parse(binding, &code)) {
+        code = BINDING_NONE;
+    }
+    default_bindings[action][0] = code;
+    default_bindings[action][1] = BINDING_NONE;
+    default_bindings[action][2] = BINDING_NONE;
+    if (tables_ready) {
+        memcpy(bindings[action], default_bindings[action], sizeof(bindings[action]));
+    }
 }
 
 int port_controls_is_default(int action) {
@@ -407,10 +471,12 @@ static void set_captured(int captured);
 
 void port_controls_init(void) {
     memset(&pc, 0, sizeof(pc));
+    pc.action_bit = 0x4000; /* (cross: Input_SetDefaultControls's action button) */
     pc.focused = 1;
     pc.wants_capture = 1;
-    pc.mouse_last = 1;
-    pc.cursor_shown = 1;
+#ifdef KF4_HAVE_SDL
+    pc.mouse_activity = SDL_GetTicks();
+#endif
     pc.listen_action = -1;
     tables_init();
 }
@@ -435,6 +501,9 @@ int port_mouse_look(int gameplay, float *yaw, float *pitch) {
             /* (no instant mouse look: its readings go by the wall clock, and the pictures between would not
                repeat) */
             port_mouse_lead_waiting(none, reading_time());
+            if (turned) {
+                pc.mouse_turning = 1;
+            }
             return turned;
         }
     }
@@ -469,27 +538,29 @@ int port_mouse_look(int gameplay, float *yaw, float *pitch) {
     *yaw = (float)y;
     *pitch = (float)p;
     port_pad_record_look(*yaw, *pitch); /* (--record-input) */
+    pc.mouse_turning = 1;
     return 1;
 }
 
-/* Whether Run is held, with the mod on and Run bound; -1 when the mod does not apply (the action button runs) */
-int port_controls_run_state(void) {
-    int slot;
-
-    if (!port_options.separate_run || port_options.input != NULL) {
-        return -1;
-    }
-    for (slot = 0; slot < BINDING_SLOTS; slot++) {
-        if (port_controls_binding(ACTION_RUN, slot) != BINDING_NONE) {
-            return pc.run;
-        }
-    }
-    return -1;
+int port_mouse_turning(void) {
+    return pc.mouse_turning;
 }
 
-/* Running is Run's with the mod on and Run bound; under a pad script, what its recording says (run=) */
+/* Whether the player runs: Run held on the keyboard, or the controller's action button held; -1 under a pad
+   script (what it held stands) */
+int port_controls_run_state(void) {
+    if (port_options.input != NULL) {
+        return -1;
+    }
+    return pc.run || (pc.pad_buttons & pc.action_bit) != 0;
+}
+
+/* Running is Run's or the controller's action button's; under a pad script, what its recording says (run=) */
 unsigned int port_controls_run_held(unsigned int held, unsigned int action_bit) {
-    int run = port_options.input != NULL ? port_pad_script_run() : port_controls_run_state();
+    int run;
+
+    pc.action_bit = action_bit;
+    run = port_options.input != NULL ? port_pad_script_run() : port_controls_run_state();
 
     if (run < 0) {
         return held;
@@ -534,6 +605,10 @@ void port_controls_listen_cancel(void) {
 
 void port_controls_sample_mouse(void) {
 }
+
+PortDevice port_controls_device(void) {
+    return PORT_DEVICE_KEYS;
+}
 #else
 #define B_UP 0x0010u
 #define B_DOWN 0x0040u
@@ -550,7 +625,8 @@ void port_controls_sample_mouse(void) {
 
 /* ---- Names ------------------------------------------------------------------------------------ */
 static const char *const mouse_ids[6] = {"", "left", "middle", "right", "x1", "x2"};
-static const char *const mouse_labels[6] = {"", "Mouse left", "Mouse middle", "Mouse right", "Mouse 4", "Mouse 5"};
+static const char *const mouse_labels[6] = {"", OWN_WORD("Mouse left"), OWN_WORD("Mouse middle"), OWN_WORD("Mouse right"),
+                                            OWN_WORD("Mouse 4"), OWN_WORD("Mouse 5")};
 
 /* the PlayStation's name next to the controller's own, as SDL lays the buttons out (Xbox's) */
 static const char *pad_label(int button) {
@@ -679,7 +755,7 @@ int port_controls_binding_parse(const char *text, int *binding) {
 
 /* ---- Rebinding -------------------------------------------------------------------------------- */
 void port_controls_listen(int action, int slot) {
-    if (action < 0 || action >= ACTION_COUNT || slot < 0 || slot >= BINDING_SLOTS) {
+    if (action < 0 || action >= ACTION_COUNT || slot < 0 || slot >= port_controls_action_slots(action)) {
         return;
     }
     pc.listen_action = action;
@@ -710,6 +786,7 @@ void port_controls_listen_cancel(void) {
 static void listened(int binding) {
     bindings[pc.listen_action][pc.listen_slot] = binding;
     pc.listen_action = -1;
+    port_gs_glyph_keys_changed();
 }
 
 /* While a slot waits: the keyboard, the mouse and the controller go to it, not to the overlay. The
@@ -761,19 +838,18 @@ static int listen_event(const SDL_Event *event) {
 /* ---- Reading ---------------------------------------------------------------------------------- */
 #define MOTION_SETTLE_MS 150u /* after the mouse is held or let go, motion is SDL's warp, not the player's */
 #define STICK_USED 16384      /* a controller's stick pushed this far is the controller in use */
+#define CURSOR_IDLE_MS 2500u
 
-/* The cursor, while the mouse is let go: shown while the mouse is what is being used, or a menu is over the game,
-   or the window is not focused; hidden after a key or a controller is used, until the mouse moves */
+/* Used at every input poll, even while an overlay pauses the game. Don't hide the desktop cursor on focus loss. */
 static void update_cursor(void) {
-    int show = !pc.captured && (pc.mouse_last || pc.blocked || !pc.focused);
+    int show = !pc.captured && (!pc.focused || SDL_GetTicks() - pc.mouse_activity < CURSOR_IDLE_MS);
 
-    if (show != pc.cursor_shown) {
+    if (show != SDL_CursorVisible()) {
         if (show) {
             SDL_ShowCursor();
         } else {
             SDL_HideCursor();
         }
-        pc.cursor_shown = show;
     }
 }
 
@@ -788,11 +864,11 @@ static void set_captured(int captured) {
         SDL_SetWindowRelativeMouseMode(port_video_window(), captured != 0);
     }
     SDL_GetRelativeMouseState(NULL, NULL); /* motion before the change is dropped */
-    pc.motion_after = (uint32_t)SDL_GetTicks() + MOTION_SETTLE_MS;
+    pc.motion_after = SDL_GetTicks() + MOTION_SETTLE_MS;
     update_cursor();
 }
 
-/* The game blocked while a layer over it (the player menu, the developers' overlay, the full map, the profiler's
+/* The game blocked while a layer over it (the player menu, the full map, the profiler's
    text field) holds the input, and the mouse let go. Only port_controls_read sets it, from port_overlay_holds_input
    at each vblank: one place decides, so a layer opened over another (F1 over the map) and closed again, or one that
    closes while nothing is drawn, cannot leave it wrong. */
@@ -807,30 +883,74 @@ static void set_blocked(int blocked) {
     update_cursor();
 }
 
-/* What the player is using: the mouse, or a key or controller (the cursor follows it: update_cursor) */
+/* A controller's button or stick: the mouse no longer turns the view (port_mouse_turning). (No events reach here
+   while a pad script plays, so its runs repeat.) */
+static void controller_used(void) {
+    pc.mouse_turning = 0;
+}
+
+PortDevice port_controls_device(void) {
+    return pc.device;
+}
+
+/* The device the menus' buttons follow is now this one: they are drawn again if it changed (glyphs auto) */
+static void device_now(PortDevice device) {
+    pc.device_used = 1;
+    if (pc.device != device) {
+        pc.device = device;
+        port_gs_glyph_device_changed();
+    }
+}
+
+/* A controller's kind, by SDL's id of it */
+static PortDevice pad_device(SDL_JoystickID id) {
+    switch (SDL_GetGamepadTypeForID(id)) {
+    case SDL_GAMEPAD_TYPE_PS3:
+    case SDL_GAMEPAD_TYPE_PS4:
+    case SDL_GAMEPAD_TYPE_PS5:
+        return PORT_DEVICE_PLAYSTATION_PAD;
+    default:
+        return PORT_DEVICE_OTHER_PAD;
+    }
+}
+
+/* The menus' glyphs follow the last device used. Only mouse input resets the cursor's idle timer. */
 static void note_device(const SDL_Event *event) {
     switch (event->type) {
     case SDL_EVENT_KEY_DOWN:
         if (!event->key.repeat) {
-            pc.mouse_last = 0;
+            device_now(PORT_DEVICE_KEYS);
+        }
+        break;
+    case SDL_EVENT_GAMEPAD_ADDED:
+        if (!pc.device_used && pc.device != pad_device(event->gdevice.which)) {
+            pc.device = pad_device(event->gdevice.which);
+            port_gs_glyph_device_changed();
         }
         break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-        pc.mouse_last = 0;
+        controller_used();
+        device_now(pad_device(event->gbutton.which));
         break;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
         if (event->gaxis.value > STICK_USED || event->gaxis.value < -STICK_USED) {
-            pc.mouse_last = 0;
+            controller_used();
+            device_now(pad_device(event->gaxis.which));
         }
         break;
-    case SDL_EVENT_MOUSE_MOTION:
-        if ((int32_t)((uint32_t)SDL_GetTicks() - pc.motion_after) >= 0) {
-            pc.mouse_last = 1;
+    case SDL_EVENT_MOUSE_MOTION: {
+        uint64_t now = SDL_GetTicks();
+
+        if ((event->motion.xrel != 0.0f || event->motion.yrel != 0.0f) && now >= pc.motion_after) {
+            pc.mouse_activity = now;
+            device_now(PORT_DEVICE_KEYS);
         }
         break;
+    }
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_WHEEL:
-        pc.mouse_last = 1;
+        pc.mouse_activity = SDL_GetTicks();
+        device_now(PORT_DEVICE_KEYS);
         break;
     default:
         break;
@@ -854,7 +974,7 @@ int port_controls_event(const void *sdl_event) {
     if (event->type >= SDL_EVENT_WINDOW_FIRST && event->type <= SDL_EVENT_WINDOW_LAST) {
         update_cursor();
     }
-    if (event->type == SDL_EVENT_MOUSE_WHEEL && port_options.input == NULL && !pc.blocked && !port_overlay_holds_mouse()) {
+    if (event->type == SDL_EVENT_MOUSE_WHEEL && port_options.input == NULL && !pc.blocked) {
         /* (whole notches: a smooth wheel's fractions add up to one first) */
         pc.wheel += event->wheel.integer_y > 0 ? 1 : event->wheel.integer_y < 0 ? -1 : 0;
     }
@@ -920,7 +1040,7 @@ void port_controls_sample_mouse(void) {
 }
 
 /* Where the mouse is over the menus' 4:3 2D, as a fraction (port_menu_pointer_mouse): 0 when it is not over
-   the window. With --widescreen the 2D is squeezed into the middle three quarters (port/platform/gs.c). */
+   the window. With widescreen the 2D is squeezed into the picture's 4:3 middle (port/platform/gs.c). */
 static int mouse_over_2d(double *x, double *y) {
     SDL_Window *window = SDL_GetMouseFocus();
     float mouse_x = 0.0f, mouse_y = 0.0f;
@@ -937,8 +1057,11 @@ static int mouse_over_2d(double *x, double *y) {
     }
     *x = (mouse_x - place_x + 0.5) / place_w;
     *y = (mouse_y - place_y + 0.5) / place_h;
-    if (port_options.widescreen) {
-        *x = (*x - 0.125) / 0.75;
+    if (port_widescreen()) {
+        PortShape shape = port_picture_shape();
+        double squeeze = (double)port_shape_squeeze_num(shape) / (double)port_shape_squeeze_den(shape);
+
+        *x = (*x - (1.0 - squeeze) / 2.0) / squeeze;
     }
     return 1;
 }
@@ -1016,7 +1139,6 @@ void port_controls_read(unsigned int *buttons, int axis[4], void *sdl_controller
     float dx = 0.0f; /* (pixels, with a high-resolution mouse's fractions) */
     float dy = 0.0f;
     int gameplay = in_gameplay();
-    int lent = port_overlay_holds_mouse(); /* the profiler has the mouse: it is let go, and nothing of it is read */
     HandsPadBindings hands_pad;
     int action;
     int slot;
@@ -1028,13 +1150,10 @@ void port_controls_read(unsigned int *buttons, int axis[4], void *sdl_controller
         pc.wheel = 0;
         pc.previous_buttons = 0;
         pc.run = 0;
+        pc.pad_buttons = 0;
         return;
     }
-    if (lent) {
-        dx = dy = 0;
-        pc.wheel = 0;
-    }
-    if (pc.focused && !lent) {
+    if (pc.focused) {
         for (bit = 1; bit <= 5; bit++) {
             if (state & SDL_BUTTON_MASK(bit)) {
                 mouse |= 1u << bit;
@@ -1064,10 +1183,10 @@ void port_controls_read(unsigned int *buttons, int axis[4], void *sdl_controller
     /* out of play the mouse is let go (the cursor shown) only on a screen that takes pointing: a message
        (an item picked up, a sign read) keeps it held and the cursor hidden, its buttons still press. Let go
        only after a moment out of play, so a slow frame does not flash the cursor. */
-    set_captured(!lent && pc.wants_capture && pc.focused &&
+    set_captured(pc.wants_capture && pc.focused &&
                  (gameplay || !port_menu_pointer_active() ||
                   (pc.captured && now - pc.gameplay_ms < RELEASE_AFTER_MS)));
-    feed_menu_pointer(!gameplay && !pc.captured && !lent, mouse);
+    feed_menu_pointer(!gameplay && !pc.captured, mouse);
     if (!gameplay) {
         static const int menu_buttons[3] = {SDL_BUTTON_LEFT, SDL_BUTTON_RIGHT, SDL_BUTTON_MIDDLE};
 
@@ -1126,28 +1245,35 @@ void port_controls_read(unsigned int *buttons, int axis[4], void *sdl_controller
     }
     edges = held & ~pc.previous_actions;
     pc.previous_actions = held;
-    pc.run = (held >> ACTION_RUN & 1u) != 0;
+    for (action = ACTION_MOD_FIRST; action <= ACTION_MOD_LAST; action++) { /* the mods' keys (holyland_mod.h) */
+        mod_held[action - ACTION_MOD_FIRST] = (held >> action & 1u) != 0;
+        if (edges >> action & 1u) {
+            mod_presses[action - ACTION_MOD_FIRST]++;
+        }
+    }
+    pc.run = (held_keys >> ACTION_RUN & 1u) != 0;
+    pc.pad_buttons = pad;
 
     /* the PC's own keys */
     if (edges >> ACTION_QUICK_SAVE & 1u) {
         port_pad_record_note("save state (a replay does not take it)");
         port_state_request_save(0);
-        port_overlay_notify_state();
+        port_player_ui_notice_follow(port_state_message, 2500);
     }
     if (edges >> ACTION_QUICK_LOAD & 1u) {
         port_pad_record_note("load state: a replay goes wrong from here");
         port_state_request_load(0);
-        port_overlay_notify_state();
+        port_player_ui_notice_follow(port_state_message, 2500);
     }
     if (edges >> ACTION_GAME_SAVE & 1u) {
         port_pad_record_event("game_save", port_quick_slot());
         port_quick_request_save(port_quick_slot());
-        port_overlay_notify_quick();
+        port_player_ui_notice_follow(port_quick_message, 3000);
     }
     if (edges >> ACTION_GAME_LOAD & 1u) {
         port_pad_record_event("game_load", port_quick_slot());
         port_quick_request_load(port_quick_slot());
-        port_overlay_notify_quick();
+        port_player_ui_notice_follow(port_quick_message, 3000);
     }
     if (edges >> ACTION_GS_CAPTURE & 1u) {
         port_debug_request_gs_capture();
@@ -1187,7 +1313,7 @@ void port_controls_read(unsigned int *buttons, int axis[4], void *sdl_controller
         }
     }
     if (edges >> ACTION_CAPTURE_MOUSE & 1u) {
-        if (gameplay && !lent) {
+        if (gameplay) {
             pc.wants_capture = !pc.captured;
             set_captured(pc.wants_capture && pc.focused);
         }

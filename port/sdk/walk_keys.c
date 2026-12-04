@@ -16,7 +16,7 @@
 
 /* Input_SetDefaultControls's */
 static MoveButtons game_buttons = {PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_L1, PAD_R1, PAD_R2, PAD_L2};
-static int instant_setting;
+static int instant_setting = 0;
 
 void port_walk_keys_set_buttons(MoveButtons buttons) {
     game_buttons = buttons;

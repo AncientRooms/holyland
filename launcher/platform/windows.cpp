@@ -1,19 +1,24 @@
 // The launcher on Windows (platform.h). Processes with CreateProcessW, each in a job object so that a
-// cancel ends a build's compilers too; HTTPS through WinHTTP; the disc chooser is the system's
+// cancel ends a build's compilers too; HTTPS through port/platform/https_windows.cpp; the disc chooser is the system's
 // IFileOpenDialog. Paths go to Windows as UTF-16.
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
 #include <shobjidl.h>
-#include <winhttp.h>
 
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cwchar>
 #include <system_error>
 
 #include "../build_strategy.h"
+#include "../launcher_files.h"
 #include "../platform.h"
+#include "../product.h"
+#include "../update_delta.h"
+#include "port/https.hpp"
 
 namespace launcher {
 
@@ -28,18 +33,51 @@ std::wstring widen(std::string_view text) {
     return out;
 }
 
-fs::path program_dir() {
+// the launcher's own .exe; empty if Windows does not say
+fs::path program_path() {
     std::wstring path(MAX_PATH, L'\0');
     for (;;) {
         DWORD n = GetModuleFileNameW(nullptr, path.data(), (DWORD)path.size());
         if (n == 0)
-            return fs::current_path();
+            return {};
         if (n < path.size()) {
             path.resize(n);
-            return fs::path(path).parent_path();
+            return fs::path(path);
         }
         path.resize(path.size() * 2);
     }
+}
+
+fs::path program_dir() {
+    fs::path self = program_path();
+    return self.empty() ? fs::current_path() : self.parent_path();
+}
+
+// A key's string value (the key's default one for an empty name), or nullopt when it has none
+std::optional<std::wstring> registry_text(HKEY root, const std::wstring &key, const wchar_t *name) {
+    DWORD bytes = 0;
+    if (RegGetValueW(root, key.c_str(), name, RRF_RT_REG_SZ, nullptr, nullptr, &bytes) != ERROR_SUCCESS)
+        return std::nullopt;
+    std::wstring text(bytes / sizeof(wchar_t) + 1, L'\0');
+    bytes = DWORD(text.size() * sizeof(wchar_t));
+    if (RegGetValueW(root, key.c_str(), name, RRF_RT_REG_SZ, nullptr, text.data(), &bytes) != ERROR_SUCCESS)
+        return std::nullopt;
+    text.resize(wcsnlen(text.c_str(), text.size()));
+    return text;
+}
+
+// A key made if needed and its string value set; false (and logged) when Windows refuses
+bool set_registry_text(HKEY root, const std::wstring &key, const wchar_t *name, const std::wstring &value) {
+    HKEY handle = nullptr;
+    LSTATUS result = RegCreateKeyExW(root, key.c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &handle, nullptr);
+    if (result == ERROR_SUCCESS) {
+        result = RegSetValueExW(handle, name, 0, REG_SZ, reinterpret_cast<const BYTE *>(value.c_str()),
+                                DWORD((value.size() + 1) * sizeof(wchar_t)));
+        RegCloseKey(handle);
+    }
+    if (result != ERROR_SUCCESS)
+        std::fprintf(stderr, "[%s] cannot write the registry's %ls: error %ld\n", kProductId, key.c_str(), long(result));
+    return result == ERROR_SUCCESS;
 }
 
 // one argument as the C runtime reads it back (CommandLineToArgvW's rules)
@@ -177,16 +215,232 @@ constexpr ExitMeaning kExitMeanings[] = {
     {0xC0000017, "no memory left"},
     {0x80000003, "a breakpoint"},
     {0x00000003, "abort() (a failed assertion, or a C++ error nothing caught)"},
+    {PORT_EXIT_GPU_LOST, kGpuLostMeaning},
 };
 
-constexpr std::size_t kMaxAnswer = 1 << 20;
+// a program started on its own, in no job of the launcher's, so that it outlives the launcher
+std::string start_on_its_own(const fs::path &program, const std::vector<std::wstring> &args) {
+    std::wstring line;
+    append_quoted(line, program.wstring());
+    for (const std::wstring &arg : args)
+        append_quoted(line, arg);
+    std::wstring dir = program.parent_path().wstring();
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION info{};
+    if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_UNICODE_ENVIRONMENT, nullptr,
+                        dir.c_str(), &startup, &info))
+        return "cannot start " + program.u8string() + " (" + std::to_string(GetLastError()) + ")";
+    CloseHandle(info.hThread);
+    CloseHandle(info.hProcess);
+    return {};
+}
 
-struct InternetHandle {
-    HINTERNET handle = nullptr;
-    ~InternetHandle() {
-        if (handle != nullptr)
-            WinHttpCloseHandle(handle);
+// a standard stream redirected to a file or a pipe (`holyland > out.txt`, `holyland | more`); a window program started
+// from a console without redirection has none, or the console's own
+bool redirected(DWORD which) {
+    HANDLE handle = GetStdHandle(which);
+    if (handle == nullptr || handle == INVALID_HANDLE_VALUE)
+        return false;
+    DWORD type = GetFileType(handle);
+    return type == FILE_TYPE_DISK || type == FILE_TYPE_PIPE;
+}
+
+fs::path with_old(const fs::path &file) {
+    fs::path old = file;
+    old += ".old";
+    return old;
+}
+
+// a running program or a DLL it has loaded can be renamed, not written over or deleted
+bool move_aside(const fs::path &file) {
+    std::error_code error;
+    if (!fs::exists(file, error))
+        return true;
+    fs::remove_all(with_old(file), error);
+    return move_replacing(file, with_old(file));
+}
+
+void move_back(const fs::path &file) {
+    std::error_code error;
+    if (fs::exists(with_old(file), error)) {
+        fs::remove_all(file, error);
+        move_replacing(with_old(file), file);
     }
+}
+
+// The files beside the launcher that it has open while it runs
+std::vector<fs::path> running_files(const fs::path &dir, const fs::path &exe) {
+    return {exe, dir / "SDL3.dll"};
+}
+
+// Installed by the installer (packaging/windows/installer.iss; its uninstaller is beside the launcher): the new
+// release's installer runs silently over this one, and starts the new launcher when it is done.
+class InstallerInstallation final : public Installation {
+public:
+    InstallerInstallation(fs::path dir, fs::path exe) : dir_(std::move(dir)), exe_(std::move(exe)) {}
+
+    std::string_view asset_suffix() const override { return "-win-x64-setup.exe"; }
+    fs::path download_path() const override { return dir_ / "update-setup.exe"; }
+
+    std::string replace_and_start(const fs::path &downloaded, const std::vector<std::string> &) const override {
+        for (const fs::path &file : running_files(dir_, exe_)) {
+            if (!move_aside(file)) {
+                for (const fs::path &back : running_files(dir_, exe_))
+                    move_back(back);
+                return "cannot move " + file.u8string() + " aside (" + std::to_string(GetLastError()) + ")";
+            }
+        }
+        // installer.iss starts the new launcher after a silent install only when asked: /HOLYLANDRELAUNCH
+        std::string why = start_on_its_own(downloaded, {L"/VERYSILENT", L"/SUPPRESSMSGBOXES", L"/NORESTART",
+                                                         L"/HOLYLANDRELAUNCH"});
+        if (!why.empty()) {
+            for (const fs::path &file : running_files(dir_, exe_))
+                move_back(file);
+        }
+        return why;
+    }
+
+    void remove_leftovers() const override {
+        std::error_code error;
+        for (const fs::path &file : running_files(dir_, exe_))
+            fs::remove(with_old(file), error);
+        fs::remove(download_path(), error);
+        fs::path sums = download_path();
+        sums += ".sums";
+        fs::remove(sums, error);
+    }
+
+private:
+    fs::path dir_, exe_;
+};
+
+// Unpacked from the zip: the new zip is unpacked beside, with Windows' own tar.exe (Windows 10 1803 and later), and
+// each of its files and folders put in place of the old ones, which are moved aside first.
+class ZipInstallation final : public Installation {
+public:
+    ZipInstallation(fs::path dir, fs::path exe) : dir_(std::move(dir)), exe_(std::move(exe)) {}
+
+    std::string_view asset_suffix() const override { return "-win-x64.zip"; }
+    fs::path download_path() const override { return dir_ / "update.zip"; }
+
+    // `downloaded`: the release's zip, or the folder made from its delta (made_from_delta), already whole
+    std::string replace_and_start(const fs::path &downloaded, const std::vector<std::string> &args) const override {
+        std::error_code error;
+        fs::path unpacked = staged_path();
+        std::string why;
+        if (!fs::is_directory(downloaded, error)) {
+            why = unpack_fresh(downloaded, unpacked);
+            if (!why.empty())
+                return why;
+        }
+        // the new files: what the zip holds at its top
+        std::vector<fs::path> names;
+        for (fs::directory_iterator it(unpacked, error), end; !error && it != end; it.increment(error))
+            names.push_back(it->path().filename());
+        if (error || !fs::is_regular_file(unpacked / exe_.filename(), error)) {
+            fs::remove_all(unpacked, error);
+            return "the zip does not hold " + exe_.filename().u8string();
+        }
+        std::vector<fs::path> moved;
+        for (const fs::path &name : names) {
+            if (!move_aside(dir_ / name) ||
+                !move_replacing(unpacked / name, dir_ / name)) {
+                why = "cannot put " + name.u8string() + " in place (" + std::to_string(GetLastError()) + ")";
+                moved.push_back(name);
+                for (const fs::path &back : moved)
+                    move_back(dir_ / back);
+                fs::remove_all(unpacked, error);
+                return why;
+            }
+            moved.push_back(name);
+        }
+        fs::remove_all(unpacked, error);
+        std::vector<std::wstring> wide_args;
+        for (const std::string &arg : args)
+            wide_args.push_back(widen(arg));
+        return start_on_its_own(exe_, wide_args);
+    }
+
+    void remove_leftovers() const override {
+        std::error_code error;
+        for (fs::directory_iterator it(dir_, error), end; !error && it != end; it.increment(error)) {
+            if (it->path().extension() == ".old") {
+                std::error_code ignored;
+                fs::remove_all(it->path(), ignored);
+            }
+        }
+        fs::remove_all(staged_path(), error);
+        fs::remove(download_path(), error);
+        fs::path sums = download_path();
+        sums += ".sums";
+        fs::remove(sums, error);
+        fs::remove(delta_download_path(), error);
+    }
+
+    // a tree delta (update_delta.h): unpacked as the zip is, the unchanged files linked from this folder
+    fs::path delta_download_path() const override { return dir_ / "update.delta"; }
+
+    Made made_from_delta(const fs::path &delta, std::string_view) const override {
+        fs::path staged = staged_path();
+        std::string why = unpack_fresh(delta, staged);
+        std::error_code error;
+        fs::remove(delta, error);
+        if (why.empty())
+            why = complete_tree(staged, dir_);
+        if (!why.empty()) {
+            fs::remove_all(staged, error);
+            return {{}, why};
+        }
+        return {staged, {}};
+    }
+
+private:
+    fs::path staged_path() const { return dir_ / "update.partial"; }
+
+    // `zip` unpacked into `into`, made empty first; "" or why not, with `into` removed
+    static std::string unpack_fresh(const fs::path &zip, const fs::path &into) {
+        std::error_code error;
+        fs::remove_all(into, error);
+        if (!fs::create_directory(into, error))
+            return "cannot make " + into.u8string() + ": " + error.message();
+        std::string why = unpack(zip, into);
+        if (!why.empty())
+            fs::remove_all(into, error);
+        return why;
+    }
+
+    static std::string unpack(const fs::path &zip, const fs::path &into) {
+        std::wstring system(MAX_PATH, L'\0');
+        UINT n = GetSystemDirectoryW(system.data(), (UINT)system.size());
+        if (n == 0 || n >= system.size())
+            return "cannot find Windows' folder";
+        system.resize(n);
+        fs::path tar = fs::path(system) / "tar.exe";
+        std::error_code error;
+        if (!fs::is_regular_file(tar, error))
+            return "this Windows has no tar.exe (Windows 10 1803 or later has it): use the download page";
+        std::wstring line;
+        for (const std::wstring &arg : {tar.wstring(), std::wstring(L"-xf"), zip.wstring(), std::wstring(L"-C"),
+                                        into.wstring()})
+            append_quoted(line, arg);
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION info{};
+        if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr,
+                            &startup, &info))
+            return "cannot start tar.exe (" + std::to_string(GetLastError()) + ")";
+        CloseHandle(info.hThread);
+        WaitForSingleObject(info.hProcess, INFINITE);
+        DWORD code = 1;
+        GetExitCodeProcess(info.hProcess, &code);
+        CloseHandle(info.hProcess);
+        if (code != 0)
+            return "the zip could not be unpacked (tar.exe ended with " + std::to_string(code) + ")";
+        return {};
+    }
+
+    fs::path dir_, exe_;
 };
 
 class WindowsPlatform final : public Platform {
@@ -234,7 +488,7 @@ public:
         if (!fs::is_regular_file(build_dir / "kf4.exe", error))
             return files;
         files.push_back(build_dir / "kf4.exe");
-        // its DLLs, copied beside it by the build (CMakeLists.txt: SDL3, libc++, libunwind)
+        // its DLLs, copied beside it by the build (CMakeLists.txt: SDL3, libc++, libunwind, libwinpthread)
         for (fs::directory_iterator it(build_dir, error), end; !error && it != end; it.increment(error))
             if (it->path().extension() == ".dll")
                 files.push_back(it->path());
@@ -301,7 +555,18 @@ public:
                 job = nullptr;
             }
         }
-        ResumeThread(info.hThread);
+        // started suspended so it is in the job before it can start children of its own
+        if (ResumeThread(info.hThread) == static_cast<DWORD>(-1)) {
+            why = "ResumeThread failed (" + std::to_string(GetLastError()) + ")";
+            TerminateProcess(info.hProcess, 1);
+            CloseHandle(info.hThread);
+            CloseHandle(info.hProcess);
+            if (job != nullptr)
+                CloseHandle(job);
+            if (read_end != nullptr)
+                CloseHandle(read_end);
+            return nullptr;
+        }
         CloseHandle(info.hThread);
         return std::make_unique<WindowsProcess>(info.hProcess, job, read_end);
     }
@@ -334,57 +599,65 @@ public:
 
     std::optional<std::string> http_get(std::string_view url, std::string_view user_agent,
                                         int timeout_ms) const override {
-        std::wstring wide_url = widen(url);
-        URL_COMPONENTS parts{};
-        parts.dwStructSize = sizeof(parts);
-        wchar_t host[256] = {}, path[2048] = {};
-        parts.lpszHostName = host;
-        parts.dwHostNameLength = 256;
-        parts.lpszUrlPath = path;
-        parts.dwUrlPathLength = 2048;
-        if (!WinHttpCrackUrl(wide_url.c_str(), 0, 0, &parts) || parts.nScheme != INTERNET_SCHEME_HTTPS)
-            return std::nullopt;
-        InternetHandle session{WinHttpOpen(widen(user_agent).c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                                           WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)};
-        if (session.handle == nullptr)
-            return std::nullopt;
-        WinHttpSetTimeouts(session.handle, timeout_ms, timeout_ms, timeout_ms, timeout_ms);
-        InternetHandle connection{WinHttpConnect(session.handle, host, parts.nPort, 0)};
-        if (connection.handle == nullptr)
-            return std::nullopt;
-        InternetHandle request{WinHttpOpenRequest(connection.handle, L"GET", path, nullptr, WINHTTP_NO_REFERER,
-                                                  WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)};
-        if (request.handle == nullptr ||
-            !WinHttpSendRequest(request.handle, L"Accept: application/vnd.github+json", (DWORD)-1L,
-                                WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
-            !WinHttpReceiveResponse(request.handle, nullptr))
-            return std::nullopt;
-        DWORD status = 0, size = sizeof(status);
-        if (!WinHttpQueryHeaders(request.handle, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                                 WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX) ||
-            status != 200)
-            return std::nullopt;
-        std::string answer;
-        for (;;) {
-            char buffer[8192];
-            DWORD got = 0;
-            if (!WinHttpReadData(request.handle, buffer, sizeof(buffer), &got))
-                return std::nullopt;
-            if (got == 0)
-                break;
-            if (answer.size() + got > kMaxAnswer)
-                return std::nullopt;
-            answer.append(buffer, got);
+        return port::https_get(url, user_agent, timeout_ms, "application/vnd.github+json");
+    }
+
+    std::string http_download(std::string_view url, const fs::path &to, std::uint64_t max_bytes,
+                              std::string_view user_agent, const DownloadProgress &progress) const override {
+        return port::https_download(url, to, max_bytes, user_agent, progress);
+    }
+
+    // HKEY_CURRENT_USER\Software\Classes\holyland, as the installer writes it (packaging/windows/installer.iss),
+    // so a zip's copy has the links too, and a copy moved elsewhere takes them over
+    void register_mod_links() const override {
+        fs::path exe = program_path();
+        if (exe.empty())
+            return;
+        const std::wstring key = L"Software\\Classes\\holyland";
+        const std::wstring command = L"\"" + exe.wstring() + L"\" \"%1\"";
+        if (registry_text(HKEY_CURRENT_USER, key + L"\\shell\\open\\command", L"") == command &&
+            registry_text(HKEY_CURRENT_USER, key, L"URL Protocol"))
+            return;
+        bool written = set_registry_text(HKEY_CURRENT_USER, key, L"", L"URL:Holyland mod install link") &&
+                       set_registry_text(HKEY_CURRENT_USER, key, L"URL Protocol", L"") &&
+                       set_registry_text(HKEY_CURRENT_USER, key + L"\\DefaultIcon", L"", L"\"" + exe.wstring() + L"\",0") &&
+                       set_registry_text(HKEY_CURRENT_USER, key + L"\\shell\\open\\command", L"", command);
+        if (written)
+            std::fprintf(stderr, "[%s] install links registered for %ls\n", kProductId, exe.c_str());
+    }
+
+    std::unique_ptr<Installation> installation(std::string &why) const override {
+        fs::path exe = program_path();
+        fs::path dir = exe.parent_path();
+        std::error_code error;
+        // a release's folder: the launcher and content/ with its manifest (a developer's build has neither)
+        if (!fs::is_regular_file(exe, error) || !fs::is_regular_file(dir / "content" / "manifest.txt", error)) {
+            why = "this is not an installed release";
+            return nullptr;
         }
-        return answer;
+        if (fs::is_regular_file(dir / "unins000.exe", error))
+            return std::make_unique<InstallerInstallation>(dir, exe);
+        // a zip's folder must be one the launcher may write
+        fs::path probe = dir / "update.write-test";
+        std::FILE *f = _wfopen(probe.c_str(), L"wb");
+        if (f == nullptr) {
+            why = dir.u8string() + " cannot be written";
+            return nullptr;
+        }
+        std::fclose(f);
+        fs::remove(probe, error);
+        return std::make_unique<ZipInstallation>(dir, exe);
     }
 
     void attach_console() const override {
-        // started from a console (cmd, PowerShell): print there; from Explorer there is none
+        // started from a console (cmd, PowerShell): print there; from Explorer there is none. A stream the console
+        // sent to a file or a pipe (`holyland > out.txt`, `2> err.txt`) is kept there.
         if (AttachConsole(ATTACH_PARENT_PROCESS)) {
             FILE *ignored = nullptr;
-            freopen_s(&ignored, "CONOUT$", "w", stdout);
-            freopen_s(&ignored, "CONOUT$", "w", stderr);
+            if (!redirected(STD_OUTPUT_HANDLE))
+                freopen_s(&ignored, "CONOUT$", "w", stdout);
+            if (!redirected(STD_ERROR_HANDLE))
+                freopen_s(&ignored, "CONOUT$", "w", stderr);
         }
     }
 };

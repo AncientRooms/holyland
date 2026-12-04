@@ -11,9 +11,12 @@
 #include "port/host.h"
 #include "port/platform.h"
 #include "port/settings.h"
+#include "port/widescreen.h"
 
-static double set_widescreen(double on) {
-    port_settings.widescreen = port_options.widescreen = on != 0;
+/* a shape: PORT_SHAPE_ (port/include/port/widescreen.h) */
+static double set_widescreen(double shape) {
+    int whole = shape < 0 ? PORT_SHAPE_4_3 : shape >= PORT_SHAPE_COUNT ? PORT_SHAPE_COUNT - 1 : (int)shape;
+    port_settings.widescreen = port_options.widescreen = whole;
     port_video_apply_settings();
     return port_options.widescreen;
 }
@@ -86,10 +89,22 @@ static double set_font(double font) {
     return port_settings.font;
 }
 
+static double set_glyphs(double glyphs) {
+    int whole = (int)glyphs;
+    port_settings.glyphs = port_glyphs_name(whole) != NULL ? whole : 0;
+    port_gs_set_glyphs(port_settings.glyphs);
+    return port_settings.glyphs;
+}
+
 static double set_native_2d(double smooth) {
     port_settings.native_2d = smooth != 0;
     port_gs_set_native_2d(smooth != 0);
     return port_settings.native_2d;
+}
+
+static double set_arachnophobia(double on) {
+    port_settings.arachnophobia = port_options.arachnophobia = on != 0;
+    return port_options.arachnophobia;
 }
 
 typedef struct {
@@ -108,7 +123,9 @@ static const LiveSetting live_settings[PORT_LIVE_COUNT] = {
     [PORT_LIVE_ANTIALIAS] = {"antialias", set_antialias},
     [PORT_LIVE_NATIVE_2D] = {"native_2d", set_native_2d},
     [PORT_LIVE_FONT] = {"font", set_font},
+    [PORT_LIVE_GLYPHS] = {"glyphs", set_glyphs},
     [PORT_LIVE_GAME_SPEED] = {"game_speed", set_game_speed},
+    [PORT_LIVE_ARACHNOPHOBIA] = {"arachnophobia", set_arachnophobia},
 };
 
 double port_live_set(PortLiveSetting setting, double value) {

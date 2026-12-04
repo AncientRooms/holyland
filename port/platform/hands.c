@@ -14,6 +14,7 @@
 #endif
 
 #include "cJSON.h"
+#include "port/file_replace.h"
 #include "port/hands.h"
 #include "port/platform.h"
 #include "port/settings.h"
@@ -230,11 +231,7 @@ static int write_hands(const char *name) {
         ok = fclose(file) == 0 && ok;
     }
     if (ok) {
-#ifdef _WIN32
-        ok = MoveFileExA(temp, path, MOVEFILE_REPLACE_EXISTING) != 0;
-#else
-        ok = rename(temp, path) == 0;
-#endif
+        ok = port_replace_file(temp, path);
     }
     if (!ok) {
         remove(temp);
@@ -338,6 +335,16 @@ void port_hands_quick_saved(const char *path) {
     start();
     quick_name(path, file, sizeof(file));
     write_hands(file);
+}
+
+/* the file kept with a quick save that is gone (whether or not the mod is on now: it may have been then) */
+void port_hands_quick_removed(const char *path) {
+    char dir[1024], name[300], file[1400];
+
+    quick_name(path, name, sizeof(name));
+    folder(dir, sizeof(dir));
+    snprintf(file, sizeof(file), "%s/%s", dir, name);
+    remove(file); /* (none is fine: the mod was off) */
 }
 
 void port_hands_quick_loading(const char *path) {

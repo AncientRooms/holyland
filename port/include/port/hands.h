@@ -5,7 +5,9 @@
      the magic button), and five hotkeys hold an item or a spell each; the hotkey in use is the game's own
      shortcut (PlayerState.shortcut, used with Select).
    - One press swaps the weapon (1, R; the d-pad's Right in play), one the spell (2; d-pad Left), one steps to
-     the next hotkey that holds something (3; d-pad Down, Up the previous). Rebindable.
+     the next hotkey that holds something (3; d-pad Down, Up the previous). Rebindable. A hand's slot may be
+     empty and is swapped to like any other: the bare fist in the right hand, no spell in the left (the rows'
+     own empty entries, put in a slot with the "Put in" box; a slot with nothing yet is empty too).
    - The shield is worn, not used, so it has no slot: a two-handed weapon or a bow puts it away, and the
      swap back to a one-handed weapon puts it on again.
    - On the equipment screen Cross on an item of the Weapon, Magic or Shortcut row opens a "Put in" box of
@@ -159,6 +161,7 @@ int port_hands_event_key(const char *name);
 /* ---- Per save (port/platform/hands.c) ----------------------------------------------------------------------- */
 void port_hands_save_file(int number, int writing); /* game/saves.c: save `number` (1 to 3) written or loaded */
 void port_hands_quick_saved(const char *path);       /* quicksave.c: a quick save was written */
+void port_hands_quick_removed(const char *path);     /* quick_history.c: a quick save was removed */
 void port_hands_quick_loading(const char *path);     /* quicksave.c: one is being loaded */
 void port_hands_title(void);                         /* (game) the title screen: the next game may be a new one */
 int port_hands_new_game(void);                       /* (game, the first frame in play after the title) 1: a new game */

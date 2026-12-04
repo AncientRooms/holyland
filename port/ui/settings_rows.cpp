@@ -2,9 +2,14 @@
 // overlay's control did (port/overlay/overlay.cpp), so settings.json and the command line work as they did.
 #include "settings_rows.hpp"
 
+#include "disc_choice.hpp"
+
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
+#include <ctime>
 #include <iterator>
 #include <string_view>
 
@@ -14,16 +19,26 @@ extern "C" {
 #include "port/cheats.h"
 #include "port/cinematic.h"
 #include "port/controls.h"
+#include "port/disc_release.h"
+#include "port/game_restart.h"
 #include "port/hands.h"
 #include "port/host.h"
 #include "port/live_settings.h"
+#include "port/own_text.h"
+#include "port/overlay.h"
 #include "port/platform.h"
+#include "port/player_ui.h"
+#include "port/problem_report.h"
+#include "port/quick_history.h"
 #include "port/quicksave.h"
 #include "port/scene_depth.h"
+#include "port/screen_shader.h"
 #include "port/settings.h"
 #include "port/stats.h"
+#include "port/teleport.h"
 #include "port/twin_stick.h"
 #include "port/walk_keys.h"
+#include "port/widescreen.h"
 }
 
 #include "../overlay/update_badge.h"
@@ -40,11 +55,10 @@ const Choice on_off[] = {{"Off", 0}, {"On", 1}};
 
 // ---- Display --------------------------------------------------------------------------------------------------------
 int get_fullscreen() {
-    return port_settings.fullscreen != 0;
+    return port_video_fullscreen();
 }
 void set_fullscreen(int on) {
-    port_settings.fullscreen = on;
-    port_video_apply_settings();
+    port_video_set_fullscreen(on);
     changed();
 }
 
@@ -64,7 +78,8 @@ int window_width(int width, int height) {
     if (width > 0) {
         return width;
     }
-    return port_options.widescreen ? (height * 16 + 8) / 9 : (height * 4 + 2) / 3;
+    PortShape shape = port_shape_of(port_options.widescreen, 0, 0); // (Fill's: 16:9)
+    return (height * shape.across + shape.down / 2) / shape.down;
 }
 int get_window_size() {
     for (size_t i = 0; i < std::size(window_sizes); i++) {
@@ -89,18 +104,58 @@ void describe_window_size(int index, char *out, size_t size) {
         width = window_sizes[index].width;
         height = window_sizes[index].height;
     }
-    std::snprintf(out, size, index >= 0 ? "%d x %d" : "%d x %d (resized)", window_width(width, height), height);
+    std::snprintf(out, size, index >= 0 ? "%d x %d" : port_own_text("%d x %d (resized)"), window_width(width, height),
+                  height);
 }
 bool windowed() {
-    return port_settings.fullscreen == 0;
+    return !port_video_fullscreen();
 }
 
-const Choice shapes[] = {{"Keep", ASPECT_4_3}, {"Stretch", ASPECT_STRETCH}};
-int get_shape() {
+// Stretch to Window: on_off's 0 and 1 are ASPECT_4_3 and ASPECT_STRETCH
+static_assert(ASPECT_4_3 == 0 && ASPECT_STRETCH == 1);
+int get_stretch() {
     return port_settings.aspect;
 }
-void set_shape(int aspect) {
+void set_stretch(int aspect) {
     port_settings.aspect = aspect;
+    changed();
+}
+
+// (in port/widescreen.h's order: a shape is one entry there)
+const std::array<Choice, PORT_SHAPE_COUNT> widescreen_shapes = [] {
+    std::array<Choice, PORT_SHAPE_COUNT> choices{};
+    for (int c = 0; c < PORT_SHAPE_COUNT; c++) {
+        choices[size_t(c)] = {port_shape_choice(c)->label, c};
+    }
+    return choices;
+}();
+int get_widescreen() {
+    return port_options.widescreen;
+}
+void set_widescreen(int shape) {
+    port_live_set(PORT_LIVE_WIDESCREEN, shape);
+}
+bool widescreen_overridden() {
+    return port_options.widescreen != port_settings.widescreen;
+}
+
+// (widest first; a value is port/widescreen.h's PORT_HUD_, an area is one entry there)
+const std::array<Choice, PORT_HUD_COUNT> hud_areas = [] {
+    constexpr int order[PORT_HUD_COUNT] = {PORT_HUD_EDGES, PORT_HUD_21_9, PORT_HUD_16_9, PORT_HUD_CENTRED};
+    std::array<Choice, PORT_HUD_COUNT> choices{};
+    for (size_t i = 0; i < choices.size(); i++) {
+        choices[i] = {port_hud_area(order[i])->label, order[i]};
+    }
+    return choices;
+}();
+bool widescreen_on() {
+    return port_widescreen() != 0;
+}
+int get_hud() {
+    return port_options.widescreen_hud;
+}
+void set_hud(int area) {
+    port_settings.widescreen_hud = port_options.widescreen_hud = area;
     changed();
 }
 
@@ -120,7 +175,7 @@ bool scaling_overridden() {
 
 const Choice frame_rates[] = {{"30", 30},   {"60", 60},   {"120", 120},
                               {"144", 144}, {"165", 165}, {"240", 240},
-                              {"Monitor refresh rate", PORT_FRAME_RATE_MONITOR}, {"Unlocked", PORT_FRAME_RATE_UNLOCKED}};
+                              {"Refresh Rate", PORT_FRAME_RATE_MONITOR}, {"Unlocked", PORT_FRAME_RATE_UNLOCKED}};
 int get_frame_rate() {
     return port_options.frame_rate;
 }
@@ -129,9 +184,9 @@ void set_frame_rate(int rate) {
 }
 void describe_frame_rate(int rate, char *out, size_t size) {
     if (rate == PORT_FRAME_RATE_MONITOR) {
-        std::snprintf(out, size, "Monitor (%d)", port_frame_rate_hz());
+        std::snprintf(out, size, port_own_text("Refresh Rate (%d Hz)"), port_frame_rate_hz());
     } else if (rate == PORT_FRAME_RATE_UNLOCKED) {
-        std::snprintf(out, size, "Unlocked (%.0f fps)", port_video_pictures_per_second());
+        std::snprintf(out, size, port_own_text("Unlocked (%.0f FPS)"), port_video_pictures_per_second());
     } else {
         out[0] = 0; // (the choice's label)
         (void)size;
@@ -175,53 +230,146 @@ void set_fps(int on) {
     changed();
 }
 
+void run_setup() {
+    port_player_ui_run_setup(); // (when the menu closes: port/ui/player_ui.cpp)
+}
+
+// (in port/screen_shader.h's order: a shader is one entry there)
+const std::array<Choice, PORT_SCREEN_COUNT> screen_shaders = [] {
+    std::array<Choice, PORT_SCREEN_COUNT> choices{};
+    for (int s = 0; s < PORT_SCREEN_COUNT; s++) {
+        choices[size_t(s)] = {port_screen_shader(s)->label, s};
+    }
+    return choices;
+}();
+int get_screen_shader() {
+    return port_video_screen_shader();
+}
+void set_screen_shader(int shader) {
+    port_settings.screen_shader = shader;
+    port_options.screen_shader = -1; // (the menu's choice over --screen-shader's from here)
+    changed();
+}
+bool screen_shader_overridden() {
+    return port_options.screen_shader >= 0 && port_options.screen_shader != port_settings.screen_shader;
+}
+bool no_screen_shader() {
+    return port_video_screen_shader() == PORT_SCREEN_OFF;
+}
+bool hyllian_shown() {
+    return port_video_screen_shader() == PORT_SCREEN_CRT_HYLLIAN;
+}
+const Choice crt_masks[] = {{"None", PORT_CRT_MASK_NONE},         {"Aperture Grille", PORT_CRT_MASK_APERTURE},
+                            {"Aperture Grille 4K", PORT_CRT_MASK_APERTURE_4K}, {"Slot Mask", PORT_CRT_MASK_SLOT},
+                            {"Slot Mask 4K", PORT_CRT_MASK_SLOT_4K}, {"Dot Mask", PORT_CRT_MASK_DOT},
+                            {"Dot Mask 4K", PORT_CRT_MASK_DOT_4K},   {"TV Shadow Mask", PORT_CRT_MASK_TV}};
+int get_crt_mask() {
+    return port_settings.crt_mask;
+}
+void set_crt_mask(int mask) {
+    port_settings.crt_mask = mask;
+    changed();
+}
+int get_crt_curvature() {
+    return port_settings.crt_curvature != 0;
+}
+void set_crt_curvature(int on) {
+    port_settings.crt_curvature = on;
+    changed();
+}
+int get_crt_scanlines() {
+    return port_settings.crt_scanlines;
+}
+void set_crt_scanlines(int percent) {
+    port_settings.crt_scanlines = percent;
+    changed();
+}
+int get_crt_brightness() {
+    return port_settings.crt_brightness;
+}
+void set_crt_brightness(int percent) {
+    port_settings.crt_brightness = percent;
+    changed();
+}
+void describe_percent(int percent, char *out, size_t size) {
+    std::snprintf(out, size, "%d%%", percent);
+}
+
+int get_interlaced_menus() {
+    return port_options.interlaced_menus != 0;
+}
+void set_interlaced_menus(int on) {
+    port_settings.interlaced_menus = port_options.interlaced_menus = on;
+    changed();
+}
+bool interlaced_menus_overridden() {
+    return port_options.interlaced_menus != port_settings.interlaced_menus;
+}
+
 const SettingRow display_rows[] = {
     {"Window", "", RowKind::heading},
     {"Fullscreen", "Borderless, at the screen's resolution. F11 also switches it.", RowKind::toggle, on_off, {},
      get_fullscreen, set_fullscreen},
-    {"Window size",
-     "The window's size when not fullscreen. The width follows the aspect ratio (4:3, or 16:9 with widescreen). The "
-     "window can also be resized by dragging its edges.",
+    {"Window Size",
+     "The window's size when not fullscreen. The width follows Widescreen (16:9 with Fill Screen). The window can "
+     "also be resized by dragging its edges.",
      RowKind::choice, window_size_choices, {}, get_window_size, set_window_size, nullptr, describe_window_size, nullptr,
      windowed},
-    {"Aspect ratio", "Keep: 4:3 (16:9 with widescreen), with black bars.\nStretch: fill the window.", RowKind::choice,
-     shapes, {}, get_shape, set_shape},
-    {"Scaling filter",
+    {"Picture", "", RowKind::heading},
+    {"Widescreen",
+     "Shows more at the sides. Menus and messages stay 4:3.\nFill Screen: the shape of your window or screen, with "
+     "no black bars.",
+     RowKind::choice, widescreen_shapes, {}, get_widescreen, set_widescreen, nullptr, nullptr, nullptr, nullptr,
+     widescreen_overridden},
+    {"HUD Area",
+     "Where the health and magic bars, quick slots, minimap and FPS counter sit in widescreen: at the screen's edges, "
+     "or nearer the middle on a very wide screen. 4:3 keeps them beside the menus.",
+     RowKind::choice, hud_areas, {}, get_hud, set_hud, nullptr, nullptr, widescreen_on},
+    {"Stretch to Window", "Off: the picture keeps its shape, with black bars where the window's differs.\nOn: "
+     "stretched to fill the window.", RowKind::toggle, on_off, {}, get_stretch, set_stretch},
+    {"Scaling Filter",
      "How the picture is scaled to the window.\nNearest: blocky pixels.\nBilinear: smooth.\nBicubic: sharp "
      "edges, clean downscaling.",
-     RowKind::choice, scalings, {}, get_scaling, set_scaling, nullptr, nullptr, nullptr, nullptr, scaling_overridden},
-    {"Frame rate", "", RowKind::heading},
-    {"Frame rate",
-     "30 is the PS2's. Higher rates draw frames between the game's own; the game itself still runs at 30.",
+     RowKind::choice, scalings, {}, get_scaling, set_scaling, nullptr, nullptr, nullptr, no_screen_shader,
+     scaling_overridden},
+    {"Frame Rate", "", RowKind::heading},
+    {"Frame Rate",
+     "30 FPS is the original. Higher rates add interpolated frames; game logic stays at 30 FPS.",
      RowKind::choice, frame_rates, {}, get_frame_rate, set_frame_rate, nullptr, describe_frame_rate, nullptr, nullptr,
      frame_rate_overridden},
-    {"Vertical sync",
+    {"Vertical Sync",
      "Off: can tear.\nOn: waits for the screen's refresh.\nAdaptive: FreeSync or G-Sync (must be on in your system's "
      "display settings too).",
      RowKind::choice, syncs, {}, get_sync, set_sync, nullptr, nullptr, nullptr, nullptr, sync_overridden},
-    {"FPS counter", "Top right corner. F3 shows and hides it in play.", RowKind::toggle, on_off, {}, get_fps,
+    {"FPS Counter", "Top right corner. F3 shows and hides it in play.", RowKind::toggle, on_off, {}, get_fps,
      set_fps},
+    {"CRT", "", RowKind::heading},
+    {"Screen Shader",
+     "Draws the picture the way a CRT TV shows it. Replaces the Scaling Filter.\nScanlines: dark gaps between "
+     "lines.\nCRT: scanlines and a phosphor grille.\nCurved CRT: the same on a curved screen.\nHyllian CRT: the most "
+     "detailed, with its own settings below.",
+     RowKind::choice, screen_shaders, {}, get_screen_shader, set_screen_shader, nullptr, nullptr, nullptr, nullptr,
+     screen_shader_overridden},
+    {"Phosphor Mask",
+     "The pattern of red, green and blue dots on the screen. The 4K masks are larger, for 4K screens.",
+     RowKind::choice, crt_masks, {}, get_crt_mask, set_crt_mask, nullptr, nullptr, hyllian_shown},
+    {"Curvature", "A rounded screen with dark corners.", RowKind::toggle, on_off, {}, get_crt_curvature,
+     set_crt_curvature, nullptr, nullptr, hyllian_shown},
+    {"Scanline Strength", "How dark the gaps between lines are.", RowKind::number, {}, {0, 100, 4},
+     get_crt_scanlines, set_crt_scanlines, nullptr, describe_percent, hyllian_shown},
+    {"Brightness", "Light added back for what the mask and scanlines take away.", RowKind::number, {}, {100, 200, 5},
+     get_crt_brightness, set_crt_brightness, nullptr, describe_percent, hyllian_shown},
+    {"Interlaced Menus",
+     "Shows the menus, title and logos as the PS2 sends them to a TV: one field at a time, each a line apart. For a "
+     "CRT; on a flat screen they shimmer.",
+     RowKind::toggle, on_off, {}, get_interlaced_menus, set_interlaced_menus, nullptr, nullptr, nullptr, nullptr,
+     interlaced_menus_overridden},
+    {"Setup", "", RowKind::heading},
+    {"Run Setup Again", "Opens the first-start setup. Cancel on its first page restores your previous settings.",
+     RowKind::action, {}, {}, nullptr, nullptr, run_setup},
 };
 
 // ---- Graphics -------------------------------------------------------------------------------------------------------
-int get_widescreen() {
-    return port_options.widescreen != 0;
-}
-void set_widescreen(int on) {
-    port_live_set(PORT_LIVE_WIDESCREEN, on);
-}
-
-const Choice huds[] = {{"Corner", 0}, {"Centred", 1}};
-bool widescreen_on() {
-    return port_options.widescreen != 0;
-}
-int get_hud() {
-    return port_options.widescreen_hud_centred != 0;
-}
-void set_hud(int centred) {
-    port_settings.widescreen_hud_centred = port_options.widescreen_hud_centred = centred;
-    changed();
-}
 int get_fov() {
     return port_options.fov;
 }
@@ -253,9 +401,9 @@ void set_scale(int scale) {
 }
 void describe_scale(int scale, char *out, size_t size) {
     if (scale >= 1) {
-        std::snprintf(out, size, "%dx (%d x %d)", scale, 640 * scale, 448 * scale);
+        std::snprintf(out, size, "%dx (%d x %d)", scale, 640 * scale, 448 * scale); // (no words)
     } else {
-        std::snprintf(out, size, "Auto (%dx)", port_gs_native_scale());
+        std::snprintf(out, size, port_own_text("Auto (%dx)"), port_gs_native_scale());
     }
 }
 
@@ -304,6 +452,19 @@ bool font_overridden() {
     return port_options.font != port_settings.font;
 }
 
+// (gsn.h's GSN_GLYPHS_*, and platform.h's PORT_GLYPHS_AUTO)
+const Choice glyph_styles[] = {
+    {"Auto", PORT_GLYPHS_AUTO}, {"Original", 0}, {"PlayStation", 1}, {"Xbox", 2}, {"Keyboard", 3}};
+int get_glyphs() {
+    return port_options.glyphs;
+}
+void set_glyphs(int glyphs) {
+    port_live_set(PORT_LIVE_GLYPHS, glyphs);
+}
+bool glyphs_overridden() {
+    return port_options.glyphs != port_settings.glyphs;
+}
+
 // (port_options.native_aniso: 1 off, 2 to 16 taps)
 const Choice anisotropies[] = {{"Off", 1}, {"2x", 2}, {"4x", 4}, {"8x", 8}, {"16x", 16}};
 int get_aniso() {
@@ -326,11 +487,20 @@ void set_texture_lod(int lod) {
     changed();
 }
 
+// In a player build only 1x can be chosen; the others are dimmed (port_draw_distance_locked)
+bool distance_unlocked() {
+    return !port_draw_distance_locked();
+}
 const Choice distances[] = {{"1x", PORT_DRAW_DISTANCE_1},
-                            {"1.5x", PORT_DRAW_DISTANCE_1_5},
-                            {"2x", PORT_DRAW_DISTANCE_2},
-                            {"4x", PORT_DRAW_DISTANCE_4},
-                            {"No fog", PORT_DRAW_DISTANCE_MAX}};
+                            {"1.5x", PORT_DRAW_DISTANCE_1_5, distance_unlocked},
+                            {"2x", PORT_DRAW_DISTANCE_2, distance_unlocked},
+                            {"4x", PORT_DRAW_DISTANCE_4, distance_unlocked},
+                            {"No fog", PORT_DRAW_DISTANCE_MAX, distance_unlocked}};
+const char *distance_note() {
+    return port_draw_distance_locked() && !port_options.draw_distance_forced
+               ? "The longer distances are not ready yet: this release draws 1x."
+               : nullptr;
+}
 int get_distance() {
     return port_options.draw_distance;
 }
@@ -371,6 +541,16 @@ void set_reflection_clip(int on) {
 }
 bool reflection_clip_overridden() {
     return port_options.reflection_clip != port_settings.reflection_clip;
+}
+
+int get_arachnophobia() {
+    return port_options.arachnophobia != 0;
+}
+void set_arachnophobia(int on) {
+    port_live_set(PORT_LIVE_ARACHNOPHOBIA, on);
+}
+bool arachnophobia_overridden() {
+    return port_options.arachnophobia != port_settings.arachnophobia;
 }
 
 // The PS2's TV picture fixes: on, the PC's picture; off, the PS2's. The flicker
@@ -426,12 +606,23 @@ bool flicker_filter_overridden() {
     return port_options.flicker_filter != port_settings.flicker_filter;
 }
 
-// (port/scene_depth.h) The scene renderer's depth: settings.json's, which the renderer takes as it opens
-const Choice scene_depths[] = {{port_scene_depth(PORT_SCENE_DEPTH_EXACT)->label, PORT_SCENE_DEPTH_EXACT},
-                               {port_scene_depth(PORT_SCENE_DEPTH_NEARER)->label, PORT_SCENE_DEPTH_NEARER},
-                               {port_scene_depth(PORT_SCENE_DEPTH_UNSETTLED)->label, PORT_SCENE_DEPTH_UNSETTLED},
-                               {port_scene_depth(PORT_SCENE_DEPTH_GPU)->label, PORT_SCENE_DEPTH_GPU}};
-static_assert(std::size(scene_depths) == PORT_SCENE_DEPTH_COUNT);
+// (port/scene_depth.h) The scene renderer's depth: settings.json's, which the renderer takes as it opens. Low to
+// high, the cheapest first; the developers' unsettled is not among them (describe_scene_depth names it)
+// In a player build only Low (the GPU's) can be chosen; the others are dimmed (port_scene_depth_locked)
+bool depth_unlocked() {
+    return !port_scene_depth_locked();
+}
+const Choice scene_depths[] = {{port_scene_depth(PORT_SCENE_DEPTH_GPU)->label, PORT_SCENE_DEPTH_GPU},
+                               {port_scene_depth(PORT_SCENE_DEPTH_NEARER)->label, PORT_SCENE_DEPTH_NEARER, depth_unlocked},
+                               {port_scene_depth(PORT_SCENE_DEPTH_EXACT)->label, PORT_SCENE_DEPTH_EXACT, depth_unlocked}};
+static_assert(std::size(scene_depths) == PORT_SCENE_DEPTH_COUNT - 1);
+// (a mode the menu has no choice for, set in settings.json or by --scene-depth: its own label)
+void describe_scene_depth(int mode, char *out, size_t size) {
+    const PortSceneDepth *d = port_scene_depth(mode);
+    if (mode == PORT_SCENE_DEPTH_UNSETTLED && d != nullptr) {
+        std::snprintf(out, size, "%s", d->label);
+    }
+}
 int get_scene_depth() {
     return port_settings.scene_depth;
 }
@@ -446,26 +637,30 @@ bool scene_depth_overridden() {
     return port_options.scene_depth_forced != 0;
 }
 const char *scene_depth_note() {
+    if (port_scene_depth_locked() && !port_options.scene_depth_forced) {
+        return "Medium and High are not ready yet: this release draws Low.";
+    }
     if (port_options.scene_depth_forced || port_settings.scene_depth == port_options.scene_depth) {
         return nullptr;
     }
     static char note[96];
     const PortSceneDepth *now = port_scene_depth(port_options.scene_depth);
-    std::snprintf(note, sizeof(note), "Restart the game to use it. Now: %s.", now ? now->label : "?");
+    std::snprintf(note, sizeof(note), port_own_text("Restart the game to use it. Now: %s."),
+                  now ? port_own_text(now->label) : "?");
     return note;
 }
 
 const SettingRow graphics_rows[] = {
     {"Rendering", "", RowKind::heading},
-    {"Internal resolution",
+    {"Internal Resolution",
      "A multiple of the PS2's 640 x 448.\nAuto: picked from the window's height (1080: 2x, 1440: 3x, 2160: 4x).",
      RowKind::choice, scales, {}, get_scale, set_scale, nullptr, describe_scale, pc_renderer},
-    {"Anti-aliasing", "FXAA: cheapest, a little soft.\nSMAA: sharper.\nSMAA T2x: steadier thin edges in motion.",
+    {"Anti-Aliasing", "FXAA: fastest, slightly soft.\nSMAA: sharper.\nSMAA T2x: less shimmer in motion.",
      RowKind::choice, antialiases, {}, get_antialias, set_antialias, nullptr, nullptr, pc_renderer, nullptr,
      antialias_overridden},
     {"Sharpening", "Applied after scaling to the window; brings back detail anti-aliasing softens.", RowKind::number,
      {}, {0, 100, 5}, get_sharpen, set_sharpen, nullptr, describe_sharpen, pc_renderer},
-    {"Anisotropic filtering",
+    {"Anisotropic Filtering",
      "Smooth, sharp textures on floors and walls seen at a grazing angle or far off, without shimmer.\nOff: as the PS2 "
      "draws them.",
      RowKind::choice, anisotropies, {}, get_aniso, set_aniso, nullptr, nullptr, pc_renderer},
@@ -474,46 +669,52 @@ const SettingRow graphics_rows[] = {
      "this resolution.\nHighest: always the full texture; far surfaces can shimmer.\nWith anisotropic filtering on, "
      "the 3D's textures pick their own level.",
      RowKind::choice, texture_lods, {}, get_texture_lod, set_texture_lod, nullptr, nullptr, pc_renderer},
-    {"Font", "IPA Mincho: a sharp font in the same style.\nOriginal: the game's own, blurry when enlarged.",
+    {"Font", "IPA Mincho: sharp, in the same style.\nOriginal: blurry at high resolutions.",
      RowKind::choice, fonts, {}, get_font, set_font, nullptr, nullptr, pc_renderer, nullptr, font_overridden},
+    {"Glyphs",
+     "The buttons shown in the menus.\nAuto: those of what you used last, sharp: PlayStation, Xbox or Keyboard."
+     "\nOriginal: as on the disc; blurry at high resolutions.\nPlayStation: the same "
+     "buttons, sharp.\nXbox: A, B, X and Y.\nKeyboard: the keys and mouse buttons they are bound to.",
+     RowKind::choice, glyph_styles, {}, get_glyphs, set_glyphs, nullptr, nullptr, pc_renderer, nullptr,
+     glyphs_overridden},
     {"Depth",
-     "How surfaces close together are sorted. From the next start.\nExact: the PS2's depth at each pixel; least "
-     "z-fighting.\nLayers in one pass: as Exact, a little faster.\nLayers unsettled: as Exact, cheaper; a surface drawn "
-     "after a layer on it can lose.\nGPU: the old depth; fastest, more z-fighting.",
-     RowKind::choice, scene_depths, {}, get_scene_depth, set_scene_depth, nullptr, nullptr, scene_renderer, nullptr,
-     scene_depth_overridden, scene_depth_note},
+     "How cleanly things lying on a surface are drawn: moss and grime on walls, markings on floors, a rope on a log. "
+     "Higher costs the graphics card more. From the next start.\nHigh: as on the PS2; no flicker, stripes or gaps."
+     "\nMedium: looks the same as High nearly everywhere; in rare spots something drawn over moss or grime can show "
+     "small gaps.\nLow: moss and markings can flicker or break up into dark slashes, mostly up close, and thin things "
+     "far off, such as a ladder's rungs, can show bands.",
+     RowKind::choice, scene_depths, {}, get_scene_depth, set_scene_depth, nullptr, describe_scene_depth,
+     scene_renderer, nullptr, scene_depth_overridden, scene_depth_note},
     {"View", "", RowKind::heading},
-    {"Widescreen", "16:9 view with more at the sides. Menus and messages stay 4:3.", RowKind::toggle, on_off, {},
-     get_widescreen, set_widescreen},
-    {"HUD position", "Where the health and magic gauges go in widescreen.", RowKind::choice, huds, {}, get_hud, set_hud,
-     nullptr, nullptr, widescreen_on},
-    {"Field of view", "Horizontal, in degrees at 4:3. 64 is the PS2's.", RowKind::number, {}, {30, 120, 1}, get_fov,
+    {"Field of View", "Horizontal, in degrees at 4:3. 64 is the PS2's.", RowKind::number, {}, {30, 120, 1}, get_fov,
      set_fov, nullptr, describe_fov, nullptr, nullptr, fov_overridden},
     {"World", "", RowKind::heading},
-    {"Draw distance", "How far the fog starts. 1x is the PS2's. No fog also removes some places' mist.",
+    {"Draw Distance", "How far the fog starts. 1x is the PS2's. No fog also removes some places' mist.",
      RowKind::choice, distances, {}, get_distance, set_distance, nullptr, nullptr, nullptr, nullptr,
-     distance_overridden},
-    {"Sky fog distance", "Moves the sky's fog out with the draw distance too; lightens dark skies.", RowKind::toggle,
+     distance_overridden, distance_note},
+    {"Sky Fog Distance", "Moves the sky's fog out with the draw distance too; lightens dark skies.", RowKind::toggle,
      on_off, {}, get_sky_fog, set_sky_fog, nullptr, nullptr, distance_longer},
     {"Sky", "Modern: drawn behind everything, so far hills show.\nPS2: the dome at its real distance, hiding what is "
             "beyond it.",
      RowKind::choice, skies, {}, get_sky, set_sky, nullptr, nullptr, nullptr, nullptr, sky_overridden},
-    {"Reflection clipping", "Hides what is under the water from its reflection. Off: the PS2's.", RowKind::toggle,
+    {"Reflection Clipping", "Hides what is under the water from its reflection. Off: the PS2's.", RowKind::toggle,
      on_off, {}, get_reflection_clip, set_reflection_clip, nullptr, nullptr, nullptr, nullptr,
      reflection_clip_overridden},
-    {"PS2 video", "", RowKind::heading},
+    {"Arachnophobia", "Spiders are shown as a picture of a puppy, and make no sound.", RowKind::toggle,
+     on_off, {}, get_arachnophobia, set_arachnophobia, nullptr, nullptr, nullptr, nullptr, arachnophobia_overridden},
+    {"PS2 Video", "", RowKind::heading},
     {"Deinterlace", "Weaves the two 224-line fields into one picture. Off: each field alone, which breaks up text.",
      RowKind::toggle, on_off, {}, get_deinterlace, set_deinterlace, nullptr, nullptr, nullptr, nullptr,
      deinterlace_overridden},
-    {"Progressive scan", "Reads frame-mode pictures whole. Off: a field at a time, as the PS2.", RowKind::toggle,
+    {"Progressive Scan", "Reads frame-mode pictures whole. Off: a field at a time, as the PS2.", RowKind::toggle,
      on_off, {}, get_progressive, set_progressive, nullptr, nullptr, nullptr, nullptr, progressive_overridden},
-    {"Interlace comb removal",
+    {"Interlace Comb Removal",
      "Removes the comb that trails moving things while the view turns, and shows movies and menus whole.",
      RowKind::toggle, on_off, {}, get_whole_frame, set_whole_frame, nullptr, nullptr, nullptr, nullptr,
      whole_frame_overridden},
-    {"Seamless texture scrolling", "Clouds, lava and water scroll without the PS2's seam.", RowKind::toggle, on_off,
+    {"Seamless Texture Scrolling", "Clouds, lava and water scroll without the PS2's seam.", RowKind::toggle, on_off,
      {}, get_seamless_scroll, set_seamless_scroll, nullptr, nullptr, nullptr, nullptr, seamless_scroll_overridden},
-    {"Flicker filter", "The PS2's blend of each row with the one above, made for a TV.", RowKind::toggle, on_off, {},
+    {"Flicker Filter", "The PS2's blend of each row with the one above, made for a TV.", RowKind::toggle, on_off, {},
      get_flicker_filter, set_flicker_filter, nullptr, nullptr, nullptr, nullptr, flicker_filter_overridden},
 };
 
@@ -532,17 +733,6 @@ int get_instant_wasd() {
 void set_instant_wasd(int on) {
     port_walk_keys_set_instant(on);
     changed();
-}
-
-int get_separate_run() {
-    return port_options.separate_run != 0;
-}
-void set_separate_run(int on) {
-    port_settings.separate_run = port_options.separate_run = on;
-    changed();
-}
-bool separate_run_overridden() {
-    return port_options.separate_run != port_settings.separate_run;
 }
 
 int get_sensitivity() {
@@ -601,28 +791,23 @@ const char menu_mouse_help[] =
     "bindings.";
 
 const SettingRow controls_rows[] = {
-    {"Twin-stick controls", "Left stick moves and strafes, right stick turns and looks. Off: the PS2's layout.",
+    {"Twin-Stick Controls", "Left stick moves and strafes, right stick looks. Off uses the original layout.",
      RowKind::toggle, on_off, {}, get_twin_stick, set_twin_stick},
-    {"Instant WASD acceleration",
-     "W A S D walk at full speed at once and turn round at once (the left stick pushed all the way, with twin-stick "
-     "controls). Off: they speed up and slow down as the game's walking always has. The keyboard only.",
+    {"Instant WASD Acceleration",
+     "W A S D walk at full speed at once. Off: they speed up and slow down as the game's own walking does.",
      RowKind::toggle, on_off, {}, get_instant_wasd, set_instant_wasd},
-    {"Separate run key",
-     "Run while Left Shift (or the left stick press) is held. The action button then only talks, picks up and opens.",
-     RowKind::toggle, on_off, {}, get_separate_run, set_separate_run, nullptr, nullptr, nullptr, nullptr,
-     separate_run_overridden},
     {"Mouse", "", RowKind::heading},
-    {"Mouse sensitivity", "", RowKind::number, {}, {25, 400, 5}, get_sensitivity, set_sensitivity, nullptr,
+    {"Mouse Sensitivity", "", RowKind::number, {}, {25, 400, 5}, get_sensitivity, set_sensitivity, nullptr,
      describe_sensitivity},
-    {"Invert Y axis", "", RowKind::toggle, on_off, {}, get_invert, set_invert},
-    {"Low-latency mouse look",
+    {"Invert Y Axis", "", RowKind::toggle, on_off, {}, get_invert, set_invert},
+    {"Low-Latency Mouse Look",
      "Frames between the game's show the mouse's turn as soon as it is read. Off: the turn waits for the game's next "
      "frame.",
      RowKind::toggle, on_off, {}, get_mouse_lead, set_mouse_lead},
-    {"Mouse in menus", "", RowKind::heading},
-    {"Left click", menu_mouse_help, RowKind::choice, menu_presses, {}, get_menu_left, set_menu_left},
-    {"Right click", menu_mouse_help, RowKind::choice, menu_presses, {}, get_menu_right, set_menu_right},
-    {"Middle click", menu_mouse_help, RowKind::choice, menu_presses, {}, get_menu_middle, set_menu_middle},
+    {"Mouse in Menus", "", RowKind::heading},
+    {"Left Click", menu_mouse_help, RowKind::choice, menu_presses, {}, get_menu_left, set_menu_left},
+    {"Right Click", menu_mouse_help, RowKind::choice, menu_presses, {}, get_menu_right, set_menu_right},
+    {"Middle Click", menu_mouse_help, RowKind::choice, menu_presses, {}, get_menu_middle, set_menu_middle},
 };
 
 // ---- Key bindings ---------------------------------------------------------------------------------------------------
@@ -644,6 +829,7 @@ struct BindingGroup {
 const BindingGroup binding_groups[] = {
     {ACTION_UP, "PS2 buttons"},   {ACTION_LEFT_STICK_UP, "Walking and looking"}, {ACTION_RUN, "Play"},
     {ACTION_QUICK_SAVE, "Saves"}, {ACTION_GS_CAPTURE, "Debugging"}, {ACTION_SHOW_FPS, "Display and mods"},
+    {ACTION_MOD_FIRST, "Mods' keys"},
 };
 
 const auto binding_rows = [] {
@@ -678,7 +864,7 @@ void set_door_speed(int speed) {
 bool door_speed_overridden() {
     return port_options.door_speed != port_settings.door_speed;
 }
-const Choice game_speeds[] = {{"1x, as on the PS2", 100}, {"1.25x", 125}, {"1.5x", 150}, {"1.75x", 175}, {"2x", 200}};
+const Choice game_speeds[] = {{"1x (Original)", 100}, {"1.25x", 125}, {"1.5x", 150}, {"1.75x", 175}, {"2x", 200}};
 int get_game_speed() { // (the row's value in hundredths: the menu can only hold whole numbers)
     return (int)std::lround(port_options.game_speed * 100.0f);
 }
@@ -720,6 +906,61 @@ void set_auto_loot_gold(int on) {
 bool auto_loot_gold_overridden() {
     return port_options.auto_loot_gold != port_settings.auto_loot_gold;
 }
+int get_equipped_mark() {
+    return port_options.equipped_mark != 0;
+}
+void set_equipped_mark(int on) {
+    port_settings.equipped_mark = port_options.equipped_mark = on;
+    changed();
+}
+int get_item_categories() {
+    return port_options.item_categories != 0;
+}
+void set_item_categories(int on) {
+    port_settings.item_categories = port_options.item_categories = on;
+    changed();
+}
+int get_detailed_notices() {
+    return port_options.detailed_notices != 0;
+}
+void set_detailed_notices(int on) {
+    port_settings.detailed_notices = port_options.detailed_notices = on;
+    changed();
+}
+int get_instant_smith() {
+    return port_options.instant_smith != 0;
+}
+void set_instant_smith(int on) {
+    port_settings.instant_smith = port_options.instant_smith = on;
+    changed();
+}
+// (in hundredths, as port_options.attack_tracking; Auto is PORT_ATTACK_TRACKING_AUTO)
+const Choice attack_trackings[] = {{"Auto", PORT_ATTACK_TRACKING_AUTO}, {"1x (Original)", 100}, {"1.5x", 150},
+                                   {"2x", 200}, {"3x", 300}, {"4x", 400}};
+int get_attack_tracking() {
+    return port_options.attack_tracking;
+}
+void set_attack_tracking(int hundredths) {
+    port_settings.attack_tracking = port_options.attack_tracking = hundredths;
+    changed();
+}
+void describe_attack_tracking(int hundredths, char *out, size_t size) {
+    if (hundredths != PORT_ATTACK_TRACKING_AUTO) {
+        out[0] = '\0'; // (the choice's label)
+        return;
+    }
+    std::snprintf(out, size, port_own_text("Auto (%gx)"), double(port_attack_tracking_scale()));
+}
+// (percent, as port_options.sidestep_room)
+const Choice sidestep_rooms[] = {{"100% (Original)", 100}, {"75%", 75}, {"50%", 50}, {"25%", 25}};
+int get_sidestep_room() {
+    return port_options.sidestep_room;
+}
+void set_sidestep_room(int percent) {
+    port_settings.sidestep_room = port_options.sidestep_room = percent;
+    changed();
+}
+
 int get_stats() {
     return port_stats_options.on != 0;
 }
@@ -753,6 +994,29 @@ int get_damage() {
 }
 void set_damage(int on) {
     port_stats_options.damage = on;
+    changed();
+}
+int get_bar() {
+    return port_stats_options.bar != 0;
+}
+void set_bar(int on) {
+    port_stats_options.bar = on;
+    changed();
+}
+bool bar_on() {
+    return port_stats_options.on != 0 && port_stats_options.bar != 0;
+}
+const Choice bar_places[] = {{"Top", PORT_STATS_BAR_TOP},
+                             {"Top Left", PORT_STATS_BAR_TOP_LEFT},
+                             {"Top Right", PORT_STATS_BAR_TOP_RIGHT},
+                             {"Bottom", PORT_STATS_BAR_BOTTOM}};
+static_assert(std::size(bar_places) == PORT_STATS_BAR_PLACE_COUNT);
+int get_bar_place() {
+    return int(port_stats_options.bar_place);
+}
+void set_bar_place(int place) {
+    if (place >= 0 && place < PORT_STATS_BAR_PLACE_COUNT)
+        port_stats_options.bar_place = PortStatsBarPlace(place);
     changed();
 }
 int get_stats_panel() {
@@ -865,9 +1129,6 @@ void set_map_hints(int on) {
     port_automap.hints = on;
     map_changed();
 }
-void describe_percent(int percent, char *out, size_t size) {
-    std::snprintf(out, size, "%d%%", percent);
-}
 
 
 // ---- Hands ----------------------------------------------------------------------------------------------------------
@@ -895,10 +1156,10 @@ int get_hands_size() {
 void set_hands_size(int percent) {
     port_hands_set_scale(float(percent) / 100.0f);
 }
-const Choice hands_corners[] = {{"Bottom left", PORT_HANDS_BOTTOM_LEFT},
-                                {"Bottom right", PORT_HANDS_BOTTOM_RIGHT},
-                                {"Top right", PORT_HANDS_TOP_RIGHT},
-                                {"Top left", PORT_HANDS_TOP_LEFT}};
+const Choice hands_corners[] = {{"Bottom Left", PORT_HANDS_BOTTOM_LEFT},
+                                {"Bottom Right", PORT_HANDS_BOTTOM_RIGHT},
+                                {"Top Right", PORT_HANDS_TOP_RIGHT},
+                                {"Top Left", PORT_HANDS_TOP_LEFT}};
 static_assert(std::size(hands_corners) == PORT_HANDS_CORNER_COUNT);
 int get_hands_corner() {
     return int(port_hands.corner);
@@ -906,7 +1167,7 @@ int get_hands_corner() {
 void set_hands_corner(int corner) {
     port_hands_set_corner(PortHandsCorner(corner));
 }
-const Choice hands_layouts[] = {{"Cross", PORT_HANDS_LAYOUT_CROSS}, {"Row", PORT_HANDS_LAYOUT_ROW}};
+const Choice hands_layouts[] = {{"Cross-Shaped", PORT_HANDS_LAYOUT_CROSS}, {"Row", PORT_HANDS_LAYOUT_ROW}};
 static_assert(std::size(hands_layouts) == PORT_HANDS_LAYOUT_COUNT);
 int get_hands_layout() {
     return int(port_hands.layout);
@@ -914,7 +1175,7 @@ int get_hands_layout() {
 void set_hands_layout(int layout) {
     port_hands_set_layout(PortHandsLayout(layout));
 }
-const Choice hands_cards[] = {{"Tall", PORT_HANDS_CARDS_TALL}, {"Square", PORT_HANDS_CARDS_SQUARE}};
+const Choice hands_cards[] = {{"Tall", PORT_HANDS_CARDS_TALL}, {"Square-Shaped", PORT_HANDS_CARDS_SQUARE}};
 static_assert(std::size(hands_cards) == PORT_HANDS_CARDS_COUNT);
 int get_hands_cards() {
     return int(port_hands.cards);
@@ -925,12 +1186,15 @@ void set_hands_cards(int cards) {
 
 
 // ---- Saves ----------------------------------------------------------------------------------------------------------
+// (whole words, so that each is translated as it is shown)
+const char *const quick_slot_names[] = {OWN_WORD("Slot 0"), OWN_WORD("Slot 1"), OWN_WORD("Slot 2"), OWN_WORD("Slot 3"),
+                                        OWN_WORD("Slot 4"), OWN_WORD("Slot 5"), OWN_WORD("Slot 6"), OWN_WORD("Slot 7"),
+                                        OWN_WORD("Slot 8"), OWN_WORD("Slot 9")};
+static_assert(std::size(quick_slot_names) == PORT_QUICK_SLOTS);
 const std::array<Choice, PORT_QUICK_SLOTS> quick_slots = [] {
-    static char names[PORT_QUICK_SLOTS][16];
     std::array<Choice, PORT_QUICK_SLOTS> choices = {};
     for (int slot = 0; slot < PORT_QUICK_SLOTS; slot++) {
-        std::snprintf(names[slot], sizeof(names[slot]), "Slot %d", slot);
-        choices[size_t(slot)] = {names[slot], slot};
+        choices[size_t(slot)] = {quick_slot_names[slot], slot};
     }
     return choices;
 }();
@@ -944,9 +1208,9 @@ void set_quick_slot(int slot) {
 void describe_quick_slot(int slot, char *out, size_t size) {
     PortQuickInfo info;
     if (port_quick_info(slot, &info)) {
-        std::snprintf(out, size, "Slot %d: level %d, HP %d/%d", slot, info.level, info.hp, info.hp_max);
+        std::snprintf(out, size, port_own_text("Slot %d: level %d, HP %d/%d"), slot, info.level, info.hp, info.hp_max);
     } else {
-        std::snprintf(out, size, "Slot %d: empty", slot);
+        std::snprintf(out, size, port_own_text("Slot %d: empty"), slot);
     }
 }
 void quick_save() {
@@ -958,6 +1222,64 @@ void quick_load() {
 bool quick_slot_full() {
     PortQuickInfo info;
     return port_quick_info(port_settings.quick_slot, &info) != 0;
+}
+
+// The quick save history (port/include/port/quick_history.h): its saves newest first, chosen by their place
+int history_choice = 0;
+bool history_any() {
+    return port_quick_history_count() > 0;
+}
+int history_top() {
+    return port_quick_history_count() - 1;
+}
+int get_history_choice() {
+    history_choice = std::min(history_choice, std::max(history_top(), 0));
+    return history_choice;
+}
+void set_history_choice(int index) {
+    history_choice = index;
+}
+// how long ago it was saved, in the computer's time: "Just now", "12 min ago", "2 h ago", "2 h 5 min ago", "1 day ago", "3 days ago"
+void describe_history_choice(int index, char *out, size_t size) {
+    PortQuickInfo info;
+    if (!port_quick_history_info(index, &info)) {
+        std::snprintf(out, size, "-");
+        return;
+    }
+    const long long minutes = std::max(0LL, (long long)(std::time(nullptr) - info.time) / 60);
+    if (minutes < 1) {
+        std::snprintf(out, size, "%s", port_own_text("Just now"));
+    } else if (minutes < 60) {
+        std::snprintf(out, size, port_own_text("%lld min ago"), minutes);
+    } else if (minutes < 24 * 60 && minutes % 60 == 0) {
+        std::snprintf(out, size, port_own_text("%lld h ago"), minutes / 60);
+    } else if (minutes < 24 * 60) {
+        std::snprintf(out, size, port_own_text("%lld h %lld min ago"), minutes / 60, minutes % 60);
+    } else if (minutes < 2 * 24 * 60) {
+        std::snprintf(out, size, "%s", port_own_text("1 day ago"));
+    } else {
+        std::snprintf(out, size, port_own_text("%lld days ago"), minutes / (24 * 60));
+    }
+}
+// where and how the chosen one was: the map's name, the level and HP, the play time
+const char *history_choice_note() {
+    static char text[256];
+    PortQuickInfo info;
+    if (!port_quick_history_info(get_history_choice(), &info)) {
+        return "";
+    }
+    const char *name = port_own_text(port_teleport_map_name(info.map_tag & 0xFF));
+    const unsigned played = info.play_seconds;
+    std::snprintf(text, sizeof(text), port_own_text("Level %d, HP %d/%d. Played %u:%02u:%02u."), info.level, info.hp,
+                  info.hp_max, played / 3600, played / 60 % 60, played % 60);
+    if (name[0] != 0) {
+        std::string named = std::string(name) + ". " + text; // (the map's name: the disc's, in its language)
+        std::snprintf(text, sizeof(text), "%s", named.c_str());
+    }
+    return text;
+}
+void history_load() {
+    port_quick_history_request_load(get_history_choice());
 }
 
 
@@ -1063,149 +1385,339 @@ void describe_hundredths_s(int hundredths, char *out, size_t size) {
 }
 const char cheat_help[] = "Applied once you are in play (not in a menu or message). A save made after keeps it.";
 
+// Teleport (port/include/port/teleport.h): a map of the disc's and a place in it, read from the map's file
+struct TeleportChoice {
+    int map_index = -1; // in the disc's maps; -1: not chosen yet (the player's map, when first asked)
+    int place = 0;
+    int places_for = -1; // the map `places` holds
+    int place_count = 0;
+    PortTeleportPlace places[PORT_TELEPORT_PLACES] = {};
+};
+TeleportChoice teleport;
+
+bool teleport_maps_found() {
+    return port_teleport_map_count() > 0;
+}
+int teleport_map_top() {
+    return port_teleport_map_count() - 1;
+}
+int get_teleport_map() {
+    const int count = port_teleport_map_count();
+    if (teleport.map_index >= 0 && teleport.map_index < count) {
+        return teleport.map_index;
+    }
+    PortGameReadout game;
+    kf4_game_readout(&game);
+    teleport.map_index = 0;
+    for (int i = 0; i < count; i++) {
+        if (port_teleport_map(i) == (game.map_tag & 0xFF)) {
+            teleport.map_index = i;
+        }
+    }
+    return teleport.map_index;
+}
+void set_teleport_map(int index) {
+    teleport.map_index = index;
+    teleport.place = 0;
+}
+// the map's number on the row (its name is too long beside the bar) and its name under the help
+void describe_teleport_map(int index, char *out, size_t size) {
+    std::snprintf(out, size, "%03d", port_teleport_map(index));
+}
+const char *teleport_map_name() {
+    return port_teleport_map_name(port_teleport_map(get_teleport_map()));
+}
+// the chosen map's places, read from the disc when the map changes
+int teleport_place_count() {
+    const int map = port_teleport_map(get_teleport_map());
+    if (teleport.places_for != map) {
+        teleport.place_count = port_teleport_places(map, teleport.places);
+        teleport.places_for = map;
+    }
+    return teleport.place_count;
+}
+bool teleport_places_found() {
+    return teleport_place_count() > 0;
+}
+int teleport_place_top() {
+    return teleport_place_count() - 1;
+}
+int get_teleport_place() {
+    if (teleport.place >= teleport_place_count()) {
+        teleport.place = 0;
+    }
+    return teleport.place;
+}
+void set_teleport_place(int place) {
+    teleport.place = place;
+}
+void describe_teleport_place(int place, char *out, size_t size) {
+    std::snprintf(out, size, "%s", place < teleport_place_count() ? teleport.places[place].label : "");
+}
+void teleport_go() {
+    port_teleport_request(port_teleport_map(get_teleport_map()), get_teleport_place());
+}
+const char *teleport_message() {
+    return port_quick_message();
+}
+
 
 // ---- The tabs' rows (after every get / set above) ------------------------------------------------------------------
 const SettingRow gameplay_rows[] = {
-    {"Door speed", "How fast doors and wall panels open and close. 1x is the PS2's.", RowKind::choice, door_speeds,
+    {"Door Speed", "Speed of doors and wall panels. 1x is the original.", RowKind::choice, door_speeds,
      {}, get_door_speed, set_door_speed, nullptr, nullptr, nullptr, nullptr, door_speed_overridden},
-    {"Game speed",
+    {"Game Speed",
      "The gameplay runs this many times faster. Music, sound, menus, and cinematics are unaffected.",
      RowKind::choice, game_speeds, {}, get_game_speed, set_game_speed, nullptr, nullptr, nullptr, nullptr,
      game_speed_overridden},
-    {"Camera jolt on hit", "A hard hit throws the view down. Off: it still flashes, rumbles and knocks you back.",
+    {"Camera Jolt on Hit", "Heavy hits jolt the camera down. Flash, rumble and knockback still apply when off.",
      RowKind::toggle, on_off, {}, get_jolt, set_jolt, nullptr, nullptr, nullptr, nullptr, jolt_overridden},
-    {"Auto-loot gold", "Gold dropped by an enemy you kill is picked up at once.", RowKind::toggle, on_off, {},
+    {"Auto-Loot Gold", "Picks up gold from defeated enemies automatically.", RowKind::toggle, on_off, {},
      get_auto_loot_gold, set_auto_loot_gold, nullptr, nullptr, nullptr, nullptr, auto_loot_gold_overridden},
-    {"Hands and hotkeys", "", RowKind::heading},
-    {"Hands and hotkeys",
-     "Two weapons in the right hand, two spells in the left, and five hotkeys. The d-pad swaps them (Right weapon, "
-     "Left spell, Up and Down hotkey; keyboard: Key bindings); Select uses the hotkey. Cross on an item in the "
-     "equipment screen puts it in a slot.",
+    {"Detailed Notices", "Notices say what changed: the magic learned, the level reached, the weapon and magic levels, "
+     "the new Physical and Magic Power.", RowKind::toggle, on_off, {}, get_detailed_notices, set_detailed_notices},
+    {"Instant Smith", "Smith repairs and upgrades finish instantly. Also shows the stat changes.",
+     RowKind::toggle, on_off, {}, get_instant_smith, set_instant_smith},
+    {"Difficulty", "", RowKind::heading},
+    {"Attack Tracking",
+     "How fast enemies turn to track you while winding up an attack. Auto uses 3x with a mouse and 1x with a "
+     "controller.",
+     RowKind::choice, attack_trackings, {}, get_attack_tracking, set_attack_tracking, nullptr,
+     describe_attack_tracking},
+    {"Sidestep Room",
+     "How much room an enemy's attack leaves you to step out of it, against the original game. Less room: enemies "
+     "turn faster to follow you while they wind up, each attack by as much as it needs.",
+     RowKind::choice, sidestep_rooms, {}, get_sidestep_room, set_sidestep_room},
+    {"Quick Slots", "", RowKind::heading},
+    {"Quick Slots",
+     "Two weapon slots, two spell slots and five item hotkeys, swapped with the D-pad. Select uses the item; Cross "
+     "on an item in the Equipment screen assigns it.",
      RowKind::toggle, on_off, {}, get_hands, set_hands, nullptr, nullptr, nullptr, nullptr, hands_overridden},
-    {"Fade when idle", "Fades to a quarter after a few seconds without a hand key.", RowKind::toggle, on_off, {},
+    {"Fade When Idle", "Fades to a quarter after a few seconds without a hand key.", RowKind::toggle, on_off, {},
      get_hands_fade, set_hands_fade, nullptr, nullptr, nullptr, hands_on},
-    {"HUD size", "", RowKind::number, {},
+    {"HUD Size", "", RowKind::number, {},
      {int(PORT_HANDS_SCALE_MIN * 100.0f + 0.5f), int(PORT_HANDS_SCALE_MAX * 100.0f + 0.5f), 5}, get_hands_size,
      set_hands_size, nullptr, describe_percent, nullptr, hands_on},
-    {"HUD position", "Top left puts it under the health and magic gauges.", RowKind::choice, hands_corners, {},
+    {"HUD Position", "Top Left places the slots below the health and magic bars.", RowKind::choice, hands_corners, {},
      get_hands_corner, set_hands_corner, nullptr, nullptr, nullptr, hands_on},
-    {"HUD layout", "Cross: the hotkey's card a little lower.\nRow: the three in line.", RowKind::choice, hands_layouts,
+    {"HUD Layout", "Cross-Shaped: item slot set lower.\nRow: all three in a line.", RowKind::choice, hands_layouts,
      {}, get_hands_layout, set_hands_layout, nullptr, nullptr, nullptr, hands_on},
-    {"Card shape", "", RowKind::choice, hands_cards, {}, get_hands_cards, set_hands_cards, nullptr, nullptr, nullptr,
+    {"Card Shape", "", RowKind::choice, hands_cards, {}, get_hands_cards, set_hands_cards, nullptr, nullptr, nullptr,
      hands_on},
 };
 
 const SettingRow interface_rows[] = {
+    {"Menus", "", RowKind::heading},
+    {"Item Categories", "The menu's Item screen lists categories first (Consumables, Maps, and so on), then the "
+     "chosen category's items.", RowKind::toggle, on_off, {}, get_item_categories, set_item_categories},
+    {"Mark Equipped Items", "Shops and the blacksmith show (E) after the items you have equipped.", RowKind::toggle,
+     on_off, {}, get_equipped_mark, set_equipped_mark},
     {"Map", "", RowKind::heading},
     {"Automap",
      "A map of where you have been, kept with each save. Opened by its key (M unless changed); the game waits while "
      "it is open.",
      RowKind::toggle, on_off, {}, get_automap, set_automap},
     {"Minimap", "", RowKind::toggle, on_off, {}, get_minimap, set_minimap, nullptr, nullptr, nullptr, automap_on},
-    {"Minimap position", "", RowKind::choice, minimap_corners, {}, get_minimap_corner, set_minimap_corner, nullptr,
+    {"Minimap Position", "", RowKind::choice, minimap_corners, {}, get_minimap_corner, set_minimap_corner, nullptr,
      nullptr, nullptr, minimap_on},
-    {"Minimap size", "Percent of the picture.", RowKind::number, {}, {10, 45, 1}, get_minimap_size, set_minimap_size,
+    {"Minimap Size", "Percent of the picture.", RowKind::number, {}, {10, 45, 1}, get_minimap_size, set_minimap_size,
      nullptr, describe_minimap_size, nullptr, minimap_on},
-    {"Minimap range", "How far from you the minimap shows, in game units.", RowKind::number, {}, {20, 120, 5},
+    {"Minimap Range", "How far from you the minimap shows, in game units.", RowKind::number, {}, {20, 120, 5},
      get_minimap_reach, set_minimap_reach, nullptr, describe_minimap_reach, nullptr, minimap_on},
-    {"Minimap opacity", "", RowKind::number, {}, {20, 100, 5}, get_minimap_opacity, set_minimap_opacity, nullptr,
+    {"Minimap Opacity", "", RowKind::number, {}, {20, 100, 5}, get_minimap_opacity, set_minimap_opacity, nullptr,
      describe_percent, nullptr, minimap_on},
-    {"Full map opacity", "How much the full map's background hides the game.", RowKind::number, {}, {40, 100, 5},
+    {"Full Map Opacity", "How much the full map's background hides the game.", RowKind::number, {}, {40, 100, 5},
      get_full_opacity, set_full_opacity, nullptr, describe_percent, nullptr, automap_on},
-    {"Extended stats", "", RowKind::heading},
-    {"Extended stats",
+    {"Extended Stats", "", RowKind::heading},
+    {"Extended Stats",
      "Hidden numbers in the game's menus: experience to the next level, hits and spells to the next Physical and "
      "Magical point, durability, hidden effects of equipment, what an item does.",
      RowKind::toggle, on_off, {}, get_stats, set_stats, nullptr, nullptr, nullptr, nullptr, stats_overridden},
-    {"Equipment durability", "Each piece's condition in percent; hits wear it down, the smith mends it.",
+    {"Equipment Durability", "Each piece's condition in percent; hits wear it down, the smith mends it.",
      RowKind::toggle, on_off, {}, get_durability, set_durability, nullptr, nullptr, nullptr, stats_on},
-    {"Ailment timers", "Running ailments and timed spell and item effects, with seconds left, beside the minimap.",
+    {"Ailment Timers", "Running ailments and timed spell and item effects, with seconds left, beside the minimap.",
      RowKind::toggle, on_off, {}, get_timers, set_timers, nullptr, nullptr, nullptr, stats_on},
-    {"Hit log", "Each hit's real damage and the HP left (bottom left), and the last enemy hit's health bar (top).",
-     RowKind::toggle, on_off, {}, get_damage, set_damage, nullptr, nullptr, nullptr, stats_on},
-    {"Stats panel", "Everything in one panel, on its key (F6 unless changed).", RowKind::toggle, on_off, {},
+    {"Hit Log", "Each hit's real damage and the HP left (bottom left).", RowKind::toggle, on_off, {}, get_damage,
+     set_damage, nullptr, nullptr, nullptr, stats_on},
+    {"Enemy Health Bar", "The health of the last enemy you hit, for a few seconds after each hit.", RowKind::toggle,
+     on_off, {}, get_bar, set_bar, nullptr, nullptr, nullptr, stats_on},
+    {"Enemy Health Position", "Top Left places the bar below the health and magic bars.", RowKind::choice,
+     bar_places, {}, get_bar_place, set_bar_place, nullptr, nullptr, nullptr, bar_on},
+    {"Stats Panel", "Everything in one panel, on its key (F6 unless changed).", RowKind::toggle, on_off, {},
      get_stats_panel, set_stats_panel, nullptr, nullptr, nullptr, stats_on},
 };
 
+// ---- Language: General's Language row and Add Disc... (disc_choice.hpp) --------------------------------------------------
+bool language_overridden() {
+    return port_options.language_forced != 0;
+}
+
 const SettingRow general_rows[] = {
-    {"Update available", "", RowKind::heading, {}, {}, nullptr, nullptr, nullptr, nullptr, update_due},
-    {"Open download page", "Opens the release's page in your browser; install it over this one.", RowKind::action,
+    // (on every disc: every release's languages, those of discs not added dimmed, so that a player learns another disc
+    // plays in another language)
+    {"Language", "", RowKind::heading},
+    {"Language",
+     "The disc's text, menus and movies in this language.\nDimmed: on a disc not added (Add Disc...). The European "
+     "release has English, French, German, Italian and Spanish; the Japanese release, Japanese.",
+     RowKind::choice, language_choices(), {}, language_chosen, language_choose, nullptr, nullptr, nullptr, nullptr,
+     language_overridden, language_note, -1, nullptr, language_flag, language_available},
+    {"Add Disc...",
+     "Another King's Field IV disc to play: an image (.iso, .chd) or a copied disc's folder. Its languages join the "
+     "list above. The disc is not copied: keep it where it is.",
+     RowKind::action, {}, {}, nullptr, nullptr, add_disc, nullptr, nullptr, nullptr, nullptr, add_disc_note},
+    {"Restart Now", "Starts Holyland again in the new language. Play since your last save is lost.", RowKind::action,
+     {}, {}, nullptr, nullptr, language_restart, nullptr, language_waits},
+    {"Update Available", "", RowKind::heading, {}, {}, nullptr, nullptr, nullptr, nullptr, update_due},
+    {"Update Now", "Closes the game; the launcher downloads and installs the new release and starts again.",
+     RowKind::action, {}, {}, nullptr, nullptr, update_badge_update_now, nullptr, update_due, nullptr, nullptr,
+     update_summary},
+    {"Open Download Page", "Opens the release's page in your browser; install it over this one.", RowKind::action,
      {}, {}, nullptr, nullptr, update_badge_open_page, nullptr, update_due, nullptr, nullptr, update_summary},
-    {"Skip this version", "No more notices until the next version.", RowKind::action, {}, {}, nullptr, nullptr,
+    {"Skip This Version", "No more notices until the next version.", RowKind::action, {}, {}, nullptr, nullptr,
      update_badge_skip, nullptr, update_due, nullptr, nullptr, update_summary},
     {"Audio", "", RowKind::heading},
     {"Volume", "", RowKind::number, {}, {0, 100, 5}, get_volume, set_volume, nullptr, describe_percent},
     {"Mute", "", RowKind::toggle, on_off, {}, get_mute, set_mute},
-    {"Quick save", "", RowKind::heading},
-    {"Quick save slot",
+    {"Quick Save", "", RowKind::heading},
+    {"Quick Save Slot",
      "The slot F2 and F4 use (unless changed). Quick saves are the game's own save, taken where you stand, and load in "
      "any version. The save points' saves are separate.",
      RowKind::choice, quick_slots, {}, get_quick_slot, set_quick_slot, nullptr, describe_quick_slot},
-    {"Quick save", "Saves when the menu closes (in play, not in menus, messages or events).", RowKind::action, {}, {},
+    {"Quick Save", "Saves when the menu closes (in play, not in menus, messages or events).", RowKind::action, {}, {},
      nullptr, nullptr, quick_save},
-    {"Quick load", "Loads when the menu closes. Enemies come back as when entering a map.", RowKind::action, {}, {},
+    {"Quick Load", "Loads when the menu closes. Enemies come back as when entering a map.", RowKind::action, {}, {},
      nullptr, nullptr, quick_load, nullptr, nullptr, quick_slot_full},
+    {"Earlier Save",
+     "Every quick save is also kept here, in case one was taken at a bad moment. The newest few stay, then one for "
+     "every ten minutes of play and the last one on each map before you left it.",
+     RowKind::number, {}, {0, 0, 1}, get_history_choice, set_history_choice, nullptr, describe_history_choice,
+     history_any, nullptr, nullptr, history_choice_note, -1, history_top},
+    {"Load Earlier Save", "Loads when the menu closes. Enemies come back as when entering a map.", RowKind::action, {},
+     {}, nullptr, nullptr, history_load, nullptr, history_any, nullptr, nullptr, history_choice_note},
     {"Menu", "", RowKind::heading},
-    {"Pause while open", "The game holds still while this menu is open.", RowKind::toggle, on_off, {}, get_pause,
+    {"Pause While Open", "The game holds still while this menu is open.", RowKind::toggle, on_off, {}, get_pause,
      set_pause},
+};
+
+const SettingRow report_rows[] = {
+    {"Make a Report",
+     "Saves a report file (.zip) and opens GitHub's issue form in your browser. Drag the file into the form.\n"
+     "It holds the game's log, your PC's details, your settings, a picture of the game and your saves, with your "
+     "user and computer names taken out. The game sends nothing itself.",
+     RowKind::action, {}, {}, nullptr, nullptr, port_report_start, nullptr, nullptr, nullptr, nullptr,
+     port_report_message},
 };
 
 const SettingRow cheats_rows[] = {
     {"Cheats", "", RowKind::heading},
     {"Invincible", "No HP lost. Off again at the next start.", RowKind::toggle, on_off, {}, get_invincible,
      set_invincible},
-    {"Enemies ignore you", "Enemies never notice you, and one you hit goes back to what it was doing. Off again at "
+    {"Enemies Ignore You", "Enemies never notice you, and one you hit goes back to what it was doing. Off again at "
      "the next start.",
      RowKind::toggle, on_off, {}, get_enemies_ignore, set_enemies_ignore},
-    {"Myu's Necklace always on", "Its effect without wearing it, so the amulet slot is free.", RowKind::toggle, on_off,
+    {"Myu's Necklace Always On", "Its effect without wearing it, so the amulet slot is free.", RowKind::toggle, on_off,
      {}, get_necklace, set_necklace, nullptr, nullptr, nullptr, nullptr, necklace_overridden},
-    {"Cinematic camera", "", RowKind::heading},
-    {"Cinematic camera",
+    {"Cinematic Camera", "", RowKind::heading},
+    {"Cinematic Camera",
      "For filming. V or the controller's mute button flies the camera through walls and back down (unless changed "
      "in Key Bindings): it goes where you look, X and Left Ctrl rise and sink, Run is faster. The speed and the turn "
      "ease in and out, nothing can hurt you while flying, and no notice shows. Off again at the next start.",
      RowKind::toggle, on_off, {}, get_cinematic, set_cinematic},
-    {"Flight speed", "Units a second; Run flies four times as fast.", RowKind::number, {},
+    {"Flight Speed", "Units a second; Run flies four times as fast.", RowKind::number, {},
      {PORT_CINEMATIC_SPEED_MIN, PORT_CINEMATIC_SPEED_MAX, 100}, get_cinematic_speed, set_cinematic_speed, nullptr,
      nullptr, nullptr, cinematic_on},
-    {"Move smoothing", "How long the flight takes to reach the speed asked for, and to coast down again.",
+    {"Move Smoothing", "How long the flight takes to reach the speed asked for, and to coast down again.",
      RowKind::number, {}, {5, 200, 5}, get_move_smoothing, set_move_smoothing, nullptr, describe_hundredths_s,
      nullptr, cinematic_on},
-    {"Look smoothing", "How far the view trails the mouse or the stick. It arrives late, never short.",
+    {"Look Smoothing", "How far the view trails the mouse or the stick. It arrives late, never short.",
      RowKind::number, {}, {5, 200, 5}, get_look_smoothing, set_look_smoothing, nullptr, describe_hundredths_s,
      nullptr, cinematic_on},
     {"Map", "", RowKind::heading},
-    {"Reveal map", "Every floor, explored or not. Needs the automap.", RowKind::toggle, on_off, {}, get_reveal,
+    {"Reveal Map", "Every floor, explored or not. Needs the automap.", RowKind::toggle, on_off, {}, get_reveal,
      set_reveal, nullptr, nullptr, nullptr, automap_on},
-    {"Show items", "Items on the ground and in containers, and enemy drops, through the fog.", RowKind::toggle,
+    {"Show Items", "Items on the ground and in containers, and enemy drops, through the fog.", RowKind::toggle,
      on_off, {}, get_map_items, set_map_items, nullptr, nullptr, nullptr, automap_on},
-    {"Show enemies", "Live enemies with their names and HP, through the fog.", RowKind::toggle, on_off, {},
+    {"Show Enemies", "Live enemies with their names and HP, through the fog.", RowKind::toggle, on_off, {},
      get_map_enemies, set_map_enemies, nullptr, nullptr, nullptr, automap_on},
-    {"Show traps and secrets", "Traps and hidden or vanishing walls, through the fog.", RowKind::toggle, on_off, {},
+    {"Show Traps and Secrets", "Traps and hidden or vanishing walls, through the fog.", RowKind::toggle, on_off, {},
      get_map_secrets, set_map_secrets, nullptr, nullptr, nullptr, automap_on},
-    {"Show lock hints", "What each lock needs and whether you have it, and notes for puzzles (a blue ?).",
+    {"Show Lock Hints", "What each lock needs and whether you have it, and notes for puzzles (a blue ?).",
      RowKind::toggle, on_off, {}, get_map_hints, set_map_hints, nullptr, nullptr, nullptr, automap_on},
+    {"Teleport", "", RowKind::heading, {}, {}, nullptr, nullptr, nullptr, nullptr, teleport_maps_found},
+    {.label = "Map",
+     .help = "Any map on the disc.",
+     .kind = RowKind::number,
+     .range = {0, 0, 1},
+     .get = get_teleport_map,
+     .set = set_teleport_map,
+     .describe = describe_teleport_map,
+     .shown = teleport_maps_found,
+     .note = teleport_map_name,
+     .range_max = teleport_map_top},
+    {.label = "Place",
+     .help = "Start: where the map puts you when you arrive without a door or stairs.\nItem: where one of the map's "
+             "items lies.\nFloor: the middle of a large floor.",
+     .kind = RowKind::number,
+     .range = {0, 0, 1},
+     .get = get_teleport_place,
+     .set = set_teleport_place,
+     .describe = describe_teleport_place,
+     .shown = teleport_maps_found,
+     .enabled = teleport_places_found,
+     .range_max = teleport_place_top},
+    {.label = "Teleport",
+     .help = "Takes you there when the menu closes, with your items, stats and progress. A map you could not reach "
+             "yet may not behave as in a real playthrough.",
+     .kind = RowKind::action,
+     .act = teleport_go,
+     .shown = teleport_maps_found,
+     .enabled = teleport_places_found,
+     .note = teleport_message},
     {"Give", "", RowKind::heading},
-    {"Spell level", "The level spells are given at (1 to 3). Known spells change to it too.", RowKind::number, {},
+    {"Spell Level", "The level spells are given at (1 to 3). Known spells change to it too.", RowKind::number, {},
      {1, 3, 1}, get_spell_level, set_spell_level},
-    {"Give all spells", cheat_help, RowKind::action, {}, {}, nullptr, nullptr, give_spells, nullptr, nullptr, nullptr,
+    {"Give All Spells", cheat_help, RowKind::action, {}, {}, nullptr, nullptr, give_spells, nullptr, nullptr, nullptr,
      nullptr, cheat_message},
-    {"Give all weapons and armour", cheat_help, RowKind::action, {}, {}, nullptr, nullptr, give_equipment, nullptr,
+    {"Give All Weapons and Armour", cheat_help, RowKind::action, {}, {}, nullptr, nullptr, give_equipment, nullptr,
      nullptr, nullptr, nullptr, cheat_message},
-    {"Give all items (99 each)", cheat_help, RowKind::action, {}, {}, nullptr, nullptr, give_items, nullptr, nullptr,
+    {"Give All Items (99 Each)", cheat_help, RowKind::action, {}, {}, nullptr, nullptr, give_items, nullptr, nullptr,
      nullptr, nullptr, cheat_message},
-    {"Max magic", cheat_help, RowKind::action, {}, {}, nullptr, nullptr, give_magic, nullptr, nullptr, nullptr, nullptr,
+    {"Max Magic", cheat_help, RowKind::action, {}, {}, nullptr, nullptr, give_magic, nullptr, nullptr, nullptr, nullptr,
      cheat_message},
-    {"Give everything", cheat_help, RowKind::action, {}, {}, nullptr, nullptr, give_all, nullptr, nullptr, nullptr,
+    {"Give Everything", cheat_help, RowKind::action, {}, {}, nullptr, nullptr, give_all, nullptr, nullptr, nullptr,
      nullptr, cheat_message},
 };
+
+} // namespace
+extern std::array<SettingRow, 160> mod_rows_table; // the Mods page (port/ui/mods_rows.cpp)
+namespace {
+
+bool cheats_shown() {
+    return port_settings.cheats_shown != 0; // (the logo's five clicks: port/ui/player_ui.cpp)
+}
 
 const SettingTab tabs[] = {
     {"display", "Display", display_rows},       {"graphics", "Graphics", graphics_rows},
     {"controls", "Controls", controls_rows},    {"keys", "Key Bindings", binding_rows},
     {"gameplay", "Gameplay", gameplay_rows},    {"interface", "Interface", interface_rows},
-    {"general", "General", general_rows},       {"cheats", "Cheats", cheats_rows},
+    {"general", "General", general_rows},       {"mods", "Mods", mod_rows_table, nullptr, mods_tab_title},
+    {"cheats", "Cheats", cheats_rows, cheats_shown},
+    {"report", "Report an Issue", report_rows},
 };
+
+bool tab_shown(const SettingTab &tab) {
+    return tab.shown == nullptr || tab.shown();
+}
+
+// The shown tab of that index among the shown tabs (the caller keeps it below tab_count())
+const SettingTab &shown_tab(int shown) {
+    for (const SettingTab &tab : tabs) {
+        if (tab_shown(tab) && shown-- == 0) {
+            return tab;
+        }
+    }
+    return tabs[0];
+}
 
 bool row_shown(const SettingRow &row) {
     if (row.action >= 0 && !port_controls_action_used(row.action)) {
@@ -1216,7 +1728,7 @@ bool row_shown(const SettingRow &row) {
 
 // The index in the catalogue of the tab's n-th shown row
 int catalogue_index(int tab, int shown) {
-    std::span<const SettingRow> rows = tabs[tab].rows;
+    std::span<const SettingRow> rows = shown_tab(tab).rows;
     for (size_t i = 0; i < rows.size(); i++) {
         if (row_shown(rows[i]) && shown-- == 0) {
             return int(i);
@@ -1225,79 +1737,72 @@ int catalogue_index(int tab, int shown) {
     return -1;
 }
 
-int choice_index(const SettingRow &row, int value) {
-    for (size_t i = 0; i < row.choices.size(); i++) {
-        if (row.choices[i].value == value) {
-            return int(i);
-        }
-    }
-    return -1;
-}
-
 } // namespace
+
+bool language_restart_due() {
+    return language_waits();
+}
 
 std::span<const SettingTab> setting_tabs() {
     return tabs;
 }
 
+const SettingRow *find_setting_row(std::string_view tab_id, std::string_view label) {
+    for (const SettingTab &tab : tabs) {
+        if (tab_id != tab.id) {
+            continue;
+        }
+        for (const SettingRow &row : tab.rows) {
+            if (row.kind != RowKind::heading && label == row.label) {
+                return &row;
+            }
+        }
+    }
+    return nullptr;
+}
+
 int SettingsRows::tab_count() const {
-    return int(std::size(tabs));
+    int count = 0;
+    for (const SettingTab &tab : tabs) {
+        count += tab_shown(tab);
+    }
+    return count;
 }
 
 int SettingsRows::row_count(int tab) const {
     int count = 0;
-    for (const SettingRow &row : tabs[tab].rows) {
+    for (const SettingRow &row : shown_tab(tab).rows) {
         count += row_shown(row);
     }
     return count;
 }
 
 const SettingTab &SettingsRows::tab(int tab) const {
-    return tabs[tab];
+    return shown_tab(tab);
 }
 
 const SettingRow &SettingsRows::row(int tab, int row) const {
-    return tabs[tab].rows[size_t(catalogue_index(tab, row))];
+    return shown_tab(tab).rows[size_t(catalogue_index(tab, row))];
 }
 
 RowShape SettingsRows::shape(int tab, int index) const {
-    const SettingRow &r = row(tab, index);
-    RowShape shape = {r.kind, r.enabled == nullptr || r.enabled(), int(r.choices.size()), 0};
-    if (r.kind == RowKind::choice || r.kind == RowKind::toggle) {
-        shape.current = choice_index(r, r.get());
-    } else if (r.kind == RowKind::binding) {
-        shape.choice_count = BINDING_SLOTS;
-    }
-    return shape;
+    return row_shape(row(tab, index));
 }
 
 void SettingsRows::choose(int tab, int index, int choice) {
-    const SettingRow &r = row(tab, index);
-    if (choice >= 0 && size_t(choice) < r.choices.size() && r.set != nullptr) {
-        r.set(r.choices[size_t(choice)].value);
-    }
+    row_choose(row(tab, index), choice);
 }
 
 void SettingsRows::step(int tab, int index, int delta) {
-    const SettingRow &r = row(tab, index);
-    if (r.kind != RowKind::number || r.set == nullptr) {
-        return;
-    }
-    // to the next whole step, so a value between steps (from settings.json) lands on one
-    int value = r.get();
-    int steps = (value - r.range.min) / r.range.step + (delta > 0 ? 1 : ((value - r.range.min) % r.range.step ? 0 : -1));
-    int next = r.range.min + steps * r.range.step;
-    next = next < r.range.min ? r.range.min : next > r.range.max ? r.range.max : next;
-    if (next != value) {
-        r.set(next);
-    }
+    row_step(row(tab, index), delta);
 }
 
 void SettingsRows::activate(int tab, int index) {
-    const SettingRow &r = row(tab, index);
-    if (r.act != nullptr) {
-        r.act();
-    }
+    row_activate(row(tab, index));
+}
+
+bool SettingsRows::choice_enabled(int tab, int index, int choice) const {
+    return row_choice_enabled(row(tab, index), choice);
 }
 
 void SettingsRows::listen(int tab, int index, int slot) {
@@ -1339,50 +1844,17 @@ bool SettingsRows::changed_from_default(int tab, int index) const {
 }
 
 std::string SettingsRows::value_text(int tab, int index) const {
-    const SettingRow &r = row(tab, index);
-    char text[96] = "";
-    switch (r.kind) {
-    case RowKind::choice:
-    case RowKind::toggle: {
-        // the row's own text when it gives one ("Auto (2x)"), else the chosen choice's label
-        int value = r.get();
-        if (r.describe != nullptr) {
-            r.describe(value, text, sizeof(text));
-        }
-        int at = choice_index(r, value);
-        if (text[0] == 0 && at >= 0) {
-            return r.choices[size_t(at)].label;
-        }
-        return text;
-    }
-    case RowKind::number:
-        if (r.describe != nullptr) {
-            r.describe(r.get(), text, sizeof(text));
-        } else {
-            std::snprintf(text, sizeof(text), "%d", r.get());
-        }
-        return text;
-    case RowKind::action:
-    case RowKind::heading:
-    case RowKind::binding:
-        break;
-    }
-    return text;
+    return row_value_text(row(tab, index));
 }
 
 float SettingsRows::number_fraction(int tab, int index) const {
-    const SettingRow &r = row(tab, index);
-    if (r.kind != RowKind::number || r.range.max <= r.range.min) {
-        return 0.0f;
-    }
-    float f = float(r.get() - r.range.min) / float(r.range.max - r.range.min);
-    return f < 0.0f ? 0.0f : f > 1.0f ? 1.0f : f;
+    return row_number_fraction(row(tab, index));
 }
 
 int SettingsRows::tab_of(const char *id) const {
-    for (size_t i = 0; i < std::size(tabs); i++) {
-        if (std::string_view(tabs[i].id) == id) {
-            return int(i);
+    for (int t = 0; t < tab_count(); t++) {
+        if (std::string_view(shown_tab(t).id) == id) {
+            return t;
         }
     }
     return -1;

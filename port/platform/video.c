@@ -3,7 +3,7 @@
    The GS's scanout (port/platform/gs.c) is read back on the DMA controller's thread (or, under the PC renderer, kept on the GPU) and queued here with its time; the window shows each when it is due (at each
    vblank the game's thread, waiting a little for the vblank's own; with --frame-rate above 60 the
    pictures between too, "The pictures between") in an SDL window, scaled to fit it at the TV's 4:3 (or stretched, by the settings), with
-   the player menu (F1) and the developers' overlay over it. That is
+   the player menu (F1), the automap and the extended stats over it. That is
    SDL_Renderer's work, or with --presenter vulkan a swapchain's on the PC renderer's own device
    (port/platform/present_vk.cpp), which takes the PC renderer's picture as the image it is on the GPU
    (port_video_submit_image) and the others' pixels as they are here. A dumped frame is
@@ -35,10 +35,15 @@
 #include "port/host.h"
 #include "port/overlay.h"
 #include "port/platform.h"
+#include "port/play_priority.h"
+#include "port/thread_name.h"
 #include "port/present_vk.h"
 #include "port/refresh_clock.h"
 #include "port/screen_vblank.h"
 #include "port/settings.h"
+#ifdef KF4_HAVE_SDL
+#include "port/window_icon.h"
+#endif
 
 /* ---- The pictures, between the threads -------------------------------------------------------- */
 #ifdef _WIN32
@@ -79,6 +84,7 @@ static Picture queue[PICTURES];
 static int queue_first, queue_count;
 static uint64_t newest_in;    /* 1 + the newest vblank a picture was handed over for (0: none yet) */
 static int last_fresh;        /* the window's last present at a vblank had a new picture */
+static uint64_t last_fresh_vblank; /* the vblank whose present last had a new picture */
 static uint64_t presented_vblank; /* the last vblank port_video_present ran at */
 static int presenter = PORT_PRESENTER_SDL;
 
@@ -86,6 +92,7 @@ static int presenter = PORT_PRESENTER_SDL;
 static uint64_t stat_submitted, stat_overwritten, stat_fresh, stat_stale, stat_gaps[4], stat_left_out, stat_late;
 static double stat_last, stat_sum, stat_sum2, stat_max;
 static uint64_t stat_intervals, stat_vblanks_since, stat_between;
+static uint64_t stat_present_skipped; /* presents left out, the swapchain full (--game-speed: draw_window) */
 
 /* (under the lock) the queue's next place, the oldest left out when it is full */
 static FILE *sim_log;
@@ -291,8 +298,11 @@ static double ahead_s; /* 0: not measured yet */
 
 /* (under the lock) the pictures are timed by the screen's refreshes now (monitor's rate is the screen's:
    port_frame_rate_hz, which kf4-gsreplay does not link) */
+static int screen_adaptive; /* the screen in adaptive sync by the compositor's choice (screen_adaptive_check) */
+
 static int by_refresh(void) {
     return port_options.frame_rate == PORT_FRAME_RATE_MONITOR && !port_options.adaptive_sync &&
+           !__atomic_load_n(&screen_adaptive, __ATOMIC_RELAXED) &&
            port_video_refresh_rate() > 60 && !port_options.fast && times_set && refresh_clock_locked(&refresh_clock);
 }
 
@@ -373,6 +383,14 @@ int port_video_scaling(void) {
 #endif
 }
 
+int port_video_screen_shader(void) {
+#ifdef KF4_HAVE_SDL
+    return port_options.screen_shader >= 0 ? port_options.screen_shader : port_settings.screen_shader;
+#else
+    return port_options.screen_shader >= 0 ? port_options.screen_shader : 0;
+#endif
+}
+
 float port_video_sharpen(void) {
 #ifdef KF4_HAVE_SDL
     return port_options.present_sharpen >= 0 ? port_options.present_sharpen : port_settings.sharpen;
@@ -408,10 +426,11 @@ int port_video_refresh_rate(void) {
 
 #ifdef KF4_HAVE_SDL
 /* The picture's place in a window of out_w x out_h pixels: the TV's 4:3, whatever the scanout's size;
-   with --widescreen a 16:9 TV's (the game drew its picture squeezed for it, port/platform/gs.c); or
-   the whole window, stretched */
+   with widescreen the picture's shape (16:9, ..., or with Fill the window's: the game drew its picture squeezed for
+   it, port/platform/gs.c); or the whole window, stretched */
 void port_video_fit(int out_w, int out_h, int *x, int *y, int *width, int *height) {
-    double aspect = port_options.widescreen ? 16.0 / 9.0 : 4.0 / 3.0;
+    PortShape shape = port_picture_shape();
+    double aspect = (double)shape.across / shape.down;
 
     if (port_settings.aspect == ASPECT_STRETCH) {
         *width = out_w;
@@ -443,14 +462,14 @@ void *port_video_window(void) {
 }
 
 /* the window's size in windowed mode: the height the settings say, and the width they say (a
-   monitor's size, which the picture is fitted into) or as wide as the picture's shape (4:3, or 16:9
-   with --widescreen) at that height */
+   monitor's size, which the picture is fitted into) or as wide as the picture's shape (4:3, or the
+   widescreen shape; Fill's 16:9) at that height */
 static void window_size(int *width, int *height) {
     int h = port_settings.window_height < 448 ? 448 : port_settings.window_height;
+    PortShape shape = port_shape_of(port_options.widescreen, 0, 0);
 
     *width = port_settings.window_width > 0 ? port_settings.window_width
-             : port_options.widescreen     ? (h * 16 + 8) / 9
-                                            : (h * 4 + 2) / 3;
+                                            : (h * shape.across + shape.down / 2) / shape.down;
     *height = h;
 }
 #endif
@@ -478,6 +497,28 @@ static void read_refresh_rate(void) {
 }
 #endif
 
+/* Started in RecompLauncher's Big Picture mode, played with a controller from the couch: full screen for this run,
+   whatever settings.json says, until the player switches it (port_video_set_fullscreen). Read when the window opens. */
+static int big_picture_fullscreen;
+
+int port_video_fullscreen(void) {
+#ifdef KF4_HAVE_SDL
+    return port_settings.fullscreen != 0 || big_picture_fullscreen;
+#else
+    return 0; /* (no window) */
+#endif
+}
+
+void port_video_set_fullscreen(int on) {
+    big_picture_fullscreen = 0;
+#ifdef KF4_HAVE_SDL
+    port_settings.fullscreen = on;
+    port_video_apply_settings();
+#else
+    (void)on;
+#endif
+}
+
 void port_video_apply_settings(void) {
 #ifdef KF4_HAVE_SDL
     int width, height;
@@ -486,8 +527,8 @@ void port_video_apply_settings(void) {
         return;
     }
     read_refresh_rate();
-    SDL_SetWindowFullscreen(window, port_settings.fullscreen != 0); /* (the desktop's mode: no mode was set) */
-    if (!port_settings.fullscreen) {
+    SDL_SetWindowFullscreen(window, port_video_fullscreen() != 0); /* (the desktop's mode: no mode was set) */
+    if (!port_video_fullscreen()) {
         window_size(&width, &height);
         SDL_SetWindowSize(window, width, height);
         SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
@@ -505,10 +546,16 @@ void port_video_apply_settings(void) {
 
 #ifdef KF4_HAVE_SDL
 static SDL_Window *make_window(SDL_WindowFlags flags) {
+    SDL_Window *window;
     int width, height;
 
     window_size(&width, &height);
-    if (port_settings.fullscreen) {
+    {
+        const char *mode = getenv("RECOMPLAUNCHER_MODE");
+
+        big_picture_fullscreen = mode != NULL && strcmp(mode, "bigpicture") == 0;
+    }
+    if (port_video_fullscreen()) {
         flags |= SDL_WINDOW_FULLSCREEN; /* (the desktop's mode) */
     }
     /* pictures of the overlay for tests (KF4_OVERLAY_SHOT) need no window on the screen */
@@ -517,7 +564,11 @@ static SDL_Window *make_window(SDL_WindowFlags flags) {
     }
     /* (centred on the screen; SDL3 starts no text input, so the desktop's input method (IBus, Fcitx) does not
        take the keys: the overlay (Dear ImGui) starts it only while one of its text fields is typed in) */
-    return SDL_CreateWindow("King's Field IV", width, height, flags);
+    window = SDL_CreateWindow("King's Field IV", width, height, flags);
+    if (window != NULL) {
+        port_window_icon_set(window); /* (X11; without it the desktop's default) */
+    }
+    return window;
 }
 #endif
 
@@ -535,6 +586,9 @@ static int vulkan_window_wanted(void) {
 #ifdef KF4_HAVE_SDL
 static int start_sdl_video(void) {
     SDL_SetHint(SDL_HINT_VIDEO_WAYLAND_SCALE_TO_DISPLAY, "1");
+    /* the launcher's desktop entry (packaging/shared/holyland.desktop): Wayland desktops take the window's
+       icon and taskbar group from it by this name, which is otherwise the program's own (kf4) */
+    SDL_SetHint(SDL_HINT_APP_ID, "holyland");
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
         fprintf(stderr, "[video] no window: %s\n", SDL_GetError());
         return 0;
@@ -680,38 +734,29 @@ static void fill_rect(void *context, int x, int y, int width, int height, unsign
 #ifdef KF4_HAVE_SDL
 /* ---- The frame-rate counter (F3, --show-fps, the player menu's Display tab) ----------------------- */
 /* The new pictures presented to the window, by either thread (draw_window, under PRESENT_LOCK; the
-   last one drawn again for the overlay is not counted), and the rates sampled from them and from the
-   game's frame counter twice a second on the game's thread (port_video_vblank). The counter is drawn
+   last one drawn again for the overlay is not counted), and their rate sampled twice a second on the
+   game's thread (port_video_vblank). The counter is drawn
    by the presenters with plain squares: not with
    ImGui, whose frame is the game thread's, so it never takes the pictures between from their own
    thread (thread_shows). */
 static uint64_t pictures_presented;
 static double rate_wall;
 static uint64_t rate_pictures;
-static unsigned rate_frames;
-static double pictures_rate, frames_rate; /* (read by both threads: __atomic_load) */
+static double pictures_rate; /* (read by both threads: __atomic_load) */
 
 static void sample_rates(void) {
     double now = port_wall_seconds(), span = now - rate_wall, rate;
     uint64_t pictures = __atomic_load_n(&pictures_presented, __ATOMIC_ACQUIRE);
-    PortGameReadout game;
 
     if (rate_wall > 0 && span < 0.5) {
         return;
     }
-    kf4_game_readout(&game);
     if (rate_wall > 0) {
         rate = (double)(pictures - rate_pictures) / span;
         __atomic_store(&pictures_rate, &rate, __ATOMIC_RELEASE);
-        /* (the menus, the title and the movies have loops of their own, which the play's frame counter
-           does not count: their pictures are the game's own, none between, so the counter says one rate,
-           not "0 GAME") */
-        rate = game.frame != rate_frames ? (double)(game.frame - rate_frames) / span : pictures_rate;
-        __atomic_store(&frames_rate, &rate, __ATOMIC_RELEASE);
     }
     rate_wall = now;
     rate_pictures = pictures;
-    rate_frames = game.frame;
 }
 #endif
 
@@ -719,14 +764,6 @@ double port_video_pictures_per_second(void) {
     double rate = 0;
 #ifdef KF4_HAVE_SDL
     __atomic_load(&pictures_rate, &rate, __ATOMIC_ACQUIRE);
-#endif
-    return rate;
-}
-
-double port_video_frames_per_second(void) {
-    double rate = 0;
-#ifdef KF4_HAVE_SDL
-    __atomic_load(&frames_rate, &rate, __ATOMIC_ACQUIRE);
 #endif
     return rate;
 }
@@ -740,20 +777,13 @@ int port_video_counter_shown(void) {
 }
 
 #ifdef KF4_HAVE_SDL
-/* 5 x 7 glyphs, a row a byte (bit 4 the left column), for what the counter says */
-static const char counter_chars[] = "0123456789FPSGAMECUT ";
-static const uint8_t counter_glyphs[][7] = {
+/* 5 x 7 glyphs for the digits, a row a byte (bit 4 the left column) */
+static const uint8_t counter_digits[10][7] = {
     {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E}, {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E},
     {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F}, {0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E},
     {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02}, {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E},
     {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E}, {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08},
     {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E}, {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C},
-    {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10}, {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10},
-    {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E}, {0x0F, 0x10, 0x10, 0x17, 0x11, 0x11, 0x0F},
-    {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}, {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11},
-    {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F}, {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E},
-    {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}, {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04},
-    {0, 0, 0, 0, 0, 0, 0},
 };
 
 /* The counter's size in a picture `height` pixels high: a glyph's pixel, and the margin to the
@@ -763,17 +793,20 @@ static void counter_metrics(int height, int *cell, int *margin) {
     *margin = height * 3 / 100 > *cell * 2 ? height * 3 / 100 : *cell * 2;
 }
 
-/* A line of the counter's text, its right edge at `right`: each row's runs of cells as one square */
-static void counter_line(void (*fill)(void *, int, int, int, int, unsigned int), void *context, const char *text,
-                         int right, int top, int cell, unsigned int rgba) {
-    int n = (int)strlen(text), i;
+/* The number's digits, its right edge at `right`: each row's runs of cells as one square */
+static void counter_number(void (*fill)(void *, int, int, int, int, unsigned int), void *context, const char *digits,
+                           int right, int top, int cell, unsigned int rgba) {
+    int n = (int)strlen(digits), i;
     int left = right - (n * 6 - 1) * cell;
 
     for (i = 0; i < n; i++) {
-        const char *at = strchr(counter_chars, text[i]);
-        const uint8_t *glyph = counter_glyphs[at != NULL && *at != 0 ? at - counter_chars : (int)sizeof(counter_chars) - 2];
+        const uint8_t *glyph;
         int row, column;
 
+        if (digits[i] < '0' || digits[i] > '9') {
+            continue;
+        }
+        glyph = counter_digits[digits[i] - '0'];
         for (row = 0; row < 7; row++) {
             for (column = 0; column < 5;) {
                 int run = 0;
@@ -792,60 +825,42 @@ static void counter_line(void (*fill)(void *, int, int, int, int, unsigned int),
     }
 }
 
-/* The counter's lines: the pictures shown a second; and the game's own frames a second when they
-   differ (the pictures between of --frame-rate, or a vblank's picture shown twice), with "CUT N" while
-   the renderer, behind, draws N pictures between a vblank fewer (port_gs_run_vsync's cut) */
-static int counter_text(char lines[2][24]) {
-    double pictures = port_video_pictures_per_second(), frames = port_video_frames_per_second();
-    int cut = port_interp_cut();
-
-    snprintf(lines[0], sizeof(lines[0]), "%.0f FPS", pictures);
-    if (cut > 0) {
-        snprintf(lines[1], sizeof(lines[1]), "%.0f GAME CUT %d", frames, cut);
-        return 2;
-    }
-    if (fabs(pictures - frames) >= 1.5) {
-        snprintf(lines[1], sizeof(lines[1]), "%.0f GAME", frames);
-        return 2;
-    }
-    return 1;
-}
-
 int port_video_counter_height(int height) {
-    char lines[2][24];
     int cell, margin;
 
     if (!port_video_counter_shown()) {
         return 0;
     }
     counter_metrics(height, &cell, &margin);
-    return (counter_text(lines) * 9 + 2) * cell;
+    return 11 * cell;
 }
 
+/* The pictures shown a second, alone: a number in the HUD area's top right corner */
 void port_video_counter_draw(void (*fill)(void *, int, int, int, int, unsigned int), void *context, int x, int y,
                              int width, int height) {
-    char lines[2][24];
-    int cell, margin, count, widest = 0, i, right, top;
+    char digits[16];
+    int cell, margin, wide, right, top;
+    double rate = port_video_pictures_per_second();
 
     if (!port_video_counter_shown() || width < 64 || height < 64) {
         return;
     }
     counter_metrics(height, &cell, &margin);
-    count = counter_text(lines);
-    for (i = 0; i < count; i++) {
-        int w = ((int)strlen(lines[i]) * 6 - 1) * cell;
+    snprintf(digits, sizeof(digits), "%.0f", rate < 0 ? 0.0 : rate > 99999 ? 99999.0 : rate);
+    {
+        /* in the HUD's area, as the game's gauges and the minimap are */
+        int inset = (int)((float)width * (1.0f - port_hud_fraction()) * 0.5f);
 
-        widest = w > widest ? w : widest;
+        x += inset;
+        width -= 2 * inset;
     }
-    /* the picture's top right corner (the widescreen HUD goes top left), on a dark square: opaque, as
+    wide = ((int)strlen(digits) * 6 - 1) * cell;
+    /* the HUD area's top right corner (the widescreen HUD goes top left), on a dark square: opaque, as
        the Vulkan presenter draws squares by clearing them */
     right = x + width - margin;
     top = y + margin;
-    fill(context, right - widest - cell * 4, top, widest + cell * 4, (count * 9 + 2) * cell, 0xFF100C0Cu);
-    for (i = 0; i < count; i++) {
-        counter_line(fill, context, lines[i], right - cell * 2, top + cell * 2 + i * 9 * cell, cell,
-                     i == 0 ? 0xFF8CEBFFu : 0xFFB4B4B4u);
-    }
+    fill(context, right - wide - cell * 4, top, wide + cell * 4, 11 * cell, 0xFF100C0Cu);
+    counter_number(fill, context, digits, right - cell * 2, top + cell * 2, cell, 0xFF8CEBFFu);
 }
 #endif
 
@@ -910,6 +925,26 @@ static void sim_screen(uint64_t tag) {
     sim_shown = shown;
 }
 
+/* (the game's thread) Whether the screen is in adaptive sync though the game did not ask for it (KDE's "Automatic"
+   turns it on by its own policy): looked at twice a second. Its refreshes then follow the pictures, so they cannot
+   time them (as with the game's own adaptive sync): the pictures are timed by their time until it is out again. */
+static void screen_adaptive_check(void) {
+    static double looked;
+    double now = port_wall_seconds();
+    int on;
+
+    if (now - looked < 0.5) {
+        return;
+    }
+    looked = now;
+    on = port_screen_adaptive_sync_on();
+    if (on != __atomic_load_n(&screen_adaptive, __ATOMIC_RELAXED)) {
+        __atomic_store_n(&screen_adaptive, on, __ATOMIC_RELAXED);
+        fprintf(stderr, on ? "[present] the screen is in adaptive sync (the desktop's choice): pictures timed by the game's clock\n"
+                           : "[present] the screen is out of adaptive sync: pictures timed by its refreshes\n");
+    }
+}
+
 /* The window drawn: a new picture (fresh: its pixels in shown, or image: the PC renderer's by its tag),
    or the last again for the overlay; with overlay, the overlay over it (the
    game's thread only). Under PRESENT_LOCK. */
@@ -936,6 +971,7 @@ static void draw_window(int fresh, int image, uint64_t tag, int overlay) {
         stat_last = now;
     }
     if (fresh && !sim && port_options.frame_rate == PORT_FRAME_RATE_MONITOR && !port_options.adaptive_sync) {
+        screen_adaptive_check();
         /* the screen's last vblank, to the refresh clock (each once) */
         static double fed;
         double vblank;
@@ -957,8 +993,19 @@ static void draw_window(int fresh, int image, uint64_t tag, int overlay) {
     }
 #ifdef KF4_HAVE_VULKAN_PRESENTER
     if (presenter == PORT_PRESENTER_VULKAN) {
-        /* (the presenter draws again with nothing new only for the overlay, as below) */
-        port_vk_present(fresh && !image ? shown : NULL, width, height, fresh && image, tag, overlay);
+        /* (the presenter draws again with nothing new only for the overlay, as below). The game's thread does not wait
+           on vsync at a --game-speed above 1x: its vblanks are shorter than the screen's refresh, and with FIFO's queue
+           full (a catch-up after a hitch runs vblanks back to back, each due one a present) every present waited for a
+           refresh, most of each vblank, and the game fell behind its speed for seconds (38 pictures a second at 1.5x
+           after a quick load, 2026-11-23). A present the swapchain has no image for is left out instead: the next
+           picture comes within a vblank or two. */
+        int no_wait = overlay && !port_options.fast && port_game_speed() > 1.0;
+
+        if (!port_vk_present(fresh && !image ? shown : NULL, width, height, fresh && image, tag, overlay, no_wait) &&
+            fresh) {
+            __atomic_sub_fetch(&pictures_presented, 1, __ATOMIC_RELEASE); /* (not shown after all) */
+            stat_present_skipped++;
+        }
         return;
     }
 #endif
@@ -1025,9 +1072,22 @@ static int between_on(void);
 static int thread_shows(void);
 #endif
 
+#ifdef KF4_HAVE_SDL
+static int wait_two(void) {
+    static int on = -1;
+
+    if (on < 0) {
+        const char *v = getenv("KF4_PRESENT_WAIT_TWO");
+
+        on = v == NULL || atoi(v) != 0;
+    }
+    return on;
+}
+#endif
+
 void port_video_present(void) {
 #ifdef KF4_HAVE_SDL
-    int fresh, image = 0;
+    int fresh, due, image = 0;
     uint64_t tag = 0;
 
     if (window == NULL && !sim) {
@@ -1039,13 +1099,20 @@ void port_video_present(void) {
 
         out_w = out_h = 0;
         SDL_GetWindowSizeInPixels(window, &out_w, &out_h);
+        port_widescreen_window_seen(out_w, out_h); /* (Fill's shape) */
         if (out_w > 0 && out_h > 0) {
             port_video_fit(out_w, out_h, &x, &y, &w, &h);
             __atomic_store_n(&picture_out_height, h, __ATOMIC_RELEASE);
         }
     }
     if (between_on() && thread_shows()) {
-        /* (the pictures' thread shows this vblank's too, a little after: port_video_wait) */
+        /* (the pictures' thread shows this vblank's too, a little after: port_video_wait; over it the overlay's
+           draw lists made here) */
+#ifdef KF4_HAVE_VULKAN_PRESENTER
+        PRESENT_LOCK();
+        port_vk_overlay_keep();
+        PRESENT_UNLOCK();
+#endif
         LOCK();
         presented_vblank = times_newest;
         UNLOCK();
@@ -1055,8 +1122,19 @@ void port_video_present(void) {
        for it, sometimes a little after. Shown at the next vblank instead, the one before was shown
        twice. So while pictures are coming (the last present had one) and none of this vblank's has come,
        the window waits for it, up to half a vblank; not with --fast, which does not wait for the
-       renderer (it is held at most two vblanks behind, pcr_vsync). */
-    if (!port_options.fast && last_fresh && times_set) {
+       renderer (it is held at most two vblanks behind, pcr_vsync), nor at a vblank with no picture
+       (--game-speed above 1x: only the vblanks of 1x's rate of the host have one, port_interp_vblank_due). */
+    LOCK();
+    tag = times_newest;
+    UNLOCK();
+    due = port_options.fast || !times_set || port_interp_vblank_due(tag);
+    tag = 0;
+    /* Pictures are coming where one came at either of the last two vblanks: at 30 game frames a second every other
+       vblank has none, and its present (the last one alone) left the next vblank's picture, coming a few milliseconds
+       after it began, to the vblank after: the frames shown 1 and 3 vblanks apart, every other one a vblank late (an
+       M1, 2026-12-02: 217 of 467). Developers' KF4_PRESENT_WAIT_TWO=0: the last present alone, as before. */
+    if (!port_options.fast && times_set && due &&
+        (last_fresh || (wait_two() && last_fresh_vblank > 0 && times_newest - last_fresh_vblank <= 2))) {
         double until = port_wall_seconds() + 0.5 * port_vblank_wall_seconds();
 
         while (__atomic_load_n(&newest_in, __ATOMIC_ACQUIRE) <= times_newest && port_wall_seconds() < until) {
@@ -1065,7 +1143,15 @@ void port_video_present(void) {
     }
     PRESENT_LOCK();
     fresh = take_picture(port_wall_seconds() + 0.001, 0, 1e30, &image, &tag);
-    last_fresh = fresh;
+    if (due) {
+        /* (a vblank with no picture, --game-speed, says nothing of whether pictures are coming: left as it was, or the
+           vblank after each such one did not wait for its picture, and while the pictures came just after their
+           vblanks began, a second in every ten or so at 1.5x, each was left out for the next: 45 a second, 2026-11-23) */
+        last_fresh = fresh;
+        if (fresh) {
+            last_fresh_vblank = times_newest;
+        }
+    }
     LOCK();
     presented_vblank = times_newest;
     UNLOCK();
@@ -1079,7 +1165,36 @@ void port_video_present(void) {
             stat_stale++;
         }
     }
-    draw_window(fresh, image, tag, 1);
+    if (!fresh && !due && !port_overlay_each_picture()) {
+        /* a vblank with no picture (--game-speed): the window is not drawn again for an overlay on screen (the
+           minimap, the stats), which would be a present of the last picture each vblank: more than 1x's rate, and
+           a wait on vsync each that slows the game */
+        PRESENT_UNLOCK();
+        return;
+    }
+    {
+        /* (developers', KF4_PRESENT_TIME_LOG=FILE) each vblank's present on the game's thread: its wall time, the vblank,
+           whether it had a new picture, and how long the window's draw and present took (the swapchain's image
+           acquired, the queue's submit and vkQueuePresentKHR): where the screen's own vsync holds the game's thread */
+        static FILE *time_log;
+        static int time_log_read;
+        double t0 = 0;
+
+        if (!time_log_read) {
+            const char *path = getenv("KF4_PRESENT_TIME_LOG");
+
+            time_log_read = 1;
+            time_log = path != NULL && *path ? fopen(path, "w") : NULL;
+        }
+        if (time_log != NULL) {
+            t0 = port_wall_seconds();
+        }
+        draw_window(fresh, image, tag, 1);
+        if (time_log != NULL) {
+            fprintf(time_log, "%.6f %llu %d %.3f\n", t0, (unsigned long long)presented_vblank, fresh,
+                    (port_wall_seconds() - t0) * 1e3);
+        }
+    }
     PRESENT_UNLOCK();
 #endif
 }
@@ -1107,9 +1222,12 @@ void port_video_show_blank(void) {
 #ifdef KF4_HAVE_SDL
 /* --frame-rate above 60: the pictures between two vblanks, each shown at its time. With the Vulkan
    presenter a thread of their own shows them, so that the game's own work between two vblanks (a few
-   milliseconds, often without a call into the kernel) does not hold them up; it leaves them to the
-   game's thread while the overlay is drawn (their ImGui frame is the game
-   thread's; the frame-rate counter is not ImGui's and stays on the thread), and with SDL_Renderer (which is the game thread's) they are the game thread's always:
+   milliseconds, often without a call into the kernel) does not hold them up. ImGui's frame is the game
+   thread's: it makes the overlay's draw lists once a vblank and the thread draws those over each picture
+   (port_vk_overlay_keep). Left to the game thread, the minimap or the extended stats on screen made the pictures
+   come late and a quarter of them were left out as the view turned (2026-11-22, 1416 against 187 in 40 s at
+   120 Hz). The thread leaves them to the game's thread only while the player menu is shown or a test picture
+   is due (port_overlay_each_picture). With SDL_Renderer (which is the game thread's) they are the game thread's always:
    shown while it waits for the next vblank (port_video_wait) and whenever it is in the kernel meanwhile
    (port_video_poll). (At 60 and below every picture is a vblank's own, shown by port_video_present.) */
 static int between_thread_up; /* (atomic: the thread reads it, and runs before between_start sets it) */
@@ -1127,7 +1245,7 @@ static int between_on(void) {
 
 /* the thread shows them now */
 static int thread_shows(void) {
-    return __atomic_load_n(&between_thread_up, __ATOMIC_ACQUIRE) && !port_overlay_visible();
+    return __atomic_load_n(&between_thread_up, __ATOMIC_ACQUIRE) && !port_overlay_each_picture();
 }
 
 int port_video_refresh_schedule(uint64_t vblank, double *phases, int max) {
@@ -1228,6 +1346,7 @@ static void *between_main(void *unused) {
 #endif
     (void)unused;
     port_name_thread("kf4-between");
+    port_play_thread();
     while (!__atomic_load_n(&between_stop, __ATOMIC_ACQUIRE)) {
         if (between_on() && thread_shows()) {
             show_until(port_wall_seconds() + 0.01, 1);
@@ -1439,8 +1558,11 @@ void port_video_print_stats(void) {
             (unsigned long long)(stat_gaps[1] + stat_gaps[2] + stat_gaps[3]), (unsigned long long)stat_gaps[1],
             (unsigned long long)stat_gaps[2], (unsigned long long)stat_gaps[3], (unsigned long long)stat_stale,
             (unsigned long long)stat_between, mean * 1e3, sd * 1e3, stat_max * 1e3, (unsigned long long)stat_late);
-    fprintf(stderr, "[stats] window: the last half second, %.1f pictures a second, %.1f game frames a second\n",
-            port_video_pictures_per_second(), port_video_frames_per_second());
+    if (stat_present_skipped) {
+        fprintf(stderr, "[stats] window: %llu presents left out at a game speed above 1x, vsync's queue full\n",
+                (unsigned long long)stat_present_skipped);
+    }
+    fprintf(stderr, "[stats] window: the last half second, %.1f pictures a second\n", port_video_pictures_per_second());
     if (port_options.adaptive_sync) {
         fprintf(stderr, "[stats] window: adaptive sync, up to %d pictures a second (the screen named %d Hz)\n",
                 adaptive_sync_cap_hz(port_video_refresh_rate()), port_video_refresh_rate());

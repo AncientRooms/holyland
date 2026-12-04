@@ -11,6 +11,7 @@
 #endif
 
 #include "cJSON.h"
+#include "port/file_replace.h"
 #include "port/automap.h"
 #include "port/platform.h"
 #include "port/settings.h"
@@ -178,11 +179,7 @@ static int write_state(const char *name) {
     }
     free(data);
     if (ok) {
-#ifdef _WIN32
-        ok = MoveFileExA(temp, path, MOVEFILE_REPLACE_EXISTING) != 0;
-#else
-        ok = rename(temp, path) == 0;
-#endif
+        ok = port_replace_file(temp, path);
     }
     if (!ok) {
         remove(temp);
@@ -300,6 +297,16 @@ void port_automap_quick_saved(const char *path) {
     quick_name(path, file, sizeof(file));
     write_state(file);
     port_automap_save_live(1);
+}
+
+/* the file kept with a quick save that is gone (whether or not the mod is on now: it may have been then) */
+void port_automap_quick_removed(const char *path) {
+    char dir[1024], name[300], file[1400];
+
+    quick_name(path, name, sizeof(name));
+    folder(dir, sizeof(dir));
+    snprintf(file, sizeof(file), "%s/%s", dir, name);
+    remove(file); /* (none is fine: the mod was off) */
 }
 
 void port_automap_quick_loading(const char *path) {

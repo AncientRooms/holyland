@@ -69,17 +69,13 @@ static void test_cache(void) {
 }
 
 static void test_when_to_ask(void) {
-    UpdateRelease never = {0}, recent = {10000, "v1", "https://github.com/x"};
-
     check("env 0 turns it off", update_check_mode("0", 1) == UPDATE_CHECK_OFF);
     check("env force", update_check_mode("force", 0) == UPDATE_CHECK_FORCE);
     check("the player's choice", update_check_mode(NULL, 1) == UPDATE_CHECK_ON && update_check_mode("1", 0) == UPDATE_CHECK_OFF);
-    check("never asked: due", update_check_due(UPDATE_CHECK_ON, &never, 5));
-    check("within the hour: not due", !update_check_due(UPDATE_CHECK_ON, &recent, 10000 + UPDATE_CHECK_INTERVAL_S - 1));
-    check("an hour on: due", update_check_due(UPDATE_CHECK_ON, &recent, 10000 + UPDATE_CHECK_INTERVAL_S));
-    check("clock set back: due", update_check_due(UPDATE_CHECK_ON, &recent, 9000));
-    check("force: due", update_check_due(UPDATE_CHECK_FORCE, &recent, 10001));
-    check("off: never", !update_check_due(UPDATE_CHECK_OFF, &never, 5));
+    check("env force overrides the player's off", update_check_mode("force", 0) == UPDATE_CHECK_FORCE);
+    check("RecompLauncher installs the updates", update_left_to_recomplauncher("1"));
+    check("not started by RecompLauncher", !update_left_to_recomplauncher(NULL) && !update_left_to_recomplauncher("") &&
+                                               !update_left_to_recomplauncher("0"));
 }
 
 static void test_when_to_tell(void) {
@@ -149,8 +145,28 @@ static void test_data_dir(void) {
     check("KF4_BUILDS_DIR", resolves(DATA_DIR_POSIX, given_builds, "/home/p/.local/share/holyland", "/b"));
     check("windows", resolves(DATA_DIR_WINDOWS, windows, "C:\\U\\R\\holyland", "C:\\U\\L\\holyland\\builds"));
     check("nothing set", resolves(DATA_DIR_POSIX, nothing, "holyland", "holyland/builds"));
+    {
+        static const char *const mac[] = {"HOME=/Users/p", NULL};
+        static const char *const mac_xdg[] = {"HOME=/Users/p", "XDG_DATA_HOME=/d", NULL};
+        static const char *const mac_given[] = {"HOME=/Users/p", "KF4_DATA_DIR=/tmp/run", NULL};
+
+        check("macos", resolves(DATA_DIR_MACOS, mac, "/Users/p/Library/Application Support/Holyland",
+                                "/Users/p/Library/Caches/Holyland/builds"));
+        check("macos: XDG is Linux's", resolves(DATA_DIR_MACOS, mac_xdg, "/Users/p/Library/Application Support/Holyland",
+                                                "/Users/p/Library/Caches/Holyland/builds"));
+        check("macos: KF4_DATA_DIR", resolves(DATA_DIR_MACOS, mac_given, "/tmp/run", "/tmp/run/builds"));
+        check("linux has no Library", resolves(DATA_DIR_POSIX, mac, "/Users/p/.local/share/holyland",
+                                              "/Users/p/.local/share/holyland/builds"));
+    }
     test_env = linux_home;
     check("too long", !data_dir_resolve(DATA_DIR_POSIX, lookup, tiny, sizeof(tiny)));
+    {
+        static const char *const windows_rl[] = {"APPDATA=C:\\U\\R", "LOCALAPPDATA=C:\\U\\L",
+                                                 "RECOMPLAUNCHER_DATA=C:\\Games\\Holyland\\recompdata", NULL};
+
+        check("windows, RecompLauncher", resolves(DATA_DIR_WINDOWS, windows_rl, "C:\\Games\\Holyland\\recompdata",
+                                                  "C:\\Games\\Holyland\\recompdata\\cache\\builds"));
+    }
 }
 
 #ifndef _WIN32
@@ -256,7 +272,200 @@ static void test_move_old_folders(void) {
     }
     check("scratch folder emptied", rmdir(home) == 0);
 }
+
+/* started by RecompLauncher (RECOMPLAUNCHER_DATA): its folder, unless only the usual one has saves */
+/* macOS's folder until 2026-12-03 (Linux's ~/.local/share/holyland): its builds to Caches, the rest to Application
+   Support */
+static void test_move_macos_folder(void) {
+    char home[] = "/tmp/data_dir_test_XXXXXX";
+    char env_home[64], path[200];
+    const char *env[] = {env_home, NULL};
+    static const char *const made[] = {"/.local", "/.local/share", "/.local/share/holyland",
+                                       "/.local/share/holyland/saves", "/.local/share/holyland/builds"};
+    static const char *const left[] = {
+        "/Library/Application Support/Holyland/settings.json",
+        "/Library/Application Support/Holyland/saves/save0.kf4save", "/Library/Application Support/Holyland/saves",
+        "/Library/Application Support/Holyland", "/Library/Application Support", "/Library/Caches/Holyland/builds",
+        "/Library/Caches/Holyland", "/Library/Caches", "/Library", "/.local/share", "/.local"};
+    size_t i;
+
+    if (mkdtemp(home) == NULL) {
+        check("scratch folder", 0);
+        return;
+    }
+    snprintf(env_home, sizeof(env_home), "HOME=%s", home);
+    for (i = 0; i < sizeof(made) / sizeof(made[0]); i++) {
+        in_home(path, sizeof(path), home, made[i]);
+        mkdir(path, 0755);
+    }
+    in_home(path, sizeof(path), home, "/.local/share/holyland/settings.json");
+    write_text(path, "old");
+    in_home(path, sizeof(path), home, "/.local/share/holyland/saves/save0.kf4save");
+    write_text(path, "old");
+    test_env = env;
+    check("macos: the old folder moved", data_dir_move_old_folders(DATA_DIR_MACOS, lookup) == 2);
+    in_home(path, sizeof(path), home, "/Library/Application Support/Holyland/settings.json");
+    check("macos: settings moved", file_says(path, "old"));
+    in_home(path, sizeof(path), home, "/Library/Application Support/Holyland/saves/save0.kf4save");
+    check("macos: saves moved", is_file(path));
+    in_home(path, sizeof(path), home, "/Library/Caches/Holyland/builds");
+    check("macos: builds to Caches", is_folder(path));
+    in_home(path, sizeof(path), home, "/.local/share/holyland");
+    check("macos: the old folder is gone", !is_folder(path));
+    check("macos: nothing more to move", data_dir_move_old_folders(DATA_DIR_MACOS, lookup) == 0);
+    for (i = 0; i < sizeof(left) / sizeof(left[0]); i++) {
+        in_home(path, sizeof(path), home, left[i]);
+        if (remove(path) != 0) {
+            rmdir(path);
+        }
+    }
+    check("scratch folder emptied", rmdir(home) == 0);
+}
+
+static void test_recomplauncher_folder(void) {
+    char home[] = "/tmp/data_dir_test_XXXXXX";
+    char env_home[64], env_rl[96], usual[160], usual_saves[160], rl[160], rl_saves[160], builds[200], path[256];
+    const char *env[] = {env_home, env_rl, NULL};
+    const char *env_given[] = {env_home, env_rl, "KF4_DATA_DIR=/tmp/run", NULL};
+    static const char *const made[] = {"/.local", "/.local/share", "/.local/share/holyland"};
+    size_t i;
+
+    if (mkdtemp(home) == NULL) {
+        check("scratch folder", 0);
+        return;
+    }
+    snprintf(env_home, sizeof(env_home), "HOME=%s", home);
+    in_home(rl, sizeof(rl), home, "/recompdata");
+    snprintf(env_rl, sizeof(env_rl), "RECOMPLAUNCHER_DATA=%s", rl);
+    in_home(rl_saves, sizeof(rl_saves), home, "/recompdata/saves");
+    in_home(usual, sizeof(usual), home, "/.local/share/holyland");
+    in_home(usual_saves, sizeof(usual_saves), home, "/.local/share/holyland/saves");
+    snprintf(builds, sizeof(builds), "%s/cache/builds", rl);
+
+    check("a new player: RecompLauncher's folder, builds in its cache", resolves(DATA_DIR_POSIX, env, rl, builds));
+    for (i = 0; i < sizeof(made) / sizeof(made[0]); i++) {
+        in_home(path, sizeof(path), home, made[i]);
+        mkdir(path, 0755);
+    }
+    check("a usual folder without saves: still RecompLauncher's", resolves(DATA_DIR_POSIX, env, rl, builds));
+    mkdir(usual_saves, 0755);
+    check("a player from before: the usual folder, builds still RecompLauncher's",
+          resolves(DATA_DIR_POSIX, env, usual, builds));
+    check("KF4_DATA_DIR still wins", resolves(DATA_DIR_POSIX, env_given, "/tmp/run", "/tmp/run/builds"));
+    mkdir(rl, 0755);
+    mkdir(rl_saves, 0755);
+    check("saves in RecompLauncher's folder keep it there", resolves(DATA_DIR_POSIX, env, rl, builds));
+
+    rmdir(rl_saves);
+    rmdir(rl);
+    rmdir(usual_saves);
+    for (i = sizeof(made) / sizeof(made[0]); i-- > 0;) {
+        in_home(path, sizeof(path), home, made[i]);
+        rmdir(path);
+    }
+    check("scratch folder emptied", rmdir(home) == 0);
+}
 #endif
+
+static const char release_json[] =
+    "{\"tag_name\":\"v0.3.0\",\"assets\":["
+    "{\"name\":\"Holyland-0.3.0-x86_64.AppImage\",\"browser_download_url\":"
+    "\"https://github.com/Voicedrew11/holyland/releases/download/v0.3.0/Holyland-0.3.0-x86_64.AppImage\"},"
+    "{\"name\":\"Holyland-0.3.0-win-x64.zip\",\"browser_download_url\":"
+    "\"https://github.com/Voicedrew11/holyland/releases/download/v0.3.0/Holyland-0.3.0-win-x64.zip\"},"
+    "{\"name\":\"Holyland-0.3.0-win-x64-setup.exe\",\"browser_download_url\":"
+    "\"https://github.com/Voicedrew11/holyland/releases/download/v0.3.0/Holyland-0.3.0-win-x64-setup.exe\"},"
+    "{\"name\":\"SHA256SUMS\",\"browser_download_url\":"
+    "\"https://github.com/Voicedrew11/holyland/releases/download/v0.3.0/SHA256SUMS\"},"
+    "{\"name\":\"SHA256SUMS.sig\",\"browser_download_url\":"
+    "\"https://github.com/Voicedrew11/holyland/releases/download/v0.3.0/SHA256SUMS.sig\"}]}";
+
+static void test_assets(void) {
+    char name[128], url[512];
+    const char *gh = "https://github.com/";
+
+    check("the AppImage", update_asset_pick(release_json, "v0.3.0", "-x86_64.AppImage", gh, name, sizeof(name), url,
+                                            sizeof(url)) &&
+                              strcmp(name, "Holyland-0.3.0-x86_64.AppImage") == 0 &&
+                              strstr(url, "/v0.3.0/Holyland-0.3.0-x86_64.AppImage") != NULL);
+    check("the zip is not the installer",
+          update_asset_pick(release_json, "v0.3.0", "-win-x64.zip", gh, name, sizeof(name), url, sizeof(url)) &&
+              strcmp(name, "Holyland-0.3.0-win-x64.zip") == 0);
+    check("the installer",
+          update_asset_pick(release_json, "v0.3.0", "-win-x64-setup.exe", gh, name, sizeof(name), url, sizeof(url)) &&
+              strcmp(name, "Holyland-0.3.0-win-x64-setup.exe") == 0);
+    check("SHA256SUMS exactly, not its .sig",
+          update_asset_pick(release_json, "v0.3.0", "SHA256SUMS", gh, name, sizeof(name), url, sizeof(url)) &&
+              strcmp(name, "SHA256SUMS") == 0);
+    check("the .sig", update_asset_pick(release_json, "v0.3.0", "SHA256SUMS.sig", gh, name, sizeof(name), url,
+                                        sizeof(url)) &&
+                          strcmp(name, "SHA256SUMS.sig") == 0);
+    check("another release's answer is refused",
+          !update_asset_pick(release_json, "v0.4.0", "-x86_64.AppImage", gh, name, sizeof(name), url, sizeof(url)) &&
+              name[0] == 0 && url[0] == 0);
+    check("no such asset", !update_asset_pick(release_json, "v0.3.0", "-macos.dmg", gh, name, sizeof(name), url,
+                                              sizeof(url)));
+    check("a URL too long for the room is refused",
+          !update_asset_pick(release_json, "v0.3.0", "-win-x64-setup.exe", gh, name, sizeof(name), url, 10));
+    check("two that match are refused",
+          !update_asset_pick("{\"tag_name\":\"v1\",\"assets\":["
+                             "{\"name\":\"a-x86_64.AppImage\",\"browser_download_url\":\"https://github.com/a\"},"
+                             "{\"name\":\"b-x86_64.AppImage\",\"browser_download_url\":\"https://github.com/b\"}]}",
+                             "v1", "-x86_64.AppImage", gh, name, sizeof(name), url, sizeof(url)));
+    check("a URL elsewhere is refused",
+          !update_asset_pick("{\"tag_name\":\"v1\",\"assets\":[{\"name\":\"a-x86_64.AppImage\","
+                             "\"browser_download_url\":\"https://example.com/a-x86_64.AppImage\"}]}",
+                             "v1", "-x86_64.AppImage", gh, name, sizeof(name), url, sizeof(url)));
+    check("a test's prefix",
+          update_asset_pick("{\"tag_name\":\"v1\",\"assets\":[{\"name\":\"a-x86_64.AppImage\","
+                            "\"browser_download_url\":\"file:///tmp/a-x86_64.AppImage\"}]}",
+                            "v1", "-x86_64.AppImage", "file://", name, sizeof(name), url, sizeof(url)));
+    check("a name with a path is refused",
+          !update_asset_pick("{\"tag_name\":\"v1\",\"assets\":[{\"name\":\"../a-x86_64.AppImage\","
+                             "\"browser_download_url\":\"https://github.com/a\"}]}",
+                             "v1", "-x86_64.AppImage", gh, name, sizeof(name), url, sizeof(url)));
+    check("not JSON", !update_asset_pick("<html>", "v1", "-x", gh, name, sizeof(name), url, sizeof(url)) &&
+                          !update_asset_pick(NULL, "v1", "-x", gh, name, sizeof(name), url, sizeof(url)));
+}
+
+static void test_sums(void) {
+    char hex[65];
+    const char *sums = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08  a.AppImage\n"
+                       "60303AE22B998861BCE3B28F33EEC1BE758A213C86C93C076DBE9F558C11C752 *b.zip\r\n"
+                       "zz303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752  bad.exe\n"
+                       "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08  a.AppImage.old";
+
+    check("a sum", update_sums_lookup(sums, "a.AppImage", hex) &&
+                       strcmp(hex, "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08") == 0);
+    check("binary mark, CRLF, upper case read as lower",
+          update_sums_lookup(sums, "b.zip", hex) &&
+              strcmp(hex, "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752") == 0);
+    check("not hex", !update_sums_lookup(sums, "bad.exe", hex) && hex[0] == 0);
+    check("a name only a prefix of another's", update_sums_lookup(sums, "a.AppImage.old", hex) &&
+                                                   !update_sums_lookup(sums, "a.AppIm", hex));
+    check("none", !update_sums_lookup(sums, "c", hex) && !update_sums_lookup(NULL, "c", hex) &&
+                      !update_sums_lookup("", "c", hex));
+}
+
+static void test_hex(void) {
+    unsigned char bytes[4];
+
+    check("hex bytes", update_hex_bytes(" 0aFf10e3\n", bytes, 4) && bytes[0] == 0x0a && bytes[1] == 0xff &&
+                           bytes[2] == 0x10 && bytes[3] == 0xe3);
+    check("too short", !update_hex_bytes("0aff10", bytes, 4));
+    check("too long", !update_hex_bytes("0aff10e300", bytes, 4));
+    check("not hex", !update_hex_bytes("0aff10eg", bytes, 4) && !update_hex_bytes(NULL, bytes, 4));
+}
+
+static void test_request(void) {
+    char text[256], tag[64];
+
+    check("a request round trip", update_request_format("v0.3.0", text, sizeof(text)) &&
+                                      update_request_parse(text, tag, sizeof(tag)) && strcmp(tag, "v0.3.0") == 0);
+    check("no version is no request", !update_request_parse("{\"tag\":\"preview\"}", tag, sizeof(tag)) && tag[0] == 0);
+    check("broken", !update_request_parse("{", tag, sizeof(tag)) && !update_request_parse(NULL, tag, sizeof(tag)));
+    check("too small", !update_request_format("v0.3.0", text, 4));
+}
 
 int main(void) {
     test_versions();
@@ -265,9 +474,15 @@ int main(void) {
     test_when_to_ask();
     test_when_to_tell();
     test_skip();
+    test_assets();
+    test_sums();
+    test_hex();
+    test_request();
     test_data_dir();
 #ifndef _WIN32
     test_move_old_folders();
+    test_move_macos_folder();
+    test_recomplauncher_folder();
 #endif
     printf("%d/%d passed\n", checked - failed, checked);
     return failed != 0;

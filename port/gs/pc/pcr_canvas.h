@@ -104,8 +104,11 @@ public:
     // The 2D mode (GSN_2D_*) for the batches from the next draw: smooth reads the 2D's magnified textures with a cubic
     // at a scale above 1
     void set_2d(int mode) override;
-    // The font (GSN_FONT_*): the PC renderer draws the disc's whatever it is asked (font_sheet.h is the scene renderer's)
+    // The font (GSN_FONT_*): the PC renderer draws the disc's whatever it is asked (finer_pictures.h is the scene
+    // renderer's)
     void set_font(int font) override;
+    // The controller's buttons (GSN_GLYPHS_*): the PC renderer draws the disc's whatever it is asked
+    void set_glyphs(const GsnGlyphs &glyphs) override;
     // A picture between's walk begins (its buffers: the canvas reads them at each draw until set_between(nullptr)) or
     // ends; the open batch is drawn first either way (its corners are the walk's, or not)
     void set_between(const Between *between);
@@ -161,6 +164,7 @@ public:
     // whole; what it draws over is taken as its scissor's rectangle.
     void native_batch(const GsRegisterFile &file, uint32_t prim, const NativeBatch &batch) override;
     void upload(const TransferRegisters &transfer, std::span<const uint8_t> bytes) override;
+    void upload_known(const TransferRegisters &transfer, std::span<const uint8_t> bytes, uint32_t block) override;
     void local_copy(const TransferRegisters &transfer) override;
     // A local-to-host transfer (TRXDIR 1): its pixels made ready for read_fifo, from the uploads or the surface
     void local_to_host(const TransferRegisters &transfer) override;
@@ -208,6 +212,7 @@ public:
     // A frame taken for its pictures between, with its packets the last taken in: the uploads since the last vblank
     // are the frame's, what its pictures ask for again (upload_again), as the vblank after them would have made them
     void frame_taken();
+    using Drawing::frame_taken; // (Drawing's, for the frame walk: the canvas keeps its default)
 
     // Developers' views (pcr.h's pcr_debug_*, which say what each does; kf4-gsreplay --renderer pc), never a player's:
     // the pixel trace (trace_pixel to start it: false when the spot is not one or there is no memory for it; take_trace

@@ -452,6 +452,21 @@ struct TextureStore::State {
     std::vector<std::vector<Owner>> block_owners = std::vector<std::vector<Owner>>(kBlocks);
     // the count when a page was last drawn into or copied over, in its low 24 bits and in its top byte
     std::array<uint64_t, kPages> drawn_low_at{}, drawn_top_at{};
+    // Native batches repeatedly draw the same colour/depth rectangles. Keep only their address mapping,
+    // never their contents or validity: every draw still updates the sequence and invalidates signatures.
+    struct DrawPages {
+        bool valid = false;
+        VramRect rect;
+        std::bitset<kPages> pages;
+        std::array<uint16_t, kPages> indices{};
+        uint32_t count = 0;
+        bool matches(const VramRect &r) const {
+            return valid && rect.bp == r.bp && rect.bw == r.bw && rect.psm == r.psm &&
+                   rect.x == r.x && rect.y == r.y && rect.width_px == r.width_px && rect.height_px == r.height_px;
+        }
+    };
+    std::array<DrawPages, 2> draw_pages;
+    uint32_t next_draw_pages = 0;
     // a stretch's watch of its reads: the blocks written in it (the CLUT buffer last), and the reads noted so far
     // (mutable: a read notes itself from the const methods too)
     mutable bool watching = false;
@@ -465,6 +480,12 @@ struct TextureStore::State {
     std::unordered_map<uint64_t, Chunk> chunks;
     std::unordered_multimap<uint64_t, uint64_t> chunk_by_hash;
     std::unordered_map<uint64_t, uint64_t> chunk_by_regs; // the chunk last kept or found by a hash of its registers
+    // (upload_known) by known block, where it was last uploaded and the chunk it was kept as
+    struct KnownChunk {
+        TransferRegs dest;
+        uint64_t chunk = 0;
+    };
+    std::unordered_map<uint32_t, KnownChunk> known;
     std::list<uint64_t> unowned; // (chunks owning nothing, oldest first)
     size_t unowned_bytes = 0, chunk_bytes = 0;
     std::vector<uint8_t> scratch = std::vector<uint8_t>(GSN_VRAM_BYTES); // the VRAM a texture is decoded in
@@ -487,6 +508,7 @@ struct TextureStore::State {
 
     uint64_t keep(const TransferRegs &regs, std::span<const uint8_t> bytes, uint64_t pixels);
     void own(uint64_t id);
+    bool upload_chunk_again(uint64_t chunk);
     void take_nibbles(uint32_t block, uint64_t id, uint64_t seq, const Cover &cover, std::vector<uint64_t> &now_unowned);
     bool drawn_over(uint32_t page, uint64_t seq, uint8_t parts) const;
     uint64_t signature_of(uint32_t page) const;
@@ -982,26 +1004,52 @@ uint64_t TextureStore::last_chunk() const {
     return state_->last_chunk;
 }
 
+bool TextureStore::upload_known(const TransferRegs &regs, std::span<const uint8_t> bytes, uint32_t block) {
+    State &s = *state_;
+    const TransferRegs dest = destination_of(regs);
+    s.counts.uploads_known++;
+    auto found = s.known.find(block);
+    if (found != s.known.end() && same_regs(found->second.dest, dest) && s.upload_chunk_again(found->second.chunk)) {
+        s.counts.uploads_known_again++;
+        return true;
+    }
+    if (!upload(regs, bytes)) {
+        return false;
+    }
+    if (s.known.size() >= 65536) {
+        s.known.clear(); // (a block's id is never used again: those let go are never asked for)
+    }
+    s.known[block] = {dest, s.last_chunk};
+    return true;
+}
+
 std::shared_ptr<const std::vector<uint8_t>> TextureStore::chunk_bytes(uint64_t chunk) const {
     auto found = state_->chunks.find(chunk);
     return found == state_->chunks.end() ? nullptr : found->second.bytes;
 }
 
 bool TextureStore::upload_again(uint64_t chunk) {
-    State &s = *state_;
-    auto found = s.chunks.find(chunk);
-    if (found == s.chunks.end()) {
+    if (!state_->upload_chunk_again(chunk)) {
         return false;
     }
-    s.counts.uploads++;
-    s.counts.uploads_again++;
-    s.counts.upload_bytes += found->second.bytes->size();
-    s.last_chunk = chunk;
-    s.own(chunk);
+    state_->counts.uploads_again++;
     return true;
 }
 
-void TextureStore::drawn(const VramRect &rect) {
+// A kept chunk's upload made again (false: let go)
+bool TextureStore::State::upload_chunk_again(uint64_t chunk) {
+    auto found = chunks.find(chunk);
+    if (found == chunks.end()) {
+        return false;
+    }
+    counts.uploads++;
+    counts.upload_bytes += found->second.bytes->size();
+    last_chunk = chunk;
+    own(chunk);
+    return true;
+}
+
+std::bitset<512> TextureStore::drawn(const VramRect &rect) {
     State &s = *state_;
     VramRect r = rect;
     if (!gsn_psm_valid(r.psm)) {
@@ -1009,9 +1057,31 @@ void TextureStore::drawn(const VramRect &rect) {
     }
     uint8_t parts = word_parts(r.psm);
     uint64_t now = ++s.seq;
+    State::DrawPages *mapped = nullptr;
+    for (auto &entry : s.draw_pages) {
+        if (entry.matches(r)) {
+            mapped = &entry;
+            break;
+        }
+    }
+    if (!mapped) {
+        mapped = &s.draw_pages[s.next_draw_pages];
+        s.next_draw_pages ^= 1;
+        mapped->rect = r;
+        mapped->valid = true;
+        mapped->pages.reset();
+        mapped->count = 0;
+        each_page(r, [&](uint32_t page) {
+            if (!mapped->pages[page]) {
+                mapped->pages.set(page);
+                mapped->indices[mapped->count++] = uint16_t(page);
+            }
+        });
+    }
     // (the draw writes the page's marks, not any block's owners: no block is written here; only the rectangle's pages
     // are walked, not all of them: a picture drawn again marks every batch's)
-    each_page(r, [&](uint32_t page) {
+    for (uint32_t i = 0; i < mapped->count; i++) {
+        uint32_t page = mapped->indices[i];
         s.changed(page);
         if (parts & kLowParts) {
             s.drawn_low_at[page] = now;
@@ -1019,7 +1089,8 @@ void TextureStore::drawn(const VramRect &rect) {
         if (parts & kTopParts) {
             s.drawn_top_at[page] = now;
         }
-    });
+    }
+    return mapped->pages;
 }
 
 void TextureStore::copied(const TransferRegs &regs) {
@@ -1098,6 +1169,43 @@ bool TextureStore::read_back(const TransferRegs &regs, std::vector<uint8_t> &out
     out.resize((bytes + 15) / 16 * 16);
     gsn_vram_read_image(s.scratch.data(), regs.bitbltbuf, regs.trxpos, regs.trxreg, out.data(), out.size() / 16);
     s.counts.read_backs++;
+    return true;
+}
+
+bool TextureStore::read_back_uploads(const TransferRegs &regs, std::vector<uint8_t> &out) {
+    State &s = *state_;
+    out.clear();
+    uint32_t width = field(regs.trxreg, 0, 12), height = field(regs.trxreg, 32, 12);
+    uint32_t spsm = field(regs.bitbltbuf, 24, 6);
+    if (width == 0 || height == 0 || !gsn_psm_valid(spsm)) {
+        return false;
+    }
+    const VramRect r = wrapped({field(regs.bitbltbuf, 0, 14), field(regs.bitbltbuf, 16, 6), spsm,
+                                field(regs.trxpos, 0, 11), field(regs.trxpos, 16, 11), width, height});
+    // the uploads with a part in it that no draw has covered since
+    std::vector<uint64_t> live;
+    each_block(r, [&](uint32_t block, uint32_t x, uint32_t y) {
+        const Cover need = cover_in_block(r, x, y);
+        const uint32_t page = block / kBlocksPerPage;
+        s.note_read(block);
+        for (const Owner &o : s.block_owners[block]) {
+            const Cover theirs = both(o.cover, need);
+            if (any(theirs) && !s.drawn_over(page, o.seq, word_parts_in(theirs)) &&
+                std::find(live.begin(), live.end(), o.chunk) == live.end()) {
+                live.push_back(o.chunk);
+            }
+        }
+        return true;
+    });
+    if (live.empty()) {
+        return false;
+    }
+    s.sort_by_upload(live);
+    s.write_chunks(live, std::span<const VramRect>(&r, 1));
+    size_t bytes = (size_t(width) * height * uint32_t(gsn_psm_bits(spsm)) + 7) / 8;
+    out.resize((bytes + 15) / 16 * 16);
+    gsn_vram_read_image(s.scratch.data(), regs.bitbltbuf, regs.trxpos, regs.trxreg, out.data(), out.size() / 16);
+    s.counts.read_backs_uploads++;
     return true;
 }
 

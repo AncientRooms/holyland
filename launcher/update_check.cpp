@@ -33,7 +33,7 @@ UpdateCheck::~UpdateCheck() {
 
 void UpdateCheck::start(const Platform &platform, const DataPaths &paths, const LauncherChoices &choices,
                         std::string running_version) {
-    std::string cache_path = paths.update_cache().string();
+    std::string cache_path = paths.update_cache().u8string();
     UpdateRelease cached{};
     auto text = read_file(paths.update_cache());
     update_cache_parse(text ? text->c_str() : nullptr, &cached);
@@ -41,10 +41,16 @@ void UpdateCheck::start(const Platform &platform, const DataPaths &paths, const 
     {
         std::lock_guard<std::mutex> lock(mutex_);
         release_ = cached;
-        skipped_ = choices.skipped;
         running_version_ = std::move(running_version);
     }
-    if (mode == UPDATE_CHECK_OFF || !update_check_due(mode, &cached, now_s())) {
+    // every start asks once, however recently the last one did
+    if (update_left_to_recomplauncher(std::getenv("RECOMPLAUNCHER"))) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        offered_ = false;
+        done_ = true;
+        return;
+    }
+    if (mode == UPDATE_CHECK_OFF) {
         done_ = true;
         return;
     }
@@ -67,16 +73,12 @@ void UpdateCheck::run(const Platform &platform, std::string cache_path) {
     done_ = true;
 }
 
-std::optional<UpdateRelease> UpdateCheck::notice() const {
+std::string UpdateCheck::newer_tag() const {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!update_notice_due(&release_, running_version_.c_str(), skipped_.c_str()))
-        return std::nullopt;
-    return release_;
-}
-
-void UpdateCheck::skip() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    skipped_ = release_.tag;
+    // (the player's Skip is for the game's pop-up; here they came looking)
+    if (!offered_ || !update_version_is_newer(release_.tag, running_version_.c_str()))
+        return {};
+    return release_.tag;
 }
 
 void UpdateCheck::finish_within(int ms) {

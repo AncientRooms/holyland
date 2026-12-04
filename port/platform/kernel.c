@@ -11,7 +11,7 @@
    So the game sees the same timer counts, fields and interrupts on every run with the same input.
    --fast lets the host run ahead of 59.94 vblanks a second; otherwise each vblank waits for the
    host's clock to catch up. --game-speed divides the host's time per EE time: 2, each vblank, timer
-   and animation twice as fast as on the PS2 (port_vblank_wall_seconds, the window's clock too).
+   and animation twice as fast as on the PS2 (port_vblank_wall_seconds; the pictures stay at 1x's rate, port_interp_schedule).
 
    Interrupt handlers run in the kernel calls, on the stack of the thread that made the call, as the
    EE runs them on the interrupted thread's. What they make ready runs once they return.
@@ -469,10 +469,17 @@ static void vblank_start(void) {
 
             mode = port_host_float_begin();
             port_video_show_blank();
+            double logged = t0;
             while (port_gs_shaders_running()) {
                 port_sleep(1.0 / 60.0);
                 port_pad_poll();
                 port_video_present();
+                if (port_wall_seconds() - logged >= 10.0) {
+                    int done = 0, total = 0;
+                    logged = port_wall_seconds();
+                    port_gs_shaders_building(&done, &total);
+                    fprintf(stderr, "[gs] building shaders: %d of %d after %.0f s\n", done, total, logged - t0);
+                }
             }
             port_host_float_end(mode);
             pace_start_wall = port_wall_seconds() - host_seconds((double)ee_cycle / (double)EE_BUS_HZ);
@@ -983,6 +990,9 @@ int DeleteSema(int id) {
     return id;
 }
 
+#ifdef __APPLE__
+#define signal kernel_sema_signal /* (macOS's <stdlib.h> declares the C library's signal()) */
+#endif
 /* Signals a semaphore: hands it to its first waiter, or counts it. */
 static int signal(int id) {
     Sema *s = sema_of(id);

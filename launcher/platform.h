@@ -3,7 +3,9 @@
 // and later iOS or Android) is a new file here and a line in CMakeLists.txt, nothing else.
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -11,7 +13,13 @@
 #include <utility>
 #include <vector>
 
+#include "port/exit_codes.h" // PORT_EXIT_GPU_LOST
+
 namespace launcher {
+
+// PORT_EXIT_GPU_LOST in words, on every system (describe_exit)
+inline constexpr const char *kGpuLostMeaning =
+    "the GPU stopped answering or its driver reset it (a driver crash or update, or Windows' GPU timeout)";
 
 namespace fs = std::filesystem;
 class BuildStrategy;
@@ -51,6 +59,38 @@ struct ProcessSpec {
     bool stop_with_children = true;
 };
 
+// How far a download is: the bytes so far and the whole (0 when not known). Returning false stops it. On the
+// downloading thread.
+using DownloadProgress = std::function<bool(std::uint64_t done_bytes, std::uint64_t total_bytes)>;
+
+// How this copy of the launcher was installed, which says how an update replaces it (docs/port/LAUNCHER.md,
+// "Updates"). One implementation per way of installing: an AppImage, Windows' installer, Windows' zip.
+class Installation {
+public:
+    virtual ~Installation() = default;
+    // the end of the name of the release's file for this way ("-x86_64.AppImage", "-win-x64-setup.exe")
+    virtual std::string_view asset_suffix() const = 0;
+    // where the download goes: on the same file system as what it replaces, so a rename puts it in place
+    virtual fs::path download_path() const = 0;
+    // the checked download put in place and the new launcher started with `args`; "" once it has started (this
+    // one then exits at once), else why not, with the old install left as it was
+    virtual std::string replace_and_start(const fs::path &downloaded, const std::vector<std::string> &args) const = 0;
+    // what the last update left behind (the old files, a half download); at every start
+    virtual void remove_leftovers() const = 0;
+
+    // Delta updates (update_delta.h). Where the release's delta from this version goes, as download_path() for the
+    // whole file; empty when this way of installing takes none (the default: the whole file is downloaded).
+    virtual fs::path delta_download_path() const { return {}; }
+    // The delta at `delta` (already checked against SHA256SUMS) made into what replace_and_start takes, as the
+    // whole file whose SHA-256 is `whole_sha256` would have made it; that path, or an empty one with why. The
+    // delta is removed either way.
+    struct Made {
+        fs::path update;
+        std::string why;
+    };
+    virtual Made made_from_delta(const fs::path &delta, std::string_view whole_sha256) const;
+};
+
 class Platform {
 public:
     virtual ~Platform() = default;
@@ -63,6 +103,13 @@ public:
     // the shipped tools in `content`, or the ones on PATH when KF4_TOOLCHAIN=system (a developer's
     // run); nullopt, with the reason in `why`, when they are not there
     virtual std::optional<Toolchain> toolchain(const fs::path &content, std::string &why) const = 0;
+
+    // what the player must do before a build can run, in words for the build's failed page (macOS: install Apple's
+    // Command Line Tools, move the app out of a read-only place); "" when nothing. Asked before toolchain().
+    virtual std::string build_blocker(const fs::path &content) const {
+        (void)content;
+        return {};
+    }
 
     // the game's program name in a build folder: "kf4", "kf4.exe"
     virtual std::string_view game_program() const = 0;
@@ -87,8 +134,22 @@ public:
     virtual std::optional<std::string> http_get(std::string_view url, std::string_view user_agent,
                                                 int timeout_ms) const = 0;
 
+    // GET over HTTPS into the file `to`, at most `max_bytes` (a test's file:// works on Linux); "" when it is all
+    // there, else why not, with nothing left at `to`
+    virtual std::string http_download(std::string_view url, const fs::path &to, std::uint64_t max_bytes,
+                                      std::string_view user_agent, const DownloadProgress &progress) const = 0;
+
+    // this copy's way of being installed; nullptr, with why in `why`, when it cannot update itself (a developer's
+    // build, a folder it may not write)
+    virtual std::unique_ptr<Installation> installation(std::string &why) const = 0;
+
     // Windows: print into the console the launcher was started from, if any
     virtual void attach_console() const {}
+
+    // The mods site's install links (holyland://install/<id>, port/include/port/mod_link_request.hpp) handed to this
+    // program by the system: registered for this user, pointing at this copy, unless they already are. At each start
+    // of a release; a failure is logged, never shown.
+    virtual void register_mod_links() const {}
 };
 
 const Platform &this_platform();

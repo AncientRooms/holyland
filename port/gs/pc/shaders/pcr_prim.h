@@ -85,8 +85,9 @@ layout(set = 0, binding = 15, std430) readonly buffer WalkCluts {
 // (PCR_RECORDS: a merged run's draw, pcr_canvas.cpp's Runs, is several batches' triangles, each with its own texture
 // and sampler: the index differs within the draw, so it is nonuniformEXT there. Without it the pixels of two batches
 // that share a quad at an edge read one or the other's texture, found on RADV 2026-11-14)
-// (PCR_DRAWS_APART, the scene renderer's records: each record a draw of its own, its index the same across the draw)
-#if defined(PCR_RECORDS) && !defined(PCR_DRAWS_APART)
+// (PCR_DRAWS_APART, the scene renderer's records: each record a draw of its own, its index the same across the draw;
+// on macOS read by each pixel from its own record, without PCR_EACH_RECORD's loop: nonuniformEXT there)
+#if defined(PCR_RECORDS) && (!defined(PCR_DRAWS_APART) || defined(PCR_MOLTENVK))
 #define PCR_TABLE_AT nonuniformEXT(pc.table & 0xFFFFu)
 #define PCR_SAMPLER_AT nonuniformEXT((pc.table >> 16) & 15u)
 #else
@@ -156,7 +157,26 @@ bool traced() {
     return pc.trace_xy != PCR_NO_TRACE && uvec2(gl_FragCoord.xy) == uvec2(pc.trace_xy & 0xFFFFu, pc.trace_xy >> 16);
 }
 
+// (PCR_MOLTENVK, the shaders as macOS's build makes them, docs/port/MACOS.md: MoltenVK's SPIR-V to Metal turns
+// gl_SampleMaskIn read in a function other than main() into Metal that does not compile (the function takes an array,
+// the call passes a number). main() reads it into pcr_sample_mask_in, and trace() reads that. Elsewhere the trace reads
+// gl_SampleMaskIn itself, as it always did.)
+#ifdef PCR_MOLTENVK
+uint pcr_sample_mask_in;
+#define PCR_SAMPLE_MASK_IN pcr_sample_mask_in
+#else
+#define PCR_SAMPLE_MASK_IN uint(gl_SampleMaskIn[0])
+#endif
+
+// (SCN_NO_TRACE, the scene renderer's shaders, which never trace: none, so that the shader writes no memory. One that
+// may write memory is shaded at every pixel its triangle covers, the GPU's early and hierarchical depth tests not let
+// cull it (RADV: LATE_Z, EXEC_ON_HIER_FAIL), unless it asks for its tests before it, which exact Z's depth written by
+// the shader cannot. At map 009 on the Vega 7, 0.5 ms a picture less with the GPU's depth and with exact Z's nearer,
+// 0.35 with the settle; 2026-11-22)
 void trace(uint outcome, uvec4 c) {
+#ifdef SCN_NO_TRACE
+    return;
+#endif
     if (!traced()) {
         return;
     }
@@ -170,7 +190,7 @@ void trace(uint outcome, uvec4 c) {
     uint decal = (pc.flags & PCR_F_DECAL) != 0u ? 1u : 0u; // (marked)
     u_trace.rec[i * 3u] = uvec4(pc.trace_draw, uint(gl_PrimitiveID), floatBitsToUint(gl_FragCoord.z / pc.zscale),
                                 floatBitsToUint(trace_dz.x));
-    u_trace.rec[i * 3u + 1u] = uvec4(floatBitsToUint(trace_dz.y), uint(gl_SampleMaskIn[0]), uint(sample_id), rgba);
+    u_trace.rec[i * 3u + 1u] = uvec4(floatBitsToUint(trace_dz.y), PCR_SAMPLE_MASK_IN, uint(sample_id), rgba);
     u_trace.rec[i * 3u + 2u] = uvec4(pass | outcome << 4 | decal << 8, 0u, 0u, 0u);
 }
 
@@ -249,7 +269,8 @@ uvec4 surface_pixel(ivec2 h, ivec2 size) {
 
 // A surface's texture read at a point (in GS texels), nearest or bilinear among the surface's own pixels
 uvec4 read_surface(vec2 uv, ivec2 size, bool linear) {
-    vec2 h = uv * vec2(pc.src_scale);
+    // (texture_uv's 1/256 of a pixel, rounded again here: uv times the scale can land a little below a whole pixel)
+    vec2 h = round(uv * vec2(pc.src_scale) * 256.0) / 256.0;
     if (!linear) {
         return surface_pixel(ivec2(floor(h)), size);
     }
@@ -287,9 +308,12 @@ vec2 texture_uv() {
     // before on whole triangles of a frame drawn back); rounded to 1/256 texel it lands on it, 2026-11-11. S/T/Q the same:
     // S/Q times the size lands on a whole texel in the menus' brightness sprite and background, which draw the buffer
     // back over itself 1:1, and the menus at 1x sat a GS pixel left of gs's, 2026-11-11. The GS's own U and V are in
-    // 1/16 texel.)
+    // 1/16 texel.) A drawn surface's texture is read in its own pixels, src_scale of them a texel: rounded to 1/256 of
+    // one of those (read_surface). 1/256 of a texel is not a whole number of them at a scale of 3 or 6, and a frame
+    // drawn back 1:1 there read the pixel before every third pixel: the menu's backdrop, 2026-11-27.)
     vec2 uv = (pc.flags & PCR_F_FST) != 0u ? PCR_STQ.xy : PCR_STQ.xy / PCR_STQ.z * size;
-    return round(uv * 256.0) / 256.0;
+    vec2 steps = src_kind() == PCR_SRC_SURFACE ? 256.0 * vec2(pc.src_scale) : vec2(256.0);
+    return round(uv * steps) / steps;
 }
 
 // (with anisotropy or the 2D mode's smooth) their change a pixel across and down, taken in main before anything is
@@ -332,19 +356,29 @@ bool sampled_anisotropic(vec2 uv, float lod, out vec4 t) {
 // is the footprint's width (its short axis, or its long axis over the most reads, at least a texel: level 0 where
 // magnified) and the reads are spread along its long axis over its length less that width, so at every change of the
 // number of reads they start where the fewer were: the picture changes smoothly with distance and angle.
-vec4 sampled_footprint(vec2 uv) {
+// An image finer than the texture (a font sheet, font_sheet.h) has its levels counted in its own texels: `finer` is
+// its texels across one of the texture's (1 for the rest), so its letters are read by their footprint on the screen,
+// anti-aliased at every scale, not at the GS's level 0 (where, smaller on the screen than the image, they lost texels).
+vec4 sampled_footprint(vec2 uv, float finer) {
     vec2 size = vec2(sampled_size());
-    float lx = length(uv_dx), ly = length(uv_dy);
+    float lx = length(uv_dx) * finer, ly = length(uv_dy) * finer;
     float major = max(lx, ly), minor = min(lx, ly);
     float most = float(1u << aniso_log2());
     float width = max(max(minor, major / most), 1.0);
     float lod = log2(width);
+    if (finer > 1.0 && v_rect.x != PCR_NO_RECT) {
+        // (a letter's reads kept inside its cell, v_rect: the filter's reach at the coarser of the two levels read,
+        // half its texel, in from the cell's edges; past them, the letters beside it bled in as specks)
+        vec2 first = vec2(v_rect & 0xFFFFu), last = vec2(v_rect >> 16) + 1.0;
+        vec2 reach = min(vec2(0.5 * exp2(ceil(lod)) / finer), 0.5 * (last - first));
+        uv = clamp(uv, first + reach, last - reach);
+    }
     int reads = int(min(ceil(major / width - 1.0 / 64.0), most));
     if (reads <= 1) {
         return sampled_lod(uv / size, lod);
     }
-    vec2 along = (lx >= ly ? uv_dx : uv_dy) / major;
-    vec2 step = along * ((major - width) / float(reads - 1));
+    vec2 along = (lx >= ly ? uv_dx : uv_dy) * finer / major;
+    vec2 step = along * ((major - width) / finer / float(reads - 1));
     vec2 at = uv - step * (0.5 * float(reads - 1));
     vec4 sum = vec4(0.0);
     for (int i = 0; i < reads; i++) {
@@ -416,8 +450,9 @@ uvec4 sample_texture() {
     }
     if (src_kind() == PCR_SRC_SAMPLED && (pc.tex1 & PCR_TEX1_GPU_LEVELS) != 0u) {
         // (the level and the anisotropy from the footprint: no GS level, bias or MMAG/MMIN choice; the sampler is
-        // bilinear and trilinear over the texture's levels made on the PC)
-        return uvec4(round(sampled_footprint(uv) * 255.0));
+        // bilinear and trilinear over the texture's levels made on the PC. The bias's bits hold the image's fineness
+        // instead: log2 of its texels across one of the texture's, in 256ths)
+        return uvec4(round(sampled_footprint(uv, exp2(bias)) * 255.0));
     }
     if (src_kind() == PCR_SRC_SAMPLED) {
         // (the sampler's filters are MMAG's at a level of 0 or below and MMIN's above; its levels and the lod's
@@ -678,6 +713,9 @@ void pcr_shade() {
 #else
 void main() {
 #endif
+#if defined(PCR_MOLTENVK) && !(defined(PCR_RECORDS) && defined(PCR_DRAWS_APART))
+    pcr_sample_mask_in = uint(gl_SampleMaskIn[0]); // (main() itself: PCR_MOLTENVK above)
+#endif
 #ifdef PCR_RECORDS
     pcr_take_record();
 #endif
@@ -809,6 +847,9 @@ void main() {
 }
 #if defined(PCR_RECORDS) && defined(PCR_DRAWS_APART)
 void main() {
+#ifdef PCR_MOLTENVK
+    pcr_sample_mask_in = uint(gl_SampleMaskIn[0]); // (PCR_MOLTENVK above)
+#endif
     PCR_EACH_RECORD(pcr_shade());
 }
 #endif

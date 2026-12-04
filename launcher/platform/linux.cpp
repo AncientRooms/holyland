@@ -1,21 +1,26 @@
 // The launcher on Linux (platform.h). Processes with fork and exec, each build step in a process group of
-// its own so that a cancel stops its compilers too; HTTPS through the system's libcurl, loaded when asked
-// for (every desktop distribution has it); the disc chooser through kdialog or zenity.
-#include <dlfcn.h>
+// its own so that a cancel stops its compilers too; HTTPS through port/platform/https_linux.cpp; the disc chooser
+// through kdialog or zenity.
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <signal.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include <cerrno>
+#include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <system_error>
 
 #include "../build_strategy.h"
+#include "../launcher_files.h"
 #include "../platform.h"
+#include "../update_delta.h"
 #include "../product.h"
+#include "port/https.hpp"
 
 extern char **environ;
 
@@ -121,49 +126,72 @@ private:
     int code_ = -1;
 };
 
-// libcurl's numbers for what is used here (curl/curl.h; part of its ABI, never changed)
-constexpr int kOptWriteData = 10001, kOptUrl = 10002, kOptUserAgent = 10018, kOptHttpHeader = 10023;
-constexpr int kOptFailOnError = 45, kOptFollowLocation = 52, kOptNoSignal = 99, kOptTimeoutMs = 155;
-constexpr int kOptWriteFunction = 20011;
-constexpr std::size_t kMaxAnswer = 1 << 20;
+// An AppImage (packaging/linux/build-appimage.sh): one file, $APPIMAGE, that the new release's AppImage replaces.
+// A running AppImage can be renamed over: its mount keeps the old file's data until it exits.
+class AppImageInstallation final : public Installation {
+public:
+    explicit AppImageInstallation(fs::path appimage) : appimage_(std::move(appimage)) {}
 
-struct Curl {
-    void *(*easy_init)();
-    int (*easy_setopt)(void *, int, ...);
-    int (*easy_perform)(void *);
-    void (*easy_cleanup)(void *);
-    void *(*slist_append)(void *, const char *);
-    void (*slist_free_all)(void *);
+    std::string_view asset_suffix() const override { return "-x86_64.AppImage"; }
+
+    fs::path download_path() const override {
+        fs::path partial = appimage_;
+        partial += ".partial";
+        return partial;
+    }
+
+    std::string replace_and_start(const fs::path &downloaded, const std::vector<std::string> &args) const override {
+        if (chmod(downloaded.c_str(), 0755) != 0)
+            return std::string("cannot make the new AppImage runnable: ") + std::strerror(errno);
+        if (std::rename(downloaded.c_str(), appimage_.c_str()) != 0)
+            return "cannot put the new AppImage in place of " + appimage_.string() + ": " + std::strerror(errno);
+        // the new one in a session of its own, so that this one's ending (and its mount's) does not end it
+        std::vector<std::string> argv_text = {appimage_.string()};
+        argv_text.insert(argv_text.end(), args.begin(), args.end());
+        std::vector<char *> argv;
+        for (std::string &arg : argv_text)
+            argv.push_back(arg.data());
+        argv.push_back(nullptr);
+        pid_t pid = fork();
+        if (pid < 0)
+            return std::string("the new AppImage is in place, but could not be started (start it again): ") +
+                   std::strerror(errno);
+        if (pid == 0) {
+            setsid();
+            execv(argv[0], argv.data());
+            _exit(127);
+        }
+        return {};
+    }
+
+    void remove_leftovers() const override {
+        std::error_code error;
+        fs::path partial = download_path();
+        fs::remove(partial, error);
+        partial += ".sums";
+        fs::remove(partial, error);
+        fs::remove(delta_download_path(), error);
+    }
+
+    // a file patch (update_delta.h) of the AppImage this is
+    fs::path delta_download_path() const override {
+        fs::path delta = appimage_;
+        delta += ".delta";
+        return delta;
+    }
+
+    Made made_from_delta(const fs::path &delta, std::string_view whole_sha256) const override {
+        std::string why = apply_file_patch(appimage_, delta, download_path(), whole_sha256, kUpdateMaxBytes);
+        std::error_code error;
+        fs::remove(delta, error);
+        if (!why.empty())
+            return {{}, why};
+        return {download_path(), {}};
+    }
+
+private:
+    fs::path appimage_;
 };
-
-const Curl *load_curl() {
-    static Curl curl;
-    static bool loaded = [] {
-        void *lib = dlopen("libcurl.so.4", RTLD_NOW | RTLD_LOCAL);
-        if (lib == nullptr)
-            lib = dlopen("libcurl-gnutls.so.4", RTLD_NOW | RTLD_LOCAL);
-        if (lib == nullptr)
-            return false;
-        curl.easy_init = reinterpret_cast<void *(*)()>(dlsym(lib, "curl_easy_init"));
-        curl.easy_setopt = reinterpret_cast<int (*)(void *, int, ...)>(dlsym(lib, "curl_easy_setopt"));
-        curl.easy_perform = reinterpret_cast<int (*)(void *)>(dlsym(lib, "curl_easy_perform"));
-        curl.easy_cleanup = reinterpret_cast<void (*)(void *)>(dlsym(lib, "curl_easy_cleanup"));
-        curl.slist_append = reinterpret_cast<void *(*)(void *, const char *)>(dlsym(lib, "curl_slist_append"));
-        curl.slist_free_all = reinterpret_cast<void (*)(void *)>(dlsym(lib, "curl_slist_free_all"));
-        return curl.easy_init && curl.easy_setopt && curl.easy_perform && curl.easy_cleanup && curl.slist_append &&
-               curl.slist_free_all;
-    }();
-    return loaded ? &curl : nullptr;
-}
-
-std::size_t keep_answer(char *data, std::size_t size, std::size_t count, void *context) {
-    auto *answer = static_cast<std::string *>(context);
-    std::size_t bytes = size * count;
-    if (answer->size() + bytes > kMaxAnswer)
-        return 0; // stops the transfer
-    answer->append(data, bytes);
-    return bytes;
-}
 
 class LinuxPlatform final : public Platform {
 public:
@@ -219,6 +247,8 @@ public:
         std::string text = "code " + std::to_string(code);
         if (code > 128 && code < 128 + NSIG)
             text += std::string(", ended by a signal: ") + strsignal(code - 128);
+        else if (code == PORT_EXIT_GPU_LOST)
+            text += std::string(", ") + kGpuLostMeaning;
         return text;
     }
 
@@ -308,32 +338,132 @@ public:
 
     std::optional<std::string> http_get(std::string_view url, std::string_view user_agent,
                                         int timeout_ms) const override {
-        const Curl *curl = load_curl();
-        if (curl == nullptr)
-            return std::nullopt;
-        void *handle = curl->easy_init();
-        if (handle == nullptr)
-            return std::nullopt;
-        std::string url_text(url), agent(user_agent), answer;
-        void *headers = curl->slist_append(nullptr, "Accept: application/vnd.github+json");
-        curl->easy_setopt(handle, kOptUrl, url_text.c_str());
-        curl->easy_setopt(handle, kOptUserAgent, agent.c_str());
-        curl->easy_setopt(handle, kOptHttpHeader, headers);
-        curl->easy_setopt(handle, kOptFailOnError, 1L);
-        curl->easy_setopt(handle, kOptFollowLocation, 1L);
-        curl->easy_setopt(handle, kOptNoSignal, 1L);
-        curl->easy_setopt(handle, kOptTimeoutMs, (long)timeout_ms);
-        curl->easy_setopt(handle, kOptWriteFunction, &keep_answer);
-        curl->easy_setopt(handle, kOptWriteData, &answer);
-        int result = curl->easy_perform(handle);
-        curl->easy_cleanup(handle);
-        curl->slist_free_all(headers);
-        if (result != 0)
-            return std::nullopt;
-        return answer;
+        return port::https_get(url, user_agent, timeout_ms, "application/vnd.github+json");
+    }
+
+    std::string http_download(std::string_view url, const fs::path &to, std::uint64_t max_bytes,
+                              std::string_view user_agent, const DownloadProgress &progress) const override {
+        return port::https_download(url, to, max_bytes, user_agent, progress);
+    }
+
+    // A desktop entry of its own (the main one's %f stays a disc's): holyland-link.desktop in the user's
+    // applications folder, made the link's handler with xdg-mime
+    void register_mod_links() const override {
+        std::string program = env_or_empty("APPIMAGE"); // (the AppImage's own mount moves at each start)
+        if (program.empty()) {
+            std::error_code error;
+            program = fs::read_symlink("/proc/self/exe", error).string();
+            if (error)
+                return;
+        }
+        // (a path the desktop entry would have to escape is left out rather than half escaped)
+        if (program.find_first_of("\"`$%\\\n\r") != std::string::npos) {
+            std::fprintf(stderr, "[%s] install links not registered: %s needs quoting\n", kProductId, program.c_str());
+            return;
+        }
+        std::string data = env_or_empty("XDG_DATA_HOME");
+        if (data.empty() || data[0] != '/') {
+            std::string home = env_or_empty("HOME");
+            if (home.empty())
+                return;
+            data = home + "/.local/share";
+        }
+        fs::path applications = fs::path(data) / "applications";
+        fs::path entry = applications / kModLinkEntry;
+        std::string text = std::string("[Desktop Entry]\n"
+                                       "Type=Application\n"
+                                       "Name=Holyland (mod install links)\n"
+                                       "Comment=Installs a mod from its page on verdite.org\n"
+                                       "Icon=holyland\n"
+                                       "NoDisplay=true\n"
+                                       "Terminal=false\n"
+                                       "MimeType=x-scheme-handler/holyland;\n"
+                                       "Exec=\"") + program + "\" %u\n";
+        if (read_file(entry) == text)
+            return;
+        std::error_code error;
+        fs::create_directories(applications, error);
+        if (!write_file_atomically(entry, text)) {
+            std::fprintf(stderr, "[%s] install links not registered: cannot write %s\n", kProductId, entry.c_str());
+            return;
+        }
+        run_quietly({"xdg-mime", "default", kModLinkEntry, "x-scheme-handler/holyland"});
+        run_quietly({"update-desktop-database", applications.string()});
+        // (xdg-mime can fail and still end with 0: without the entry, the next start tries again)
+        std::string handler = first_line_of({"xdg-mime", "query", "default", "x-scheme-handler/holyland"});
+        if (handler != kModLinkEntry) {
+            fs::remove(entry, error);
+            std::fprintf(stderr, "[%s] install links not registered: xdg-mime names \"%s\" for them\n", kProductId,
+                         handler.c_str());
+            return;
+        }
+        std::fprintf(stderr, "[%s] install links registered: %s\n", kProductId, entry.c_str());
+    }
+
+    std::unique_ptr<Installation> installation(std::string &why) const override {
+        // set by the AppImage's own start (its runtime): the file the player ran
+        std::string appimage = env_or_empty("APPIMAGE");
+        std::error_code error;
+        if (appimage.empty() || !fs::is_regular_file(appimage, error)) {
+            why = "this is not a release's AppImage";
+            return nullptr;
+        }
+        fs::path folder = fs::path(appimage).parent_path();
+        if (access(folder.c_str(), W_OK) != 0) {
+            why = "the folder of " + appimage + " cannot be written";
+            return nullptr;
+        }
+        return std::make_unique<AppImageInstallation>(appimage);
     }
 
 private:
+    static constexpr const char *kModLinkEntry = "holyland-link.desktop";
+
+    // a desktop tool on PATH run to its end, if it is there (its output goes to the launcher's)
+    void run_quietly(std::vector<std::string> argv) const {
+        auto program = on_path(argv[0]);
+        if (!program)
+            return;
+        argv[0] = program->string();
+        ProcessSpec spec;
+        spec.argv = std::move(argv);
+        spec.working_dir = "/"; // (any: the tools are given absolute paths)
+        std::string why;
+        auto child = start(spec, why);
+        if (!child) {
+            std::fprintf(stderr, "[%s] cannot start %s: %s\n", kProductId, spec.argv[0].c_str(), why.c_str());
+            return;
+        }
+        int code = child->wait();
+        if (code != 0)
+            std::fprintf(stderr, "[%s] %s ended with %d\n", kProductId, spec.argv[0].c_str(), code);
+    }
+
+    // the first line a desktop tool on PATH prints, or "" (not there, or nothing printed)
+    std::string first_line_of(std::vector<std::string> argv) const {
+        auto program = on_path(argv[0]);
+        if (!program)
+            return {};
+        argv[0] = program->string();
+        ProcessSpec spec;
+        spec.argv = std::move(argv);
+        spec.working_dir = "/";
+        spec.capture_output = true;
+        std::string why;
+        auto child = start(spec, why);
+        if (!child)
+            return {};
+        std::string first;
+        bool got = false;
+        while (auto line = child->read_line()) {
+            if (!got)
+                first = *line;
+            got = true;
+        }
+        child->wait();
+        return first;
+    }
+
     static std::string read_id(const fs::path &file) {
         FILE *f = std::fopen(file.c_str(), "rb");
         if (f == nullptr)

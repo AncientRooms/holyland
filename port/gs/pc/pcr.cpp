@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <span>
 #include <cmath>
 #include <atomic>
 #include <chrono>
@@ -31,9 +32,6 @@
 #include <thread>
 #include <variant>
 #include <vector>
-#ifdef __linux__
-#include <pthread.h>
-#endif
 
 #include "context.hpp"
 #include "pcr_antialias.h"
@@ -46,11 +44,20 @@
 #include "pcr_census.h"
 #include "pcr_frame_census.h"
 #include "pcr_gif.h"
+#include "known_uploads.h"
 #include "pcr_late.h"
 #include "pcr_pipelines.h"
+#include "pcr_pull.h"
 #include "pcr_shell.h"
+#ifdef KF4_MACOS_SHADERS // (macOS: the shaders made with PCR_MOLTENVK in the build folder, docs/port/MACOS.md)
+#include "macos_shaders/pcr_shaders.h"
+#else
 #include "pcr_shaders.h"
+#endif
+#include "pcr_sync2.h"
 #include "port/gs_capture_format.h"
+#include "port/play_priority.h"
+#include "port/thread_name.h"
 #include "port/zone_scope.hpp"
 #include "device.hpp"
 #include "thread_id.hpp"
@@ -63,6 +70,7 @@ extern "C" {
 #include "port/render.h"
 #include "pcr.h"
 }
+#include "button_pictures.h" /* (pcr_key_width_u, pcr_hint_parts) */
 
 using namespace Vulkan;
 
@@ -92,6 +100,7 @@ const ZoneId pc_inbox_waits_for_room_zone = port_zone_id("pc inbox: the sender w
 const ZoneId pc_inbox_waits_for_a_reply_zone = port_zone_id("pc inbox: the sender waits for its picture", ZONE_WAIT);
 const ZoneId pc_inbox_waits_behind_zone = port_zone_id("pc inbox: the sender waits for the renderer (2 vblanks behind)", ZONE_WAIT);
 const ZoneId pc_waits_for_a_picture_s_time_zone = port_zone_id("pc waits until a picture's time (the budget)", ZONE_WAIT);
+const ZoneId pc_waits_for_gpu_room_zone = port_zone_id("pc waits for the GPU's room (pull pacing)", ZONE_WAIT);
 const ZoneId watch_waits_for_a_picture_zone = port_zone_id("watch: waits for a picture's GPU work", ZONE_WAIT);
 
 namespace {
@@ -113,6 +122,9 @@ struct GifPacket {
     // (gs.c's own at a vblank, among the vblank's pictures: frame_interp.c's replays, the fields' screens) never taken
     // ahead of a picture (Inbox::take_packet_ahead), nor the packets behind it
     bool vblanks = false;
+    // The size of the game's packets the bytes stand for (smaller where known blocks are named in them:
+    // known_uploads.h), in which the frames' stretches are counted (frame_interp.c's packet_bytes)
+    size_t game_bytes = 0;
     // (KF4_SCN_AHEAD_FORCE's) sent past pictures between held back: taken ahead of them (Renderer::take_forced), and
     // how many
     bool ahead = false;
@@ -132,6 +144,9 @@ struct VblankPicture {
     // whether kf4-pc tells the sender it is done with it (Renderer::routed_done_)
     bool direct = false, counted = false;
     double sent_s = 0; // (slice 5's question: when the sender put it in)
+    // (Renderer::picture) A screen the game draws as fields has begun (pcr_field_screen_begins) and the display is not
+    // in field mode yet: drawn as one
+    bool field_screen_ahead = false;
 };
 
 // A picture between's frame (frame_interp.c's: pcr_between.h), and a picture asked for, its runs' bits kept
@@ -156,7 +171,7 @@ struct SharedTurnLead {
 // last to give to lead.turned: the game's thread reads the mouse as it waits and between its calls, so a reading may
 // be a few milliseconds old.
 double turn_to_hand(GsnInterpPicture &picture, SharedTurnLead &lead) {
-    constexpr double VBLANK_S = 1001.0 / 60000.0;
+    const double VBLANK_S = port_vblank_wall_seconds(); // (the host's: --game-speed shortens it, as the vblanks' times)
     double at = HUGE_VAL, before_s = 0;
     if (picture.shown_s > 0) {
         double lead_s;
@@ -281,6 +296,26 @@ public:
         return std::nullopt;
     }
 
+    // (kf4-pc, pull pacing: pcr_pull.h) When the next picture between queued is shown: the first behind the one kf4-pc
+    // is on, past packets and the extra pictures that show pictures between, before any vblank's own picture (a game
+    // frame's comes first); 0 when there is none
+    double next_between_shown_s() {
+        std::lock_guard<std::mutex> hold(lock_);
+        for (const Message &m : messages_) {
+            if (const InterpPicture *p = std::get_if<InterpPicture>(&m)) {
+                return p->picture.shown_s;
+            }
+            const VblankPicture *v = std::get_if<VblankPicture>(&m);
+            if (v && !(v->want & GSN_EXTRA)) {
+                return 0;
+            }
+            if (std::holds_alternative<Job>(m) || std::holds_alternative<InterpFrame>(m)) {
+                return 0;
+            }
+        }
+        return 0;
+    }
+
     // (kf4-pc) A packet taken ahead done (the message kf4-pc is on is not: busy as it was)
     void packet_ahead_done(size_t bytes) {
         std::lock_guard<std::mutex> hold(lock_);
@@ -389,7 +424,9 @@ public:
     int claim() {
         std::lock_guard<std::mutex> hold(lock_);
         int slot = (written_ + 1) % SCANOUT_SLOTS;
-        if (slot == taken_) {
+        // (nor the newest published: after pictures that could not be made, a claim came round to it and emptied it,
+        // and the presenter, finding no picture there, showed black until one could be made again)
+        while (slot == taken_ || slot == newest_) {
             slot = (slot + 1) % SCANOUT_SLOTS;
         }
         Slot &s = slots_[slot];
@@ -498,8 +535,13 @@ public:
     }
 
     // (the PC renderer's thread) Once the commands writing the slot are on the queue: the presenter may take it
+    // A slot with no picture in it (a repeat of one claimed since, whose picture could not be made) is not published:
+    // the presenter keeps the newest that has one.
     void publish(int slot, uint64_t tag, const GsnPictureTurn &turn) {
         std::lock_guard<std::mutex> hold(lock_);
+        if (!slots_[slot].whole_valid && !slots_[slot].scaled_valid) {
+            return;
+        }
         slots_[slot].serial = ++serial_;
         slots_[slot].tag = tag;
         slots_[slot].turn = turn;
@@ -537,6 +579,7 @@ public:
         out.image = s.whole_valid ? uint64_t(s.image->get_image()) : out.scaled;
         out.width = s.whole_valid ? s.width : s.scaled_width;
         out.height = s.whole_valid ? s.height : s.scaled_height;
+        out.image_view = s.whole_valid ? uint64_t(s.image->get_view().get_view().view) : out.scaled_view;
         taken_ = pick;
         return true;
     }
@@ -631,7 +674,7 @@ bool display_rect(const uint64_t *privileged, GsnRect &rect) {
 }
 
 // (the DMA controller's thread, which tells of every vblank and its pictures between) The screens the game draws as
-// fields (the menus, the title), with whole frames (port_whole_frame(): port/platform/field_frames.c): each vblank's
+// fields (the menus, the title), with whole frames (port_whole_fields(): port/platform/field_frames.c): each vblank's
 // lower field shown from the upper field's buffer, which field_frames drew again for the same moment and told of just
 // before. The game draws the two half a line apart, rounded to a whole line of the field where its pictures are on
 // whole pixels: shown in turn, a line apart or the field's lines moved as on a TV, every other picture was a line
@@ -641,7 +684,7 @@ class UpperField {
 public:
     void show_in(VblankPicture &v, bool extra) {
         uint64_t smode2 = v.privileged[2 * 2];
-        if ((smode2 & 3) != 3 || !v.deinterlace || !port_whole_frame()) {
+        if ((smode2 & 3) != 3 || !v.deinterlace || !port_whole_fields()) {
             dispfb_.reset();
             return;
         }
@@ -662,6 +705,32 @@ private:
     static constexpr size_t DISPFB1 = 7 * 2, DISPFB2 = 9 * 2; // (privileged's words)
     std::optional<std::array<uint64_t, 2>> dispfb_; // the upper field's buffers, as the last vblank of it told
 };
+
+// The scale the frames after a vblank are drawn at, across | down << 8: the settings', with twice the rows down while
+// the display shows a screen the game draws as fields, whole (UpperField's): the upper field's 224 lines drawn as the
+// picture's 448, every line of the picture its own row, where stretched they were each two (the logos' and menus'
+// edges in steps of two lines). The lower field, drawn half a field's line higher, is then a line of the picture
+// higher, and is not shown. SCALE_FIELD_LINES marks it: the picture's size is the settings' (picture_down).
+// A screen begun before the display shows it in field mode (pcr_field_screen_begins: the menu's backdrop) is drawn so
+// from its beginning.
+constexpr uint32_t SCALE_FIELD_LINES = 1u << 16;
+bool field_mode(const uint64_t *privileged) {
+    return (privileged[2 * 2] & 3) == 3;
+}
+uint32_t drawing_scale(uint32_t scale, const VblankPicture &v) {
+    if (!(field_mode(v.privileged.data()) || v.field_screen_ahead) || !v.deinterlace || !port_whole_fields()) {
+        return scale;
+    }
+    uint32_t down = std::min(((scale >> 8) & 0xFF) * 2, 8u);
+    return (scale & 0xFF) | down << 8 | SCALE_FIELD_LINES;
+}
+uint32_t scale_down(uint32_t scale) {
+    return (scale >> 8) & 0xFF;
+}
+// (the picture's: the settings' scale down, the frames' drawn at twice it or not)
+uint32_t picture_down(uint32_t scale) {
+    return (scale & SCALE_FIELD_LINES) ? scale_down(scale) / 2 : scale_down(scale);
+}
 
 struct PictureSize {
     uint32_t width, height;
@@ -689,7 +758,16 @@ std::optional<PictureSize> picture_size(const VblankPicture &v, bool extra, uint
     if (extra && !whole) {
         return std::nullopt;
     }
-    if (lines == 0 || size_t(rect.w) * sx * lines * sy > PORT_GS_FRAME_PIXELS) {
+    if (lines == 0) {
+        return std::nullopt;
+    }
+    if (size_t(rect.w) * sx * lines * sy > PORT_GS_FRAME_PIXELS) {
+        // (not met at the game's own sizes and the scales allowed: in a player's log it says why the window is black)
+        static std::atomic<bool> logged{false};
+        if (!logged.exchange(true)) {
+            fprintf(stderr, "[pcr] a %ux%u picture at scale %ux%u is over the most pixels a picture has: not shown\n",
+                    rect.w, lines, sx, sy);
+        }
         return std::nullopt;
     }
     return PictureSize{rect.w * sx, lines * sy};
@@ -701,6 +779,19 @@ struct Settings {
     std::atomic<int> lod{GSN_LOD_SCALE}, aniso{1}, mode_2d{GSN_2D_PS2}, antialias{PORT_AA_OFF},
         layer_z{GSN_LAYER_Z_PS2}, native_draw{GSN_NATIVE_DRAW_NATIVE}, font{GSN_FONT_SHARP};
     std::atomic<uint32_t> present_size{0}, present_sharpen{0};
+    // (the controller's buttons: set on the main thread, read at each vblank on the PC renderer's)
+    mutable std::mutex glyphs_lock;
+    GsnGlyphs glyphs{};
+    std::string disc; // (pcr_set_disc: the disc and language played; under glyphs_lock too)
+
+    GsnGlyphs glyphs_now() const {
+        std::lock_guard<std::mutex> hold(glyphs_lock);
+        return glyphs;
+    }
+    std::string disc_now() const {
+        std::lock_guard<std::mutex> hold(glyphs_lock);
+        return disc;
+    }
 };
 
 // ---- --stats ---------------------------------------------------------------------------------------
@@ -719,22 +810,21 @@ struct Stats {
 // packet to its pictures between handed their frame (ready: what a picture between of it waits for at the soonest)
 class IntakeTimes {
 public:
-    using Clock = std::chrono::steady_clock;
-
-    void packet_taken(Clock::time_point start, Clock::time_point end) {
+    // (port_wall_seconds' times: the clock read once a packet, not again for this; it can be slow, port_clock_cost)
+    void packet_taken(double start_s, double end_s) {
         if (!in_frame_) {
             in_frame_ = true;
-            first_ = start;
+            first_s_ = start_s;
         }
-        busy_ += end - start;
+        busy_s_ += end_s - start_s;
     }
 
-    void frame_taken(Clock::time_point end) {
+    void frame_taken(double end_s) {
         if (in_frame_ && frames_.size() < MOST) {
-            frames_.push_back({ms(busy_), ms(end - first_)});
+            frames_.push_back({ms(busy_s_), ms(end_s - first_s_)});
         }
         in_frame_ = false;
-        busy_ = {};
+        busy_s_ = 0;
     }
 
     // "mean, median, 95th and 99th percentile, most", busy then ready
@@ -769,12 +859,11 @@ private:
     struct Frame {
         float busy, ready;
     };
-    static float ms(Clock::duration d) {
-        return std::chrono::duration<float, std::milli>(d).count();
+    static float ms(double s) {
+        return float(s * 1000.0);
     }
     bool in_frame_ = false;
-    Clock::time_point first_;
-    Clock::duration busy_{};
+    double first_s_ = 0, busy_s_ = 0;
     std::vector<Frame> frames_;
 };
 
@@ -1041,6 +1130,7 @@ public:
     }
 
     Intake() : front_(*this) {
+        front_.use_known_blocks(&pcr::process_known_blocks()); // (kf4-dma's, gs.c: known_uploads.h)
         const char *keep = getenv("KF4_PC_KEPT_WALK");
         keep_walks_ = !(keep && strcmp(keep, "0") == 0);
         pump_on_ = pump_wanted();
@@ -1057,13 +1147,14 @@ public:
         frame_census_ = pcr::FrameCensus::from_env();
     }
 
-    void feed(int path, const std::vector<uint8_t> &bytes) {
+    // game_bytes: the size of the game's packets the bytes stand for (GifPacket's)
+    void feed(int path, const std::vector<uint8_t> &bytes, size_t game_bytes) {
         ZoneScope zone(pc_gif_packet_fed_zone);
         if (own_walks_ && !stretch_open_ && !in_replay_ && vblanks_ <= frame_taken_at_ + STRETCHES_KEPT_VBLANKS) {
             open_stretch();
         }
-        stretch_bytes_ += bytes.size();
-        since_vblank_bytes_ += bytes.size();
+        stretch_bytes_ += game_bytes;
+        since_vblank_bytes_ += game_bytes;
         if (frame_census_ && census_now()) {
             frame_census_->bytes(path, bytes.size());
         }
@@ -1081,21 +1172,23 @@ public:
         since_vblank_bytes_ = 0;
     }
 
-    // scale: across | down << 8; lod and aniso: texture detail's and anisotropy's (Canvas::set_sampling); mode_2d and
-    // font: Drawing::set_2d's and set_font's
+    // scale: across | down << 8; lod and aniso: texture detail's and anisotropy's (Canvas::set_sampling); mode_2d,
+    // font and glyphs: Drawing::set_2d's, set_font's and set_glyphs'
     // game_vblank: the game's vblank number (the picture's tag's; the developers' counters name the frames by it)
     void vblank(const uint64_t *privileged, uint32_t scale, int lod, int aniso, int mode_2d, int font,
-                uint64_t game_vblank) {
+                const GsnGlyphs &glyphs, const std::string &disc, uint64_t game_vblank) {
         vblanks_++;
         since_vblank_bytes_ = 0;
         if (stretch_open_) {
             last_stretch_ = close_stretch();
         }
         if (drawing_) {
-            drawing_->set_scale(scale & 0xFF, scale >> 8);
+            drawing_->set_scale(scale & 0xFF, scale_down(scale));
             drawing_->set_sampling(lod, uint32_t(aniso));
             drawing_->set_2d(mode_2d);
             drawing_->set_font(font);
+            drawing_->set_glyphs(glyphs);
+            drawing_->set_disc(disc);
             drawing_->vblank(game_vblank);
             ZoneScope collect_zone(gpu_times_collected_zone);
             times_->collect();
@@ -1108,9 +1201,23 @@ public:
         }
     }
 
+    // (field_screen_begins) The drawing's scale set and taken now, not at the next vblank; false when it waits for it
+    bool scale_now(uint32_t scale) {
+        if (!drawing_) {
+            return false;
+        }
+        drawing_->set_scale(scale & 0xFF, scale_down(scale));
+        return drawing_->scale_now();
+    }
+
     void print_census() const {
         if (drawing_) {
             drawing_->print_counts();
+        }
+        pcr_known_uploads_print(stderr);
+        if (front_.unknown_blocks() != 0) {
+            fprintf(stderr, "[stats] known uploads: %llu named a block not there (dropped)\n",
+                    (unsigned long long)front_.unknown_blocks());
         }
         if (natives_) {
             natives_->print_counts(stderr);
@@ -1150,6 +1257,18 @@ private:
         }
         if (drawing_) {
             drawing_->upload(transfer, bytes);
+        }
+    }
+    void image_upload_known(const pcr::TransferRegisters &transfer, std::span<const uint8_t> bytes,
+                            uint32_t block) override {
+        if (census_) {
+            census_->upload(transfer, bytes.size());
+        }
+        if (frame_census_ && census_now()) {
+            frame_census_->upload(transfer, bytes.size());
+        }
+        if (drawing_) {
+            drawing_->upload_known(transfer, bytes, block);
         }
     }
     void local_copy(const pcr::TransferRegisters &transfer) override {
@@ -1783,7 +1902,7 @@ public:
         } else {
             stats_.vblanks++;
         }
-        std::optional<PictureSize> size = picture_size(v, extra, scale & 0xFF, scale >> 8);
+        std::optional<PictureSize> size = picture_size(v, extra, scale & 0xFF, picture_down(scale));
         if (!size || !(want & (GSN_WANT_IMAGE | GSN_WANT_PIXELS | GSN_PRESENT))) {
             device_.flush_frame(); // (a picture between submitted for this picture to flush: on the GPU's queue now)
             return m; // (no picture shown, or none wanted)
@@ -1868,7 +1987,7 @@ public:
             settings().antialias.load(std::memory_order_relaxed) != l.aa || !display_rect(v.privileged.data(), rect)) {
             return false;
         }
-        std::optional<PictureSize> size = picture_size(v, false, scale & 0xFF, scale >> 8);
+        std::optional<PictureSize> size = picture_size(v, false, scale & 0xFF, picture_down(scale));
         uint64_t smode2 = v.privileged[2 * 2];
         bool field_doubled = (smode2 & 3) == 3 && v.deinterlace;
         const pcr::ShownRect r = {rect.bp, rect.bw, rect.psm, rect.x, rect.y, rect.w, rect.h,
@@ -2401,9 +2520,8 @@ private:
     // ("kf4-pc-pump") The messages, in the order sent, until stop
     void run() {
         Util::register_thread_index(1); // (Granite's command pools: this thread's)
-#ifdef __linux__
-        pthread_setname_np(pthread_self(), "kf4-pc-pump");
-#endif
+        port_name_thread("kf4-pc-pump");
+        port_play_thread();
         times_ = std::make_unique<pcr::GpuTimes>(device_);
         canvas_ = std::make_unique<pcr::Canvas>(device_, *times_);
         canvas_->watch_hangs(hang_notes_, "kf4-pc-pump");
@@ -2612,6 +2730,7 @@ public:
         std::unique_lock<std::mutex> hold(lock_);
         stopping_ = true;
         wake_.notify_all();
+        done_.notify_all();
         bool gone = idle_.wait_for(hold, std::chrono::seconds(2), [&] { return gone_; });
         hold.unlock();
         if (gone) {
@@ -2635,10 +2754,34 @@ public:
         return f(static_cast<const pcr::PictureBudget &>(budget_), static_cast<const pcr::GpuQueueTime &>(queue_));
     }
 
-    // (kf4-pc) Whether a picture between is made (PictureBudget::admit, under the lock)
-    bool admit(pcr::PictureKind kind, double now_s, double shown_s, double phase, double vblank_s, bool next_frame) {
+    // (kf4-pc, pull pacing) Whether the GPU has at most `most` of the pictures sent in flight
+    bool in_flight_at_most(uint64_t most) {
         std::lock_guard<std::mutex> hold(lock_);
-        return budget_.admit(kind, now_s, queue_.free_s(), shown_s, phase, vblank_s, next_frame);
+        return queue_.in_flight() <= most;
+    }
+
+    // (kf4-pc, pull pacing) Until the GPU has at most `most` of the pictures sent in flight, or until until_s: whether it
+    // has
+    bool wait_in_flight_at_most(uint64_t most, double until_s) {
+        std::unique_lock<std::mutex> hold(lock_);
+        auto room = [&] { return stopping_ || queue_.in_flight() <= most; };
+        if (room()) {
+            return true;
+        }
+        const double left = until_s - port_wall_seconds();
+        if (left <= 0) {
+            return false;
+        }
+        return done_.wait_for(hold, std::chrono::duration<double>(left), room);
+    }
+
+    // (kf4-pc) Whether a picture between is made (PictureBudget::admit, under the lock)
+    bool admit(pcr::PictureKind kind, double now_s, double shown_s, double phase, double vblank_s, bool next_frame,
+               bool allow_own_recovery) {
+        std::lock_guard<std::mutex> hold(lock_);
+        // Recovery must not queue behind work whose predicted completion has passed but whose fence is still pending.
+        return budget_.admit(kind, now_s, queue_.free_s(), shown_s, phase, vblank_s, next_frame,
+                             allow_own_recovery && queue_.in_flight() == 0);
     }
 
     // --stats (the threads idle)
@@ -2655,21 +2798,21 @@ public:
                 "[stats] scene renderer pictures timed: %zu, done before their time (ms): p1 %.2f, p10 %.2f, median %.2f, "
                 "p90 %.2f; %zu done after it; the budget's last (CPU + GPU ms, the high percentile and margin): a game "
                 "frame's picture %.2f + %.2f (%zu measured), a picture between's %.2f + %.2f (%zu), shown by the "
-                "vblank's own %.2f + %.2f (%zu), the vblank's scene alone %.2f (%zu)\n",
+                "vblank's own %.2f + %.2f (%zu), the vblank's scene alone %.2f (%zu), where its picture between was "
+                "left out %.2f (%zu)\n",
                 a.size(), double(at(0.01)), double(at(0.1)), double(at(0.5)), double(at(0.9)), late,
                 budget_.cpu_s(pcr::PictureKind::frame) * 1e3, budget_.gpu_s(pcr::PictureKind::frame) * 1e3,
                 budget_.measured(pcr::PictureKind::frame), budget_.cpu_s(pcr::PictureKind::between) * 1e3,
                 budget_.gpu_s(pcr::PictureKind::between) * 1e3, budget_.measured(pcr::PictureKind::between),
                 budget_.cpu_s(pcr::PictureKind::between_own) * 1e3, budget_.gpu_s(pcr::PictureKind::between_own) * 1e3,
                 budget_.measured(pcr::PictureKind::between_own), budget_.gpu_s(pcr::PictureKind::scene) * 1e3,
-                budget_.measured(pcr::PictureKind::scene));
+                budget_.measured(pcr::PictureKind::scene), budget_.gpu_s(pcr::PictureKind::scene_left) * 1e3,
+                budget_.measured(pcr::PictureKind::scene_left));
     }
 
 private:
     void run() {
-#ifdef __linux__
-        pthread_setname_np(pthread_self(), "kf4-pc-watch");
-#endif
+        port_name_thread("kf4-pc-watch");
         std::unique_lock<std::mutex> hold(lock_);
         for (;;) {
             wake_.wait(hold, [&] { return stopping_ || !pending_.empty(); });
@@ -2694,6 +2837,7 @@ private:
                          sent.begun_s);
             queue_.done(sent.serial, done);
             last_done_s_ = done;
+            done_.notify_all();
             if (sent.shown_s > 0 && ahead_ms_.size() < MOST) {
                 ahead_ms_.push_back(float((sent.shown_s - done) * 1e3));
             }
@@ -2704,7 +2848,7 @@ private:
 
     static constexpr size_t MOST = 1 << 20;
     std::mutex lock_;
-    std::condition_variable wake_, idle_;
+    std::condition_variable wake_, idle_, done_; // (done_: a picture seen done, wait_in_flight_at_most)
     std::deque<Sent> pending_;
     pcr::PictureBudget budget_;
     pcr::GpuQueueTime queue_;
@@ -2830,7 +2974,8 @@ public:
     }
 
     // vblanks: gs.c's own at a vblank (GifPacket::vblanks)
-    void gif(int path, const void *data, size_t bytes, bool vblanks = false) {
+    // game_bytes: the size of the game's packets data stands for (0: bytes; known_uploads.h's named feeds are smaller)
+    void gif(int path, const void *data, size_t bytes, bool vblanks = false, size_t game_bytes = 0) {
         bool ahead = false;
         uint32_t passed = 0;
         if (ahead_force_) {
@@ -2844,7 +2989,9 @@ public:
             }
         }
         const uint8_t *p = static_cast<const uint8_t *>(data);
-        inbox_.put(GifPacket{path, std::vector<uint8_t>(p, p + bytes), vblanks, ahead, passed}, bytes, false);
+        inbox_.put(GifPacket{path, std::vector<uint8_t>(p, p + bytes), vblanks, game_bytes ? game_bytes : bytes, ahead,
+                             passed},
+                   bytes, false);
     }
 
     // Everything sent before done: kf4-pc's, then the pump's (which only kf4-pc sends to)
@@ -2869,10 +3016,15 @@ public:
         v.sent_s = port_wall_seconds();
         bool extra = (want & GSN_EXTRA) != 0;
         upper_field_.show_in(v, extra);
+        // (a field screen begun: until a vblank shows field mode)
+        if (field_mode(privileged) && !extra) {
+            field_screen_ahead_.store(false, std::memory_order_relaxed);
+        }
+        v.field_screen_ahead = field_screen_ahead_.load(std::memory_order_relaxed);
         // (the vblank's scale, as kf4-pc takes it: a picture's is the one of the last vblank's before it)
         uint32_t scale = send_scale_;
         if (!extra) {
-            send_scale_ = settings.scale.load();
+            send_scale_ = drawing_scale(settings.scale.load(), v);
         }
         // The picture that shows a picture between sent to the pump directly (the next picture after it): the pump's
         // too, and kf4-pc only counts it (take_picture). One that shows a picture between kf4-pc was given, or that
@@ -3068,6 +3220,25 @@ public:
         return clear_.rgba;
     }
 
+    // (the game's thread, its packets before sent) A screen the game draws as fields begins before the display shows
+    // field mode (pcr_field_screen_begins): from the next vblank the drawing scale is the field screens' until a vblank
+    // shows field mode, and the drawing takes it now, where it can (Drawing::scale_now)
+    void field_screen_begins() {
+        VblankPicture v = {};
+        v.field_screen_ahead = true;
+        v.deinterlace = port_options.deinterlace != 0;
+        const uint32_t scale = drawing_scale(settings.scale.load(), v);
+        if (!(scale & SCALE_FIELD_LINES)) {
+            return;
+        }
+        field_screen_ahead_.store(true, std::memory_order_relaxed);
+        run_job([this, scale] {
+            if (intake_.scale_now(scale)) {
+                picture_scale_ = scale;
+            }
+        });
+    }
+
     // fn on the PC renderer's thread, after everything sent before; returns once it has run (false if the thread
     // is gone)
     bool run_job(std::function<void()> fn) {
@@ -3124,9 +3295,7 @@ private:
             present_extensions(instance_ext, device_ext);
         }
         if (!instance_ext.empty()) {
-            context_ = std::make_unique<Context>();
-            context_->set_num_thread_indices(2); // (kf4-pc's and the pump's)
-            if (context_->init_instance(instance_ext.data(), uint32_t(instance_ext.size()), context_flags)) {
+            if (make_instance(instance_ext.data(), uint32_t(instance_ext.size()), context_flags)) {
                 VkSurfaceKHR window = window_surface(make_surface);
                 bool made = context_->init_device(VK_NULL_HANDLE, window, device_ext.data(), uint32_t(device_ext.size()),
                                                   context_flags);
@@ -3144,13 +3313,37 @@ private:
             fprintf(stderr, "[pcr] no Vulkan device with a swapchain: the window is shown without one\n");
         }
         present_wanted_ = false;
-        context_ = std::make_unique<Context>();
-        context_->set_num_thread_indices(2);
-        if (!context_->init_instance_and_device(nullptr, 0, nullptr, 0, context_flags)) {
+        if (!make_instance(nullptr, 0, context_flags) ||
+            !context_->init_device(VK_NULL_HANDLE, VK_NULL_HANDLE, nullptr, 0, context_flags)) {
             context_.reset();
             return false;
         }
         return true;
+    }
+
+    // Granite's instance in context_. When a GPU has no VK_KHR_synchronization2 of its own (a driver before Vulkan 1.3),
+    // made again with the layer that adds it, which Granite cannot make a device without (pcr_sync2.h).
+    bool make_instance(const char *const *instance_ext, uint32_t instance_ext_count,
+                       Vulkan::ContextCreationFlags context_flags) {
+        context_ = std::make_unique<Context>();
+        context_->set_num_thread_indices(2); // (kf4-pc's and the pump's)
+        if (!context_->init_instance(instance_ext, instance_ext_count, context_flags)) {
+            return false;
+        }
+        uint32_t version = context_->get_enabled_device_features().instance_api_core_version;
+        if (!pcr::sync2::instance_needs_layer(context_->get_instance(), version)) {
+            return true;
+        }
+        if (!pcr::sync2::loader_has_layer()) {
+            fprintf(stderr, "[pcr] and %s is not beside the game (%s/): a newer driver is needed\n",
+                    pcr::sync2::LAYER_NAME, pcr::sync2::LAYERS_FOLDER);
+            return true; // (Granite then says what it lacks)
+        }
+        fprintf(stderr, "[pcr] VK_KHR_synchronization2 from %s\n", pcr::sync2::LAYER_NAME);
+        context_ = std::make_unique<Context>();
+        context_->set_num_thread_indices(2);
+        context_->set_instance_factory(&pcr::sync2::layer_instance_factory());
+        return context_->init_instance(instance_ext, instance_ext_count, context_flags);
     }
 
     // The window's surface on the instance made (VK_NULL_HANDLE without make_surface or when it fails: the GPU is then
@@ -3208,9 +3401,8 @@ private:
     void run() {
         Util::register_thread_index(0); // (Granite's command pools: this thread's)
         intake_.attach(*device_, hang_notes_);
-#ifdef __linux__
-        pthread_setname_np(pthread_self(), "kf4-pc");
-#endif
+        port_name_thread("kf4-pc");
+        port_play_thread();
         double idle_from = port_wall_seconds();
         while (std::optional<Message> message = inbox_.take()) {
             const double taken = port_wall_seconds();
@@ -3218,8 +3410,9 @@ private:
             struct Done {
                 Renderer &r;
                 double &idle_from;
+                double ended_s = 0; // (a packet's end, already read: the clock is read once a packet)
                 ~Done() {
-                    idle_from = port_wall_seconds();
+                    idle_from = ended_s > 0 ? ended_s : port_wall_seconds();
                 }
             } done_at{*this, idle_from};
             if (ahead_force_) {
@@ -3233,7 +3426,7 @@ private:
                 }
             }
             if (GifPacket *packet = std::get_if<GifPacket>(&*message)) {
-                take_packet(*packet, taken);
+                done_at.ended_s = take_packet(*packet, taken);
                 inbox_.done(packet->bytes.size());
             } else if (VblankPicture *v = std::get_if<VblankPicture>(&*message)) {
                 if (v->want & GSN_EXTRA) {
@@ -3256,8 +3449,10 @@ private:
                 direct_serial_.store(0, std::memory_order_release); // (a new frame: its walk not the pump's yet)
                 out_->frame_taken(intake_.drawing(), **frame);
                 intake_.take_frame(std::move(*frame));
-                intake_times.frame_taken(IntakeTimes::Clock::now());
-                note(DOING_FRAME, taken, port_wall_seconds());
+                const double frame_end_s = port_wall_seconds();
+                intake_times.frame_taken(frame_end_s);
+                note(DOING_FRAME, taken, frame_end_s);
+                done_at.ended_s = frame_end_s;
                 inbox_.done(0);
             } else if (InterpPicture *p = std::get_if<InterpPicture>(&*message)) {
                 picture_taken_for_ahead();
@@ -3274,18 +3469,19 @@ private:
     }
 
     // (kf4-pc) A packet of the GS's input taken in (begun at from_s): in its turn, or ahead of the pictures before it
-    // (take_packets_ahead)
-    void take_packet(const GifPacket &packet, double from_s) {
+    // (take_packets_ahead). Its end, the one read of the clock it makes: ~28 000 packets a second, and a clock can cost
+    // 1 to 2 us a read on Windows (port_clock_cost)
+    double take_packet(const GifPacket &packet, double from_s) {
         stats.packets++;
         stats.bytes += packet.bytes.size();
-        const auto start = IntakeTimes::Clock::now();
-        intake_.feed(packet.path, packet.bytes);
-        intake_times.packet_taken(start, IntakeTimes::Clock::now());
+        intake_.feed(packet.path, packet.bytes, packet.game_bytes);
         const double to = port_wall_seconds();
+        intake_times.packet_taken(from_s, to);
         note(DOING_PACKETS, from_s, to);
         if (ahead_on_) {
             packet_s_.add(to - from_s);
         }
+        return to;
     }
 
     // (KF4_SCN_AHEAD_FORCE's, kf4-pc) A packet sent past the pictures between held back taken ahead of them as
@@ -3348,22 +3544,32 @@ private:
             ahead_stopped_ = false;
             ahead_left_ = 0;
             const double from = port_wall_seconds();
-            intake_.vblank(v.privileged.data(), settings.scale.load(), settings.lod.load(), settings.aniso.load(),
-                           settings.mode_2d.load(), settings.font.load(), v.tag >> 16);
+            intake_.vblank(v.privileged.data(), drawing_scale(settings.scale.load(), v),
+                           settings.lod.load(), settings.aniso.load(),
+                           settings.mode_2d.load(), settings.font.load(), settings.glyphs_now(), settings.disc_now(),
+                           v.tag >> 16);
             note(DOING_VBLANK, from, port_wall_seconds());
             if (budget_on_ && !timing_.on) {
                 // (slice 5) the vblank's scene, closed alone (not in a picture's midst): its GPU work timed by a fence
-                // after it, ahead of the pictures after it
+                // after it, ahead of the pictures after it. Where this vblank's own picture between was left out (not a
+                // game frame's first vblank's: the mouse's), the scene is the one between_own times when it is made:
+                // timed apart (pcr_budget.h's scene_left), and the scene after it not added to the scene's times.
+                // (developers' KF4_SCN_SCENE_LEFT=0: every scene timed and added as the scene, as before)
+                static const bool apart = !getenv("KF4_SCN_SCENE_LEFT") || atoi(getenv("KF4_SCN_SCENE_LEFT")) != 0;
+                const pcr::PictureKind kind = apart && between_left_out_ && !left_out_frame_own_
+                                                  ? pcr::PictureKind::scene_left
+                                                  : pcr::PictureKind::scene;
                 CommandBufferHandle cmd = device_->request_command_buffer();
                 Fence fence;
                 const double now = port_wall_seconds();
                 device_->submit(cmd, &fence);
-                watch_.sent({fence, pcr::PictureKind::scene, ++timed_serial_, now, now, 0});
+                watch_.sent({fence, kind, ++timed_serial_, now, now, 0});
             }
         }
         uint32_t scale = picture_scale_;
         if (!extra) {
-            picture_scale_ = settings.scale.load(); // (a new scale from the next vblank)
+            // (a new scale from the next vblank)
+            picture_scale_ = drawing_scale(settings.scale.load(), v);
         }
         bool pumped = shows_pumped_ || v.direct;
         shows_pumped_ = false;
@@ -3401,7 +3607,9 @@ private:
             // the frame's own picture instead, as without the mouse: its steps held back (slice 4b) drawn late by it. Not
             // the last picture again: where no picture between fits (a GPU slower than the scale asks), nothing new was
             // shown while the mouse turned, the view stood still until it stopped (walking, the frames' own pictures
-            // showed it at 30 a second).
+            // showed it at 30 a second). Only where no picture between was made lately (take_picture_between): where the
+            // others are, the frame's own picture is the view of two game frames before them, and the last picture
+            // again is right (the owner's report of 2026-11-22: a ghost while turning, unlocked at 1440p).
             between_left_out_ = false;
             left_out_frame_own_ = false;
             budget_frame_instead_++;
@@ -3562,6 +3770,43 @@ private:
         pump_->send(made);
     }
 
+    // (kf4-pc, slice 5, KF4_SCN_PULL=0) The budget's admission: begun no sooner than its cost before its time (and,
+    // where the next vblank's own picture is a game frame's, before that one's GPU work), made when it is predicted
+    // ready by then, and retried after a while when not (PictureBudget::admit)
+    bool budget_admits_between(pcr::PictureKind kind, double shown, double phase, bool next_frame) {
+        wait_until(watch_.with([&](const pcr::PictureBudget &b, const pcr::GpuQueueTime &) {
+                       return b.between_begin_at_s(kind, shown, phase, port_vblank_wall_seconds(), next_frame);
+                   }),
+                   true);
+        return watch_.admit(kind, port_wall_seconds(), shown, phase, port_vblank_wall_seconds(), next_frame,
+                            port_frame_rate_hz() <= 60);
+    }
+
+    // (kf4-pc, pull pacing: pcr_pull.h) Begun no sooner than its cost before its time (the mouse's hand taken as late as
+    // it can be), once the GPU has room for it (the picture before it alone in flight), and made unless its moment has
+    // passed or the next moment offered is the nearer to when it would be ready
+    bool pull_between(pcr::PictureKind kind, double shown, double phase) {
+        wait_until(watch_.with([&](const pcr::PictureBudget &b, const pcr::GpuQueueTime &) {
+                       return b.between_begin_at_s(kind, shown, phase, port_vblank_wall_seconds(), false);
+                   }),
+                   true);
+        if (!watch_.in_flight_at_most(pcr::PULL_IN_FLIGHT_MOST)) {
+            const double from = port_wall_seconds();
+            ZoneScope zone(pc_waits_for_gpu_room_zone);
+            pull_room_waits_++;
+            watch_.wait_in_flight_at_most(pcr::PULL_IN_FLIGHT_MOST, shown);
+            pull_room_waited_s_ += port_wall_seconds() - from;
+            note(DOING_GPU_WAIT, from, port_wall_seconds());
+        }
+        const double now = port_wall_seconds();
+        const double ready_at = watch_.with([&](const pcr::PictureBudget &b, const pcr::GpuQueueTime &q) {
+            return b.done_s(kind, now, q.free_s()) + pcr::PictureBudget::SLACK_S;
+        });
+        const pcr::PullChoice choice = pcr::pull_choice(now, shown, ready_at, inbox_.next_between_shown_s());
+        pull_choices_[size_t(choice)]++;
+        return choice == pcr::PullChoice::make;
+    }
+
     // (kf4-pc) A picture between: walked here, or handed to the pump (with its frame first when the pump has not that
     // walk yet), and then its extra picture too
     // A picture between the pump was sent directly (Renderer::interp_picture) is only counted here; when the walk no
@@ -3569,6 +3814,7 @@ private:
     void take_picture_between(InterpPicture p) {
         ZoneScope zone(pc_take_picture_between_zone);
         if (p.direct) {
+            between_made_s_ = port_wall_seconds();
             last_between_ = p.picture;
             shows_pumped_ = true;
             if (!intake_.direct_picture(p.picture)) {
@@ -3582,21 +3828,24 @@ private:
         if (budget_on_ && p.picture.shown_s > 0) {
             // (slice 5) begun no sooner than its cost before its time (and where the next vblank's own picture is a game
             // frame's, before that one's GPU work); left out, with the picture that would show it, when it would not be
-            // ready then. The game frame's first vblank's own picture is the frame's, unless the mouse turned it.
+            // ready then. At <=60 Hz, allow a bounded recovery of the vblank's own camera image if the GPU is idle
+            // and the following picture still has room. Extra pictures and higher rates retain their strict deadline.
+            // The game frame's first vblank's own picture is the frame's, unless the mouse turned it.
             const double shown = p.picture.shown_s, phase = p.picture.phase;
             if (phase == 0 && p.picture.t == 0) {
                 frames_shown_lately_ = false; // (the frame's own vblank shown as a picture between: the mouse)
             }
             const bool next_frame = frames_shown_lately_ && p.picture.t + (1.0 - phase) * 0.5 >= 0.999;
             const pcr::PictureKind kind = phase == 0 ? pcr::PictureKind::between_own : pcr::PictureKind::between;
-            wait_until(watch_.with([&](const pcr::PictureBudget &b, const pcr::GpuQueueTime &) {
-                           return b.between_begin_at_s(kind, shown, phase, VBLANK_S, next_frame);
-                       }),
-                       true);
+            const bool made = pull_on_ ? pull_between(kind, shown, phase)
+                                       : budget_admits_between(kind, shown, phase, next_frame);
             const double now = port_wall_seconds();
-            if (!watch_.admit(kind, now, shown, phase, VBLANK_S, next_frame)) {
+            if (!made) {
                 between_left_out_ = true;
-                left_out_frame_own_ = phase == 0 && p.picture.t == 0;
+                // (the frame's own picture instead only where no picture between reaches the screen: where the others
+                // do, the frame's own shows its camera before the mouse's turn, two game frames behind the pictures
+                // around it, a step back and forth 30 times a second while the mouse turns)
+                left_out_frame_own_ = phase == 0 && p.picture.t == 0 && !(now - between_made_s_ < BETWEEN_LATELY_S);
                 budget_left_out_++;
                 budget_left_out_own_ += phase == 0 ? 1 : 0;
                 direct_serial_.store(0, std::memory_order_release);
@@ -3604,6 +3853,7 @@ private:
             }
             timing_ = {true, kind, now, shown};
         }
+        between_made_s_ = port_wall_seconds();
         double before_s = turn_to_hand(p.picture, turn_lead_);
         last_turned_s_ = port_wall_seconds();
         last_between_ = p.picture;
@@ -3769,6 +4019,11 @@ private:
         return drawing_maker() != nullptr && !(e && strcmp(e, "0") == 0) && !port_options.headless &&
                !port_options.fast && !port_options.dump_frames;
     }
+    // KF4_SCN_PULL=0: the pictures between admitted by the budget's prediction (slice 5) rather than by pull
+    static bool pull_wanted() {
+        const char *e = getenv("KF4_SCN_PULL");
+        return !(e && strcmp(e, "0") == 0);
+    }
     // KF4_SCN_REPEAT=0: every vblank's picture made, as before slice 5
     static bool repeat_wanted() {
         const char *e = getenv("KF4_SCN_REPEAT");
@@ -3807,6 +4062,16 @@ public:
                     (unsigned long long)budget_waits_, budget_waits_ ? budget_waited_s_ * 1e3 / double(budget_waits_) : 0.0,
                     (unsigned long long)budget_begun_late_, (unsigned long long)budget_left_out_,
                     (unsigned long long)budget_left_out_own_, (unsigned long long)budget_frame_instead_);
+            if (pull_on_) {
+                fprintf(out,
+                        "[stats] scene renderer pictures between by pull: %llu made, %llu passed (their moment gone), %llu "
+                        "for a nearer moment; %llu waits for the GPU's room (%.1f ms on average)\n",
+                        (unsigned long long)pull_choices_[size_t(pcr::PullChoice::make)],
+                        (unsigned long long)pull_choices_[size_t(pcr::PullChoice::passed)],
+                        (unsigned long long)pull_choices_[size_t(pcr::PullChoice::later_nearer)],
+                        (unsigned long long)pull_room_waits_,
+                        pull_room_waits_ ? pull_room_waited_s_ * 1e3 / double(pull_room_waits_) : 0.0);
+            }
             watch_.print(out);
             if (ahead_on_) {
                 fprintf(out,
@@ -3874,6 +4139,8 @@ private:
     // pictures it sent kf4-pc that kf4-pc says it has taken (routed_done_) once taken
     bool direct_on_ = false; // (KF4_PC_DIRECT=0: off; set at open)
     uint32_t send_scale_ = 1 | 1 << 8;
+    // (field_screen_begins: set on the game's thread, read and cleared by the sender's)
+    std::atomic<bool> field_screen_ahead_{false};
     bool direct_show_ = false, normal_show_ = false;
     uint64_t routed_ = 0;
     // (kf4-pc's, read by the sender) the frame whose pictures between kf4-pc last gave the pump (0: none, or not now),
@@ -3903,9 +4170,17 @@ private:
     uint64_t timed_serial_ = 0;
     bool between_left_out_ = false;
     bool left_out_frame_own_ = false; // (the one left out was the game frame's first vblank's own, at t 0)
+    double between_made_s_ = -1e9;    // (when the last picture between was made: not left out)
+    static constexpr double BETWEEN_LATELY_S = 2.5 * VBLANK_S; // (made this lately: since the game frame before, at 30)
     bool frames_shown_lately_ = true; // (the game frames' own pictures are shown: not with the mouse turning them)
     uint64_t budget_waits_ = 0, budget_begun_late_ = 0, budget_left_out_ = 0, budget_left_out_own_ = 0,
              budget_frame_instead_ = 0;
+    // (pull pacing, pcr_pull.h; KF4_SCN_PULL=0: the budget's admission) on, and its counts: the pictures between by
+    // what was chosen (PullChoice), the waits for the GPU's room and their time
+    const bool pull_on_ = pull_wanted();
+    std::array<uint64_t, 3> pull_choices_{};
+    uint64_t pull_room_waits_ = 0;
+    double pull_room_waited_s_ = 0;
     double budget_waited_s_ = 0, budget_late_s_ = 0;
     UpperField upper_field_;     // (the DMA controller's thread: picture)
     std::unique_ptr<Pump> pump_; // (nullptr: KF4_PC_PUMP=0)
@@ -3992,6 +4267,10 @@ extern "C" void pcr_present_sharpens(int on) {
     presenter_sharpens_.store(on != 0 && !(fold && strcmp(fold, "0") == 0));
 }
 
+extern "C" void pcr_gif_named(int path, const void *data, size_t bytes, size_t game_bytes) {
+    renderer()->gif(path, data, bytes, false, game_bytes);
+}
+
 extern "C" void pcr_gif_vblank(int path, const void *data, size_t bytes) {
     renderer()->gif(path, data, bytes, true);
 }
@@ -4026,6 +4305,12 @@ extern "C" void pcr_read_fifo(void *dst, uint32_t qwords) {
 
 extern "C" int pcr_vsync(const uint64_t *privileged, int field, int want_pixels, PortGsFrame *frame) {
     return pcr_picture(privileged, field, want_pixels, frame, 0);
+}
+
+extern "C" void pcr_field_screen_begins(void) {
+    if (renderer()) {
+        renderer()->field_screen_begins();
+    }
 }
 
 extern "C" int pcr_picture(const uint64_t *privileged, int field, int want_pixels, PortGsFrame *frame, uint64_t tag) {
@@ -4123,6 +4408,33 @@ extern "C" void pcr_set_2d(int mode) {
 
 extern "C" void pcr_set_font(int font) {
     settings().font.store(font);
+}
+
+extern "C" void pcr_set_glyphs(const GsnGlyphs *glyphs) {
+    std::lock_guard<std::mutex> hold(settings().glyphs_lock);
+    settings().glyphs = *glyphs;
+}
+
+extern "C" void pcr_set_disc(const char *disc) {
+    std::lock_guard<std::mutex> hold(settings().glyphs_lock);
+    settings().disc = disc != nullptr ? disc : "";
+}
+
+extern "C" float pcr_key_width_u(const char *key_name) {
+    return pcr::key_width_u(key_name ? key_name : "");
+}
+
+extern "C" int pcr_hint_parts(const GsnHintSprite *sprite, const float widths_u[4], const char *disc,
+                              GsnHintPart parts[GSN_HINT_PARTS]) {
+    static_assert(GSN_HINT_PARTS == pcr::hint_part_count);
+    const pcr::HintSprite asked = {sprite->x0, sprite->x1, sprite->y0, sprite->y1, sprite->u0, sprite->u1, sprite->v0, sprite->v1};
+    std::array<pcr::HintPart, pcr::hint_part_count> out{};
+    size_t count = pcr::hint_parts(asked, std::span<const float, pcr::face_button_count>(widths_u, 4), disc ? disc : "",
+                                   out);
+    for (size_t i = 0; i < count; i++) {
+        parts[i] = {out[i].x0, out[i].x1, out[i].u0, out[i].u1, out[i].v0, out[i].v1};
+    }
+    return int(count);
 }
 
 extern "C" void pcr_set_antialias(int method) {

@@ -1394,7 +1394,6 @@ index 7e713c82bf342d08c684c940eee9f846d35a9fce..c273360f77d9fd746c04ece28dbc0f63
  
  #endif
 diff --git a/src/game/gfx/packet_buffer.c b/src/game/gfx/packet_buffer.c
-index dcf2a52beaaf10c4a77004b85984e517627efa29..17d9a178a80a9f26fd2074a70d03b34f79d3dfb8 100644
 --- a/src/game/gfx/packet_buffer.c
 +++ b/src/game/gfx/packet_buffer.c
 @@ -3,26 +3,26 @@
@@ -1428,7 +1427,7 @@ index dcf2a52beaaf10c4a77004b85984e517627efa29..17d9a178a80a9f26fd2074a70d03b34f
  extern char packet_overflow_message[];   /* a line of 70 '!', printed when a packet overruns the buffer */
  extern u32 *gs_register_list;       /* the register list being built, NULL: none */
  extern int gs_register_count;       /* registers in it */
-@@ -47,7 +47,7 @@ static int gs_send_pending[2];       /* 0x447028 [0] set while the GS reads a bu
+@@ -47,7 +47,7 @@
  static void *packet_buffer[2];        /* 0x447030 start of each buffer */
  static void *packet_next;             /* 0x447038 next free quadword */
  static int packet_overflowed;        /* 0x44703C the buffer overflowed: everything after goes to its start */
@@ -1437,7 +1436,7 @@ index dcf2a52beaaf10c4a77004b85984e517627efa29..17d9a178a80a9f26fd2074a70d03b34f
  static int spare_area_size;          /* 0x447044 its size */
  
  /* Lays out the largest packet buffers and uploads the VU1 microprograms. */
-@@ -93,7 +93,7 @@ void Packet_AppendToChain(u32 *packet, u32 *packet_end) {
+@@ -93,7 +93,7 @@
      packet_head = &packet_chain_head[packet_fill_index];
      packet_tail = &packet_chain_tail[packet_fill_index];
      if (packet_overflowed == 0) {
@@ -1446,7 +1445,7 @@ index dcf2a52beaaf10c4a77004b85984e517627efa29..17d9a178a80a9f26fd2074a70d03b34f
              puts(packet_overflow_message);
              while (1) {
              }
-@@ -101,7 +101,7 @@ void Packet_AppendToChain(u32 *packet, u32 *packet_end) {
+@@ -101,7 +101,7 @@
              if (*packet_head != 0) {
                  DmaTag *tail_tag = *packet_tail;
                  tail_tag->id_and_qwc = 0x20000000;
@@ -1455,7 +1454,7 @@ index dcf2a52beaaf10c4a77004b85984e517627efa29..17d9a178a80a9f26fd2074a70d03b34f
                  tail_tag->unk0C = tail_tag->unk08 = 0;
              } else {
                  *packet_head = packet;
-@@ -122,7 +122,7 @@ void Packet_SendChain(void) {
+@@ -122,7 +122,7 @@
          if (packet_overflowed == 0) {
              gs_send_pending[0] = 1;
              Packet_BeginGsRegisters();
@@ -1464,7 +1463,7 @@ index dcf2a52beaaf10c4a77004b85984e517627efa29..17d9a178a80a9f26fd2074a70d03b34f
              Packet_EndGsRegisters();
              end_tag = packet_chain_tail[packet_fill_index];
              end_tag->id_and_qwc = 0x70000000;
-@@ -136,8 +136,14 @@ void Packet_SendChain(void) {
+@@ -136,8 +136,14 @@
              FlushCache(0);
              *D1_QWC = 0;
              *D1_MADR = 0;
@@ -1480,7 +1479,7 @@ index dcf2a52beaaf10c4a77004b85984e517627efa29..17d9a178a80a9f26fd2074a70d03b34f
          }
      }
  }
-@@ -157,7 +163,7 @@ void Packet_WaitForSend(void) {
+@@ -157,7 +163,7 @@
  /* Lays out the packet buffers in the packet area for the given size (0 = largest). */
  void Packet_LayOutBuffers(int size_index) {
      u32 size;
@@ -1489,7 +1488,7 @@ index dcf2a52beaaf10c4a77004b85984e517627efa29..17d9a178a80a9f26fd2074a70d03b34f
      int half;
  
      packet_fill_index = 0;
-@@ -206,7 +212,10 @@ u32 *Packet_Alloc(int quadwords) {
+@@ -206,7 +212,10 @@
  
      packet_quadwords_used += quadwords;
      if (packet_overflowed == 0) {
@@ -1501,7 +1500,7 @@ index dcf2a52beaaf10c4a77004b85984e517627efa29..17d9a178a80a9f26fd2074a70d03b34f
              packet_next = result + quadwords * 4;
              return result;
          }
-@@ -218,8 +227,8 @@ u32 *Packet_Alloc(int quadwords) {
+@@ -218,8 +227,8 @@
  }
  
  /* Returns the spare area's address and size. */

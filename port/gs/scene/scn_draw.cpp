@@ -8,8 +8,17 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "pcr_dynamic_state.h"
+#ifdef KF4_MACOS_SHADERS // (macOS: the shaders made with PCR_MOLTENVK in the build folder, docs/port/MACOS.md)
+#include "macos_shaders/pcr_shaders.h"
+#else
 #include "pcr_shaders.h"
+#endif
+#ifdef KF4_MACOS_SHADERS
+#include "macos_shaders/scn_shaders.h"
+#else
 #include "scn_shaders.h"
+#endif
 
 extern "C" {
 #include "port/platform.h"
@@ -56,12 +65,35 @@ pcr::GpuWork work_of(const Draw &d) {
 
 } // namespace
 
-Drawer::Drawer(Device &device, pcr::GpuTimes &times) : device_(device), times_(times) {
+// Where the buffers made for each scene go (vertices, CLUTs, records, placing jobs): the CPU writes them once and the
+// GPU reads them in that scene. With Resizable BAR (or one heap for all), VRAM the CPU writes into. Without it that
+// VRAM is a small heap of its own, and LinkedDeviceHostPreferDevice would give plain VRAM filled by a copy job of its
+// own a buffer (4 GPU jobs a scene): system memory the GPU reads instead (issue 293; as fast here, measured
+// 2026-12-02 with the small heap left out, and no copy jobs).
+static BufferDomain scene_buffer_domain(const Device &device) {
+    const VkPhysicalDeviceMemoryProperties &m = device.get_memory_properties();
+    VkDeviceSize largest_vram = 0;
+    for (uint32_t i = 0; i < m.memoryHeapCount; i++) {
+        if ((m.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0) {
+            largest_vram = std::max(largest_vram, m.memoryHeaps[i].size);
+        }
+    }
+    const VkMemoryPropertyFlags bar = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+    for (uint32_t i = 0; i < m.memoryTypeCount; i++) {
+        if ((m.memoryTypes[i].propertyFlags & bar) == bar && m.memoryHeaps[m.memoryTypes[i].heapIndex].size >= largest_vram) {
+            return BufferDomain::LinkedDeviceHostPreferDevice;
+        }
+    }
+    return BufferDomain::Host;
+}
+
+Drawer::Drawer(Device &device, pcr::GpuTimes &times)
+    : device_(device), times_(times), scene_domain_(scene_buffer_domain(device)) {
     // (pcr_canvas.cpp's choose_dynamic: KF4_PC_DYNAMIC as there)
     const char *v = getenv("KF4_PC_DYNAMIC");
     int want = v ? atoi(v) : 2;
     const auto &f = device_.get_device_features();
-    dynamic_ds_ = want >= 1 && f.device_api_core_version >= VK_API_VERSION_1_3;
+    dynamic_ds_ = want >= 1 && pcr::has_dynamic_depth_state(f);
     dynamic_blend_ = dynamic_ds_ && want >= 2 && f.eds3_features.extendedDynamicState3ColorBlendEnable &&
                      f.eds3_features.extendedDynamicState3ColorBlendEquation &&
                      f.eds3_features.extendedDynamicState3ColorWriteMask;
@@ -356,7 +388,7 @@ void Drawer::prepare(const Scene &scene) {
     // the CLUTs, 256 colours each, in the scene's order (Scene::cluts holds each once a run of draws)
     if (!scene.cluts.empty()) {
         BufferCreateInfo info = {};
-        info.domain = BufferDomain::LinkedDeviceHostPreferDevice;
+        info.domain = scene_domain_;
         info.size = scene.cluts.size() * sizeof(scene.cluts[0]);
         info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
         p.cluts = device_.create_buffer(info, scene.cluts.data());
@@ -367,7 +399,7 @@ void Drawer::prepare(const Scene &scene) {
     // the GIF's primitives' corners, for the draws from the records (one buffer: a run's draws from it)
     if (!scene.vertices.empty()) {
         BufferCreateInfo info = {};
-        info.domain = BufferDomain::LinkedDeviceHostPreferDevice;
+        info.domain = scene_domain_;
         info.size = scene.vertices.size() * sizeof(scene.vertices[0]);
         info.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
         p.vertices = device_.create_buffer(info, scene.vertices.data());
@@ -446,7 +478,7 @@ void Drawer::prepare(const Scene &scene) {
         return;
     }
     BufferCreateInfo info = {};
-    info.domain = BufferDomain::LinkedDeviceHostPreferDevice;
+    info.domain = scene_domain_;
     info.size = records.size() * sizeof(pcr::PrimPush);
     info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     p.records = device_.create_buffer(info, records.data());
@@ -656,6 +688,7 @@ void Drawer::record(const Scene &scene, CommandBuffer &c, const PictureDraw *pic
     if (after_pass) {
         full_barrier(c);
     }
+    slow_gpu(c);
     if (prepared_.command_map) {
         device_.unmap_host_buffer(*prepared_.commands, MEMORY_ACCESS_WRITE_BIT);
         prepared_.command_map = nullptr;
@@ -666,6 +699,37 @@ void Drawer::record(const Scene &scene, CommandBuffer &c, const PictureDraw *pic
     picture_ = nullptr;
     left_out_ = nullptr;
     substitutes_ = nullptr;
+}
+
+// (developers', KF4_DIAG_GPU_COPIES=N: a slower GPU, for testing the pictures' pacing, docs/plans/pull-pacing.md) N
+// copies of a 4096 x 4096 image after every scene and picture drawn: GPU time that grows with N (about 0.2 ms a copy
+// on an RX 9070 XT), the pictures unchanged
+void Drawer::slow_gpu(CommandBuffer &c) {
+    static const int copies = [] {
+        const char *e = getenv("KF4_DIAG_GPU_COPIES");
+        return e ? std::max(0, atoi(e)) : 0;
+    }();
+    if (copies == 0) {
+        return;
+    }
+    if (!slow_gpu_images_[0]) {
+        for (ImageHandle &image : slow_gpu_images_) {
+            ImageCreateInfo info = ImageCreateInfo::render_target(4096, 4096, VK_FORMAT_R8G8B8A8_UNORM);
+            info.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+            info.layout = ImageLayout::General;
+            info.initial_layout = VK_IMAGE_LAYOUT_GENERAL;
+            image = device_.create_image(info, nullptr);
+            if (!image) {
+                return;
+            }
+        }
+    }
+    const VkImageSubresourceLayers layers = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    for (int i = 0; i < copies; i++) {
+        const Image &src = *slow_gpu_images_[i & 1], &dst = *slow_gpu_images_[(i + 1) & 1];
+        c.copy_image(dst, src, {0, 0, 0}, {0, 0, 0}, {4096, 4096, 1}, layers, layers);
+        full_barrier(c);
+    }
 }
 
 const Image &Drawer::image(const ImageHandle &h) const {
@@ -788,19 +852,36 @@ void Drawer::prepare_placing(const Scene &scene) {
     std::vector<uint32_t> jobs;
     jobs.reserve(pending.size() * 4);
     uint32_t vertices = 0;
+    // A job of more than PLACE_SPLIT vertices is placed by several workgroups, PLACE_SPLIT each (scn_place_*.comp's
+    // workgroup is 64): one workgroup a whole run left a large mesh's (the map's) vertices to one of the GPU's cores
+    // while the others sat idle, and the dispatch waited for it (an M1's 7 cores: 10 ms a picture, 2.5 split; the same
+    // pictures). The draws read the first, which holds the run's whole span (its first vertex and place). Developers'
+    // KF4_SCN_PLACE_SPLIT=N: N each instead (0: a workgroup a run, as before).
+    static const uint32_t split = [] {
+        constexpr uint32_t PLACE_SPLIT = 64;
+        const char *v = getenv("KF4_SCN_PLACE_SPLIT");
+        return v ? uint32_t(atoi(v)) : PLACE_SPLIT;
+    }();
     for (uint32_t i = 0; i < order.size(); i++) {
         const Pending &e = pending[order[i]];
-        job_at[order[i]] = i;
+        const uint32_t index = uint32_t(jobs.size() / 4);
+        job_at[order[i]] = index;
         if (p.placings.empty() || p.placings.back().slot != e.slot || p.placings.back().arena != e.key.arena ||
             p.placings.back().records != e.key.records) {
-            p.placings.push_back({e.slot, e.key.arena, e.key.records, i, 0});
+            p.placings.push_back({e.slot, e.key.arena, e.key.records, index, 0});
         }
         p.placings.back().count++;
-        jobs.insert(jobs.end(), {e.key.instance, e.key.first, vertices, e.key.count});
+        jobs.insert(jobs.end(), {e.key.instance, e.key.first, vertices,
+                                 split && e.key.count > split ? split : e.key.count});
+        for (uint32_t o = split; split && o < e.key.count; o += split) {
+            p.placings.back().count++;
+            jobs.insert(jobs.end(), {e.key.instance, e.key.first + (e.slot == 1 ? 2 * o : o), vertices + o,
+                                     std::min(split, e.key.count - o)});
+        }
         vertices += e.key.count;
     }
     BufferCreateInfo info = {};
-    info.domain = BufferDomain::LinkedDeviceHostPreferDevice;
+    info.domain = scene_domain_;
     info.size = jobs.size() * sizeof(uint32_t);
     info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     p.jobs = device_.create_buffer(info, jobs.data());
@@ -852,7 +933,7 @@ void Drawer::record_op(const Op &op, CommandBuffer &c) {
     counts_.ops++;
     times_.begin(c, op.work);
     const VkImageSubresourceLayers layers = {
-        VkImageAspectFlags(op.depth ? depth_aspects(image(op.dst).get_format()) : VK_IMAGE_ASPECT_COLOR_BIT), 0, 0, 1};
+        VkImageAspectFlags(op.depth ? depth_aspects(image(op.dst).get_format()) : VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT)), 0, 0, 1};
     switch (op.kind) {
     case Op::Kind::clear:
         if (op.depth) {
@@ -1324,10 +1405,10 @@ bool Drawer::settles(const Pass &pass, const Material &m, uint32_t record) const
 // that top part made every later draw of the same whole Z lose to it where the GS lets the later draw win (map 063's
 // rock hole showing the sky). So their passes that write Z set the stencil's decal_won bit where they pass (zero
 // before: this clears every bit it set, and a depth surface's stencil is cleared with it), and after the run its calls
-// are drawn twice more with no colour: where the bit is set the depth reset to the farthest (the viewport's depth 0 to
-// 0) and the bit cleared; then the decal's own depth, tested GEQUAL, so that each of those pixels ends with the nearest
-// of the run's fragments' there (elsewhere it lost, and loses again). Its own depth is the GPU's interpolated one, not
-// the shader's
+// are drawn twice more with no colour: where the bit is set the depth reset (the first fragment there writes its own
+// depth, ALWAYS, and clears the bit); then the decal's own depth, tested GEQUAL, so that each of those pixels ends with
+// the nearest of the run's fragments' there (elsewhere it lost, and loses again). Its own depth is the GPU's
+// interpolated one, not the shader's
 // (PCR_F_SCN_OWN_DEPTH, the records at own_offset: pcr_common.h), so that both passes are tested before their shader,
 // which does nothing (pcr_depth_reset.frag); the viewport's depth range 0 to the largest Z's depth, so that its clamp is
 // the exact depth's. (Settled as the PC renderer does it, the own depth the shader's, map 063 took 3.53 ms of GPU a
@@ -1348,11 +1429,19 @@ void Drawer::settle_run(const Pending &r, CommandBuffer &c) {
     reset.mask = 0;
     reset.stencil = RunKey::Stencil::reset_won;
     reset.zcompare = VK_COMPARE_OP_ALWAYS;
-    reset.viewport.minDepth = reset.viewport.maxDepth = 0.0f; // (the farthest)
+    // (the first fragment's own depth, not the farthest, 0 to 0 as before: the stencil passes only it, and the own pass
+    // after brings each pixel to the nearest of the run's own depths all the same. The depth then moves a fraction of
+    // a Z, not to the far plane: map 063 0.19 ms a picture less on the Vega 7, 2026-11-22. What the reset still costs
+    // is the depth it writes farther than what is there: 1.4 ms a picture there, as the own pass's nearer writes at
+    // the same pixels cost a few tenths.)
+    reset.viewport.minDepth = 0.0f;
+    reset.viewport.maxDepth = own_depth_most_;
     set_call_state(reset, c);
     c.set_viewport(reset.viewport);
     c.set_depth_compare(VK_COMPARE_OP_ALWAYS);
-    push_record(c, r.first_record);
+    // (the reset from the own depth's records too: the same pixels and the own depth, and no plane worked out by each
+    // triangle's provoking vertex, which the run's own records would have)
+    push_record(c, r.first_record + prepared_.own_offset);
     draw_run(r, c);
     RunKey own = reset;
     own.stencil = RunKey::Stencil::off;
@@ -1508,6 +1597,13 @@ std::vector<Drawer::RunKey> Drawer::call_keys(bool first_draw) const {
 
 std::vector<DeferredPipelineCompile> Drawer::pipeline_set(std::span<const VkFormat> colour_formats,
                                                           std::span<const VkFormat> depth_formats) {
+    // (without dynamic depth state the list is about twelve times as long, 92,405 pipelines: more than an old card's
+    // driver can hold, an HD 7800's ran out of memory at about 28,700 and drew nothing after) none made before play
+    // there: each is made at its first draw
+    if (!dynamic_ds_) {
+        fprintf(stderr, "[scn] no dynamic depth state here: pipelines made at their first draws, none before play\n");
+        return {};
+    }
     // The programs record_draw draws with: the first-draw passes' (first_id_: in them, and only there), the others'
     std::vector<Vulkan::Program *> firsts, others;
     for (size_t v = 0; v < size_t(Program::count); v++) {

@@ -20,7 +20,12 @@
 #include <variant>
 #include <vector>
 
+#include "pcr_dynamic_state.h"
+#ifdef KF4_MACOS_SHADERS // (macOS: the shaders made with PCR_MOLTENVK in the build folder, docs/port/MACOS.md)
+#include "macos_shaders/pcr_shaders.h"
+#else
 #include "pcr_shaders.h"
+#endif
 #include "pcr_gpu_time.h"
 #include "pcr_hang_watch.h"
 #include "pcr_pipelines.h"
@@ -416,12 +421,14 @@ public:
         }
     }
 
-    void upload(const TransferRegisters &t, std::span<const uint8_t> bytes) {
+    // block: the known block the bytes are (known_uploads.h), or no_block
+    static constexpr uint32_t no_block = 0;
+    void upload(const TransferRegisters &t, std::span<const uint8_t> bytes, uint32_t block = no_block) {
         surface_writes_++; // (same_as_last_clear)
         ZoneScope zone(canvas_upload_zone);
         flush_batch();
         TransferRegs regs = {t.bitbltbuf, t.trxpos, t.trxreg};
-        bool taken = store_.upload(regs, bytes);
+        bool taken = block == no_block ? store_.upload(regs, bytes) : store_.upload_known(regs, bytes, block);
         write_upload_into_surfaces(t, bytes);
         uint64_t chunk = taken ? store_.last_chunk() : 0;
         std::shared_ptr<const std::vector<uint8_t>> kept_bytes;
@@ -614,6 +621,11 @@ public:
         }
         if (read_back_surface(t)) {
             counts_.read_backs_from_surfaces++;
+            return;
+        }
+        // (part drawn over: as far as the uploads go, as the scene renderer answers it; issue 245)
+        if (store_.read_back_uploads(regs, fifo_)) {
+            counts_.read_backs_from_uploads++;
             return;
         }
         counts_.unsupported_read_backs++;
@@ -935,7 +947,7 @@ private:
     }
 
     // Vulkan's dynamic state for the draws (cmake/granite_dynamic_state.cmake), as the GS has it: depth,
-    // stencil, culling and blend constants where the device has Vulkan 1.3; blending and the colour write mask too
+    // stencil, culling and blend constants where the device has Vulkan 1.3 or VK_EXT_extended_dynamic_state; blending and the colour write mask too
     // where it has VK_EXT_extended_dynamic_state3's. A batch that differs from the one before only there (native
     // 280's two blends, a DATE batch's stencil passes) then binds no pipeline of its own. KF4_PC_DYNAMIC=0: none
     // (the pipelines as before, to compare); 1: not the blending and the write mask.
@@ -947,7 +959,7 @@ private:
         int want = v ? atoi(v) : 2;
         const auto &f = device.get_device_features();
         DynamicChoice d;
-        d.ds = want >= 1 && f.device_api_core_version >= VK_API_VERSION_1_3;
+        d.ds = want >= 1 && has_dynamic_depth_state(f);
         d.blend = d.ds && want >= 2 && f.eds3_features.extendedDynamicState3ColorBlendEnable &&
                   f.eds3_features.extendedDynamicState3ColorBlendEquation &&
                   f.eds3_features.extendedDynamicState3ColorWriteMask;
@@ -3169,6 +3181,20 @@ private:
             if (!std::isfinite(lo) || !std::isfinite(hi)) {
                 return;
             }
+            // (on an axis that REPEATs, the GS reads the coordinates wrapped: a primitive whose texels lie a whole
+            // number of the texture's sizes off it, as the main menu's ailment icon at V 97-129 of 64 rows, moved by
+            // them onto it, the same texels read. Clamped where it was, its rect was the last row alone, and the
+            // cubic read that row down the whole icon)
+            float periods = std::floor((lo + hi) * 0.5f / size[a]);
+            if (bits(batch_.state.clamp, a * 2, 2) == 0 && periods != 0.0f && std::fabs(periods) < 65536.0f) {
+                float by = periods * size[a];
+                for (size_t k = 0; k < count; k++) {
+                    float &c = a ? v[k].t : v[k].s;
+                    c -= fst ? by : periods * v[k].q;
+                }
+                lo -= by;
+                hi -= by;
+            }
             // (the GS's texel coordinates have 4 bits of fraction: within a sixteenth of a whole number, on it)
             float first = std::clamp(std::floor(lo + 1.0f / 32.0f), 0.0f, size[a] - 1.0f);
             float last = std::clamp(std::ceil(hi - 1.0f / 32.0f) - 1.0f, first, size[a] - 1.0f);
@@ -3288,8 +3314,8 @@ private:
         if (bits(batch_.state.prim, 4, 1)) {
             Vertex pair[2] = {va, vb};
             texel_rect(pair, 2, fst);
-            memcpy(va.rect, pair[0].rect, sizeof(va.rect));
-            memcpy(vb.rect, pair[1].rect, sizeof(vb.rect));
+            va = pair[0]; // (its rect, and its coordinates moved onto the texture where they repeat)
+            vb = pair[1];
         }
         Vertex c = va, d = va;
         c.x = vb.x;
@@ -4095,7 +4121,7 @@ private:
         // (a surface as tall as what is drawn in it, not its scissor: the game's scissors run past small targets, onto
         // the targets below them)
         uint32_t height = uint32_t(std::clamp(std::min(b.y1, int32_t(scay1)) + 1, 1, 2048));
-        Placed placed = colour_surface(fbp, fbw, fpsm == GSN_PSMCT24 ? GSN_PSMCT32 : fpsm, height);
+        Placed placed = colour_surface(fbp, fbw, fpsm == GSN_PSMCT24 ? uint32_t(GSN_PSMCT32) : fpsm, height);
         Surface *colour = placed.surface;
         if (!colour) {
             return;
@@ -5780,6 +5806,8 @@ void Canvas::set_2d(int mode) {
 }
 void Canvas::set_font(int) {
 }
+void Canvas::set_glyphs(const GsnGlyphs &) {
+}
 void Canvas::set_sampling(int lod, uint32_t aniso) {
     impl_->set_sampling(lod, aniso);
 }
@@ -5856,6 +5884,9 @@ void Canvas::texture_written(uint64_t tex0, uint64_t texclut) {
 }
 void Canvas::upload(const TransferRegisters &transfer, std::span<const uint8_t> bytes) {
     impl_->upload(transfer, bytes);
+}
+void Canvas::upload_known(const TransferRegisters &transfer, std::span<const uint8_t> bytes, uint32_t block) {
+    impl_->upload(transfer, bytes, block);
 }
 void Canvas::local_copy(const TransferRegisters &transfer) {
     impl_->local_copy(transfer);

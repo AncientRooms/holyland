@@ -20,7 +20,7 @@
 #include <unordered_set>
 #include <vector>
 
-#include "font_sheet.h"
+#include "finer_pictures.h"
 #include "mip_chain.h"
 #include "pcr_blend.h"
 #include "pcr_gpu_time.h"
@@ -32,11 +32,15 @@
 #include "pcr_textures.h"
 #include "scn_draw.h"
 #include "scn_scene.h"
+#include "scn_texture_budget.h"
+#include "scn_vram_diag.h"
 
 extern "C" {
+double port_wall_seconds(void); // (port/include/port/platform.h: log_scene's times)
 #include "gsn.h"
 #include "gsn_vram.h"
 #include "port/render.h"
+#include "port/signs.h"
 }
 
 using namespace Vulkan;
@@ -127,6 +131,7 @@ struct GpuTexture {
     ImageHandle image;
     uint32_t levels = 1;
     uint64_t used = 0;
+    uint64_t image_bytes = 0; // (what create_image was asked for, mips included: the cache's byte accounting)
 };
 
 struct SampledTexture {
@@ -136,12 +141,14 @@ struct SampledTexture {
     ImageHandle image;
     uint32_t levels = 1;       // the game's (read as the GS reads them)
     uint32_t image_levels = 1; // the image's: the game's and below them those made on the PC (gpu_levels_for)
-    uint32_t finer = 1; // (the image this many times the texture's texels across and down: a font sheet, font_sheet.h)
-    bool sharp_font = false; // (made with the sharper font asked, where it may be a font sheet: may_be_font_sheet)
+    uint32_t finer = 1; // (the image this many times the texture's texels across and down: finer_pictures.h)
+    uint64_t finer_asked = 0; // (what was asked to be finer, where it may be a finer picture: FinerAsked::hash)
+    uint64_t sign = 0;        // (made with a mod's finer sign picture: its fingerprint; port/include/port/signs.h)
     uint64_t used = 0;
+    uint64_t image_bytes = 0;
     uint8_t alpha_lo = 0, alpha_hi = 255;
-    bool made_from(const TextureKey &k, uint64_t t, const std::array<uint32_t, 256> &c, bool sharp) const {
-        return key == k && texa == t && clut == c && sharp_font == sharp;
+    bool made_from(const TextureKey &k, uint64_t t, const std::array<uint32_t, 256> &c, uint64_t asked) const {
+        return key == k && texa == t && clut == c && finer_asked == asked;
     }
 };
 
@@ -243,6 +250,11 @@ public:
     void set_scale(uint32_t x, uint32_t y) override {
         pending_scale_ = {std::clamp(x, 1u, 8u), std::clamp(y, 1u, 8u)};
     }
+    bool scale_now() override {
+        flush_batch();
+        apply_scale();
+        return true;
+    }
     void set_sampling(int lod, uint32_t aniso) override {
         lod_mode_ = lod;
         aniso_ = std::clamp(aniso, 1u, 16u);
@@ -251,7 +263,21 @@ public:
         mode_2d_ = mode;
     }
     void set_font(int font) override {
-        sharp_font_ = font == GSN_FONT_SHARP;
+        finer_asked_.sharp_font = font == GSN_FONT_SHARP;
+    }
+    void set_glyphs(const GsnGlyphs &glyphs) override {
+        ButtonLooks looks;
+        if (glyphs.style >= GSN_GLYPHS_ORIGINAL && glyphs.style <= GSN_GLYPHS_KEYBOARD) {
+            looks.style = ButtonStyle(glyphs.style);
+        }
+        for (size_t i = 0; i < looks.keys.size(); i++) {
+            const char *key = glyphs.keys[i];
+            looks.keys[i].assign(key, strnlen(key, GSN_GLYPH_KEY_CHARS));
+        }
+        finer_asked_.buttons = std::move(looks);
+    }
+    void set_disc(std::string_view disc) override {
+        finer_asked_.disc.assign(disc);
     }
 
     // ---- The front end's events ----
@@ -482,6 +508,14 @@ public:
         write_upload_into_targets(t, bytes);
     }
 
+    void upload_known(const TransferRegisters &t, std::span<const uint8_t> bytes, uint32_t block) override {
+        flush_batch();
+        store_events_++;
+        TransferRegs regs = {t.bitbltbuf, t.trxpos, t.trxreg};
+        store_.upload_known(regs, bytes, block);
+        write_upload_into_targets(t, bytes);
+    }
+
     void local_copy(const TransferRegisters &t) override {
         flush_batch();
         store_events_++;
@@ -501,8 +535,23 @@ public:
             counts_.read_backs++;
             return;
         }
+        if (store_.read_back_uploads(regs, fifo_)) {
+            counts_.read_backs++;
+            note_partial_read_back(t);
+            return;
+        }
         counts_.unsupported_read_backs++;
         fifo_.clear();
+    }
+
+    // (the first few logged: a read-back answered as far as the uploads go, the effects' textures after a map change's
+    // picture copy over them; issue 245)
+    void note_partial_read_back(const TransferRegisters &t) {
+        if (partial_read_backs_logged_ < 4) {
+            partial_read_backs_logged_++;
+            fprintf(stderr, "[scn] a read-back of %#x (%ux%u) part drawn over: answered from its uploads\n",
+                    unsigned(t.bitbltbuf & 0x3FFF), unsigned(t.trxreg & 0xFFF), unsigned((t.trxreg >> 32) & 0xFFF));
+        }
     }
 
     void read_fifo(void *dst, uint32_t qwords) override {
@@ -527,9 +576,19 @@ public:
         store_.forget();
         colour_.clear();
         depth_.clear();
+        for (const auto &kv : textures_) {
+            texture_gone(vram_diag::Site::gpu_texture, kv.second.image_bytes);
+        }
+        for (const auto &kv : sampled_) {
+            texture_gone(vram_diag::Site::sampled_texture, kv.second.image_bytes);
+        }
+        for (const auto &kv : target_copies_) {
+            vram_diag::released(vram_diag::Site::target_copy, kv.second.image_bytes);
+        }
         textures_.clear();
         sampled_.clear();
         target_copies_.clear();
+        texture_bytes_ = ByteTracker{};
         clut_serial_++;
         store_events_++;
         last_native_ = {};
@@ -795,6 +854,7 @@ public:
         frame_++;
         evict_textures();
         let_go_of_idle_depth();
+        vram_diag::tick();
     }
 
     // ---- (slice 5) The packets taken ahead of the pictures between (docs/plans/scene-slice5-results.md) ----
@@ -1434,7 +1494,12 @@ public:
         info.usage |= stand_in_usage;
         info.initial_layout = VK_IMAGE_LAYOUT_GENERAL;
         counts_.stand_ins_made++;
-        return device_.create_image(info, nullptr);
+        ImageHandle made = device_.create_image(info, nullptr);
+        if (made) {
+            vram_diag::created(vram_diag::Site::stand_in,
+                               vram_diag::approx_bytes(info.width, info.height, info.levels, 4));
+        }
+        return made;
     }
     void stand_in_back(ImageHandle image) {
         if (image) {
@@ -1458,7 +1523,7 @@ public:
                      VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT | VK_ACCESS_2_MEMORY_READ_BIT);
         const VkImageSubresourceLayers layers = {
             VkImageAspectFlags(is_depth_format(live->get_format()) ? depth_aspects(live->get_format())
-                                                                   : VK_IMAGE_ASPECT_COLOR_BIT),
+                                                                   : VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT)),
             0, 0, 1};
         cmd->copy_image(*copy, *live, {0, 0, 0}, {0, 0, 0}, {live->get_width(), live->get_height(), 1}, layers, layers);
         cmd->barrier(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT | VK_ACCESS_2_MEMORY_READ_BIT,
@@ -1703,6 +1768,10 @@ public:
                 info.usage |= stand_in_usage; // (started by a clear or a copy, copied from to the picture)
                 info.initial_layout = VK_IMAGE_LAYOUT_GENERAL;
                 si.image = device_.create_image(info, nullptr);
+                if (si.image) {
+                    vram_diag::created(vram_diag::Site::stand_in,
+                                       vram_diag::approx_bytes(info.width, info.height, info.levels, 4));
+                }
                 counts_.stand_ins_made++;
             }
             if (!si.image) {
@@ -1763,7 +1832,7 @@ public:
             const Image &live = *key;
             const Image &to = *si.image;
             const VkImageSubresourceLayers layers = {
-                VkImageAspectFlags(si.depth ? depth_aspects(live.get_format()) : VK_IMAGE_ASPECT_COLOR_BIT), 0, 0, 1};
+                VkImageAspectFlags(si.depth ? depth_aspects(live.get_format()) : VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT)), 0, 0, 1};
             switch (si.start) {
             case StandIn::Start::as_is:
                 break;
@@ -1957,11 +2026,12 @@ public:
                 (unsigned long long)d.table_max, per(d.cluts), (unsigned long long)d.own_sampler);
         fprintf(stderr,
                 "[stats] scene renderer draw calls: %llu (%.1f a scene: the GIF's %.1f, 0x000 %.1f, 0x280 %.1f, 0x700 "
-                "%.1f, the ripple %.1f), %llu of them indirect (%.1f a scene) with %llu commands (%.1f a scene)\n",
+                "%.1f, the ripple %.1f), %llu of them indirect (%.1f a scene) with %llu commands (%.1f a scene); %llu "
+                "runs of decals settled (%.1f a scene)\n",
                 (unsigned long long)d.draw_calls, per(d.draw_calls), per(d.draw_calls_by[0]), per(d.draw_calls_by[1]),
                 per(d.draw_calls_by[2]), per(d.draw_calls_by[3]), per(d.draw_calls_by[4]),
                 (unsigned long long)d.indirect_calls, per(d.indirect_calls), (unsigned long long)d.indirect_draws,
-                per(d.indirect_draws));
+                per(d.indirect_draws), (unsigned long long)d.settled_runs, per(d.settled_runs));
         fprintf(stderr,
                 "[stats] scene renderer vertices placed once (0x000, 0x280): %llu jobs (%.1f a scene, %llu draws sharing "
                 "one before them), %llu vertices (%.1f a scene), %llu dispatches\n",
@@ -1978,7 +2048,7 @@ public:
         fprintf(stderr,
                 "[stats] scene renderer targets and textures: %llu targets made, %llu grown, %llu filled from uploads, "
                 "%llu uploads written into them, %llu copies between them, %llu depth aliases cleared; textures %llu "
-                "decoded, %llu sampled (%llu font sheets made finer, %llu at the GPU's own level), %llu from targets "
+                "decoded, %llu sampled (%llu fonts, word pictures and buttons made finer, %llu at the GPU's own level), %llu from targets "
                 "(%llu into a kept image), "
                 "%llu missing, %llu reused; "
                 "%llu shader blends, %llu read-backs; "
@@ -1988,7 +2058,7 @@ public:
                 (unsigned long long)counts_.filled_from_uploads, (unsigned long long)counts_.uploads_into_targets,
                 (unsigned long long)counts_.copies_between_targets, (unsigned long long)counts_.depth_aliases_cleared,
                 (unsigned long long)counts_.textures_uploaded, (unsigned long long)counts_.textures_sampled,
-                (unsigned long long)counts_.font_sheets, (unsigned long long)counts_.textures_gpu_levels,
+                (unsigned long long)counts_.finer_pictures, (unsigned long long)counts_.textures_gpu_levels,
                 (unsigned long long)counts_.textures_from_targets,
                 (unsigned long long)counts_.target_copies_reused,
                 (unsigned long long)counts_.textures_missing,
@@ -1997,6 +2067,11 @@ public:
                 (unsigned long long)counts_.unsupported_blends, (unsigned long long)counts_.unsupported_texture_on_target,
                 (unsigned long long)counts_.unsupported_copies, (unsigned long long)counts_.unsupported_uploads,
                 (unsigned long long)counts_.unsupported_read_backs, (unsigned long long)counts_.uploads_again_passed);
+        fprintf(stderr,
+                "[stats] scene renderer kept textures: %.1f MiB at most (%.1f MiB now, cap %llu MiB), %llu let go of "
+                "for size\n",
+                double(counts_.texture_bytes_peak) / double(1 << 20), double(texture_bytes_.live) / double(1 << 20),
+                (unsigned long long)(texture_cap_ >> 20), (unsigned long long)counts_.textures_let_go_for_size);
         fprintf(stderr,
                 "[stats] scene renderer layers: clears %llu held back: %llu load ops, %llu in a pass, %llu alone, %llu "
                 "dead; %llu alpha resets folded into the frame's clear; layers %llu kept: %llu drawn into the target, "
@@ -2011,9 +2086,10 @@ public:
                 (unsigned long long)counts_.fills_kept, (unsigned long long)counts_.fills_composed);
         TextureStoreCounts t = store_.counts();
         fprintf(stderr,
-                "[stats] scene renderer texture store: %llu uploads (%llu bytes), %llu resolves (%llu kept answers), %llu "
-                "decodes, %llu CLUT loads\n",
-                (unsigned long long)t.uploads, (unsigned long long)t.upload_bytes, (unsigned long long)t.resolves,
+                "[stats] scene renderer texture store: %llu uploads (%llu bytes; %llu known, %llu of them made again), "
+                "%llu resolves (%llu kept answers), %llu decodes, %llu CLUT loads\n",
+                (unsigned long long)t.uploads, (unsigned long long)t.upload_bytes, (unsigned long long)t.uploads_known,
+                (unsigned long long)t.uploads_known_again, (unsigned long long)t.resolves,
                 (unsigned long long)t.resolves_kept, (unsigned long long)t.decodes, (unsigned long long)t.clut_loads);
     }
 
@@ -2075,6 +2151,7 @@ private:
             device_.flush_frame();
         }
         counts_.scenes++;
+        log_scene();
         if (keeping_stretches() || hold) {
             // (the stretch: the scenes closed since the last vblank, a frame's when frame_interp.c takes it)
             auto closed = std::make_shared<Scene>(std::move(scene_));
@@ -2091,6 +2168,37 @@ private:
             scene_.clear();
         }
         clut_at_ = no_clut;
+    }
+
+    // (developers', KF4_SCN_SCENE_LOG=FILE) A line a scene closed: its wall time (port_wall_seconds, as the budget's log,
+    // KF4_SCN_BUDGET_LOG, times its GPU work), its vblank, passes, draws and ops, and what the scene did since the last:
+    // primitives, draw calls, placed vertices, textures decoded, uploads into targets, the texture store's uploads (and
+    // bytes), decodes and CLUT loads. To find what a scene that costs the GPU more than its neighbours has more of.
+    void log_scene() {
+        static FILE *log = [] {
+            const char *path = getenv("KF4_SCN_SCENE_LOG");
+            FILE *f = path && *path ? fopen(path, "w") : nullptr;
+            if (f) {
+                fprintf(f, "# wall vblank passes draws ops primitives draw_calls placed_vertices textures_decoded "
+                           "uploads_into_targets store_uploads store_upload_bytes store_decodes clut_loads\n");
+            }
+            return f;
+        }();
+        if (!log) {
+            return;
+        }
+        const Drawer::Counts &d = drawer_.counts();
+        const TextureStoreCounts t = store_.counts();
+        const uint64_t now[9] = {counts_.primitives, d.draw_calls, d.placed_vertices, counts_.textures_uploaded,
+                                 counts_.uploads_into_targets, t.uploads, t.upload_bytes, t.decodes, t.clut_loads};
+        static uint64_t last[9] = {};
+        fprintf(log, "%.6f %llu %zu %zu %zu", port_wall_seconds(), (unsigned long long)vblank_, scene_.passes.size(),
+                scene_.draws.size(), scene_.ops.size());
+        for (int i = 0; i < 9; i++) {
+            fprintf(log, " %llu", (unsigned long long)(now[i] - last[i]));
+            last[i] = now[i];
+        }
+        fputc('\n', log);
     }
 
     // (developers', KF4_SCN_DUMP_AT=VBLANK) The scene closed at or after VBLANK, and the two after it, step by step on
@@ -2539,7 +2647,7 @@ private:
             d.scissor = p.rect;
             d.clear_rect = {p.rect, 0, 1};
             VkClearAttachment &a = d.clear_att[0];
-            a.aspectMask = p.depth ? depth_aspects(depth->get_format()) : VK_IMAGE_ASPECT_COLOR_BIT;
+            a.aspectMask = p.depth ? depth_aspects(depth->get_format()) : VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT);
             a.colorAttachment = 0;
             a.clearValue = p.value;
             d.clear_count = 1;
@@ -2760,8 +2868,8 @@ private:
     // `inside` (its own rectangle, which nothing changes while it is kept: what is drawn there draws it first), and no
     // texel past what the texture's copy would hold or wrapped. Each sprite's pixels as Vulkan covers them (their
     // middles, the corners half a GS pixel moved: gs_to_clip), each read nearest at UV there (linear across the
-    // sprite: the GPU's interpolation off by a little, then rounded to 1/256 as pcr_prim.h's texture_uv does), at the
-    // surface's scale.
+    // sprite: the GPU's interpolation off by a little, then rounded to 1/256 of the surface's pixel as pcr_prim.h's
+    // read_surface does), at the surface's scale.
     bool reads_inside(const Batch &b, const Placed &placed, const VkRect2D &inside) const {
         const DrawState &s = b.state;
         if (bits(s.clamp, 0, 2) >= 2 || bits(s.clamp, 2, 2) >= 2 || b.vertices.size() % 6 != 0 ||
@@ -2779,7 +2887,6 @@ private:
                                   int64_t((bits(s.scissor, 32, 11) + placed.y) * scale_[1])};
         const int64_t sc_hi[2] = {int64_t((bits(s.scissor, 16, 11) + 1 + placed.x) * scale_[0]) - 1,
                                   int64_t((bits(s.scissor, 48, 11) + 1 + placed.y) * scale_[1]) - 1};
-        const double slack = 1.0 / 1024.0;
         for (size_t i = 0; i < b.vertices.size(); i += 6) {
             const Vertex &a = b.vertices[i], &c = b.vertices[i + 4]; // (add_primitive's sprite: va, c, d, c, vb, d)
             if (a.q != 1.0f || c.q != 1.0f) {
@@ -2801,10 +2908,12 @@ private:
                     double x = double(px) / scale[k] - place[k];
                     return t0[k] + (x - p0[k]) * (t1[k] - t0[k]) / (p1[k] - p0[k]);
                 };
-                // (the GPU's interpolation a little either side, then rounded to 1/256 as the shader does)
+                // (the GPU's interpolation a little either side, a quarter of the rounding's step, then rounded to
+                // 1/256 of the surface's pixel as the shader does)
                 double ua = at(first[k]), ub = at(last[k]);
-                read_lo[k] = std::round((std::min(ua, ub) - slack) * 256.0) / 256.0;
-                read_hi[k] = std::round((std::max(ua, ub) + slack) * 256.0) / 256.0;
+                const double steps = 256.0 * scale[k], slack = 0.25 / steps;
+                read_lo[k] = std::round((std::min(ua, ub) - slack) * steps) / steps;
+                read_hi[k] = std::round((std::max(ua, ub) + slack) * steps) / steps;
             }
             if (empty) {
                 continue;
@@ -2813,8 +2922,10 @@ private:
                 if (read_lo[k] < 0.0 || read_hi[k] >= size[k]) {
                     return false;
                 }
-                int64_t h0 = int64_t(std::floor(read_lo[k] * scale[k])) + int64_t(place[k] * scale[k]);
-                int64_t h1 = int64_t(std::floor(read_hi[k] * scale[k])) + int64_t(place[k] * scale[k]);
+                int64_t h0 = int64_t(std::floor(std::round(read_lo[k] * scale[k] * 256.0) / 256.0)) +
+                             int64_t(place[k] * scale[k]);
+                int64_t h1 = int64_t(std::floor(std::round(read_hi[k] * scale[k] * 256.0) / 256.0)) +
+                             int64_t(place[k] * scale[k]);
                 if (h0 < lo_px[k] || h1 >= hi_px[k]) {
                     return false;
                 }
@@ -3110,6 +3221,8 @@ private:
             if (!history_.image) {
                 return nullptr;
             }
+            vram_diag::created(vram_diag::Site::history,
+                               vram_diag::approx_bytes(info.width, info.height, info.levels, 4));
         }
         history_.layer = l.serial;
         // (the frame's own pixels, its clears held back drawn: not the layer, which is drawn into the history)
@@ -3325,8 +3438,12 @@ private:
                             : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
         info.layout = ImageLayout::General;
         info.initial_layout = VK_IMAGE_LAYOUT_GENERAL;
-        ImageHandle image = device_.create_image(info, nullptr);
-        if (!image) {
+        ImageHandle image = make_image(info, nullptr);
+        if (image) {
+            vram_diag::created(vram_diag::Site::target,
+                               vram_diag::approx_bytes(info.width, info.height, info.levels,
+                                                       info.format == VK_FORMAT_D16_UNORM ? 2 : 4));
+        } else {
             fprintf(stderr, "[scn] no image for a %ux%u target\n", width, height);
         }
         return image;
@@ -3540,6 +3657,8 @@ private:
         if (!staged) {
             return;
         }
+        vram_diag::created(vram_diag::Site::staged_upload,
+                           vram_diag::approx_bytes(info.width, info.height, info.levels, 4));
         int32_t dx = int32_t(x * scale_[0]), dy = int32_t(y * scale_[1]);
         int32_t dw = int32_t(std::min(w, s.width() - std::min(x, s.width())) * scale_[0]);
         int32_t dh = int32_t(std::min(h, s.height - std::min(y, s.height)) * scale_[1]);
@@ -3652,6 +3771,8 @@ private:
         if (!one || !buffer) {
             return false;
         }
+        vram_diag::created(vram_diag::Site::readback,
+                           vram_diag::approx_bytes(info.width, info.height, info.levels, 4));
         CommandBufferHandle c = device_.request_command_buffer();
         times_.begin(*c, GpuWork::copy);
         c->barrier(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
@@ -3812,9 +3933,14 @@ private:
                 b.image = t->image;
                 b.src = SRC_SAMPLED;
                 b.levels = t->levels;
-                if (gpu_levels_for(s, *t)) {
+                if (t->finer > 1) {
+                    // (a font sheet or word picture made finer: its letters read by their footprint on the screen,
+                    // anti-aliased at every scale, whatever filter the game asked; pcr_prim.h's sampled_footprint)
                     b.sampler = &gpu_levels_sampler(s.clamp, t->image_levels);
-                    b.sampling = sampling_bits(aniso_) | tex1_gpu_levels;
+                    b.sampling = gpu_levels_bits(1, t->finer);
+                } else if (gpu_levels_for(s, *t)) {
+                    b.sampler = &gpu_levels_sampler(s.clamp, t->image_levels);
+                    b.sampling = gpu_levels_bits(aniso_, 1);
                     counts_.textures_gpu_levels++;
                 } else {
                     uint32_t aniso = anisotropy_for(s.tex1, t->levels);
@@ -3874,14 +4000,20 @@ private:
             data[l].row_length = d.level_width(l);
             data[l].image_height = d.level_height(l);
         }
-        ImageHandle image = device_.create_image(info, data.data());
+        ImageHandle image = make_image(info, data.data());
         if (!image) {
             return nullptr;
         }
+        uint64_t bytes = vram_diag::approx_bytes(info.width, info.height, info.levels, index ? 1 : 4);
+        texture_added(vram_diag::Site::gpu_texture, bytes);
         counts_.textures_uploaded++;
         GpuTexture &t = textures_[h];
+        if (t.image) { // (a hash collision with a different key replaced the old image)
+            texture_gone(vram_diag::Site::gpu_texture, t.image_bytes);
+        }
         t.key = a.key;
         t.image = image;
+        t.image_bytes = bytes;
         t.levels = d.levels;
         t.used = frame_;
         return &t;
@@ -3901,9 +4033,25 @@ private:
         return across && down;
     }
 
-    // Whether a texture has a font sheet's shape (is_font_sheet's cheap part: a draw's lookup asks it)
-    static bool may_be_font_sheet(const DecodedTexture &d) {
-        return d.kind == TexelKind::Index8 && d.width_px == 512 && d.height_px == 512 && d.levels == 1;
+    // A sign picture's finer one from a mod (port/include/port/signs.h): a 512 x 256 palette texture of one level, known
+    // by its indices' fingerprint (worked out once a texture key); 0 with none
+    uint64_t sign_fingerprint(const TextureKey &key, const DecodedTexture &d, const uint32_t **rgba, uint32_t *scale) {
+        if (d.kind != TexelKind::Index8 || d.width_px != 512 || d.height_px != 256 || d.levels != 1 ||
+            d.indices.size() < size_t(512) * 256) {
+            return 0;
+        }
+        auto found = sign_fingerprints_.find(key.hash());
+        uint64_t f;
+        if (found != sign_fingerprints_.end()) {
+            f = found->second;
+        } else {
+            if (sign_fingerprints_.size() > 256) {
+                sign_fingerprints_.clear();
+            }
+            f = port_sign_fingerprint(d.indices.data(), size_t(512) * 256);
+            sign_fingerprints_[key.hash()] = f;
+        }
+        return port_sign_finer(f, rgba, scale) ? f : 0;
     }
 
     // A texture as the GPU's sampler reads it: decoded once, the CLUT's colours and TEXA in it, kept by all it was made
@@ -3916,28 +4064,39 @@ private:
         if (d.kind == TexelKind::Index8) {
             clut = store_.clut_colours(s.tex0, s.texa);
         }
-        // (the font asked is part of what a texture that may be a font sheet is made from: the setting changed, it is made
-        // again)
-        bool sharp = sharp_font_ && may_be_font_sheet(d);
-        uint64_t h = a.key.hash() ^ (texa * 0x9E3779B97F4A7C15ull) ^ (sharp ? 0x5BD1E995ull : 0);
+        // (the font and buttons asked are part of what a texture that may be a font sheet, a word picture or a picture
+        // with buttons is made from: a setting changed, it is made again)
+        bool finer_asked = may_be_finer(d, finer_asked_);
+        uint64_t asked = finer_asked ? finer_asked_.hash() : 0;
+        // (a sign with a finer picture in a mod: that picture in the texture's place, port/include/port/signs.h)
+        const uint32_t *sign_rgba = nullptr;
+        uint32_t sign_scale = 1;
+        uint64_t sign = sign_fingerprint(a.key, d, &sign_rgba, &sign_scale);
+        uint64_t h = a.key.hash() ^ (texa * 0x9E3779B97F4A7C15ull) ^ asked ^ sign;
         for (uint32_t c : clut.rgba) {
             h = (h ^ c) * 0x100000001B3ull;
         }
         auto found = sampled_.find(h);
-        if (found != sampled_.end() && found->second.made_from(a.key, texa, clut.rgba, sharp)) {
+        if (found != sampled_.end() && found->second.made_from(a.key, texa, clut.rgba, asked) &&
+            found->second.sign == sign) {
             found->second.used = frame_;
             return &found->second;
         }
         std::vector<uint32_t> colours = colour_texels(d, psm, clut, texa);
-        // (the game's fonts: the sheet four times as fine, its English letters drawn again; font_sheet.h)
+        // (the game's fonts, word pictures and buttons: four times as fine, their English letters and buttons drawn
+        // again as asked; finer_pictures.h)
         uint32_t finer = 1;
-        if (sharp) {
-            std::vector<uint32_t> sharp = sharper_font_sheet(d, colours, clut.rgba);
-            if (!sharp.empty()) {
-                colours = std::move(sharp);
-                finer = font_sheet_scale;
-                counts_.font_sheets++;
+        if (finer_asked) {
+            FinerPicture made = finer_picture(d, colours, clut.rgba, finer_asked_);
+            if (!made.colours.empty()) {
+                colours = std::move(made.colours);
+                finer = made.scale;
+                counts_.finer_pictures++;
             }
+        }
+        if (sign != 0 && finer == 1) {
+            colours.assign(sign_rgba, sign_rgba + size_t(512) * sign_scale * 256 * sign_scale);
+            finer = sign_scale;
         }
         // (below the game's levels, the rest down to 1 x 1 made here, for the GPU's own level: gpu_levels_for)
         std::vector<ImageInitialData> data(d.levels);
@@ -3961,20 +4120,27 @@ private:
             ImageCreateInfo::immutable_2d_image(d.width_px * finer, d.height_px * finer, VK_FORMAT_R8G8B8A8_UNORM);
         info.levels = uint32_t(data.size());
         info.misc = 0;
-        ImageHandle image = device_.create_image(info, data.data());
+        ImageHandle image = make_image(info, data.data());
         if (!image) {
             return nullptr;
         }
+        uint64_t bytes = vram_diag::approx_bytes(info.width, info.height, info.levels, 4);
+        texture_added(vram_diag::Site::sampled_texture, bytes);
         counts_.textures_uploaded++;
         SampledTexture &t = sampled_[h];
+        if (t.image) { // (a hash collision with a different key replaced the old image)
+            texture_gone(vram_diag::Site::sampled_texture, t.image_bytes);
+        }
         t.key = a.key;
         t.texa = texa;
         t.clut = clut.rgba;
         t.image = image;
+        t.image_bytes = bytes;
         t.levels = d.levels;
         t.image_levels = uint32_t(data.size());
         t.finer = finer;
-        t.sharp_font = sharp;
+        t.finer_asked = asked;
+        t.sign = sign;
         t.used = frame_;
         t.alpha_lo = 255;
         t.alpha_hi = 0;
@@ -4027,6 +4193,17 @@ private:
     uint32_t anisotropy_for(uint64_t tex1, uint32_t levels) const {
         uint32_t mmag = bits(tex1, 5, 1), mmin = bits(tex1, 6, 3);
         return aniso_ > 1 && levels > 1 && mmag == 1 && (mmin == 4 || mmin == 5) ? aniso_ : 1;
+    }
+
+    // TEX1's PC bits for a texture read at the GPU's own level (PCR_TEX1_GPU_LEVELS): the anisotropy, and in the bias's
+    // place log2 of the image's texels across one of the texture's (`finer`: a finer picture's scale, else 1)
+    static uint32_t gpu_levels_bits(uint32_t aniso, uint32_t finer) {
+        uint32_t a = 0;
+        while (a < 4 && (2u << a) <= aniso) {
+            a++;
+        }
+        uint32_t fine256 = uint32_t(std::lround(std::log2(float(finer)) * 256.0f));
+        return a << 10 | tex1_gpu_levels | fine256 << 16;
     }
 
     uint32_t sampling_bits(uint32_t aniso) const {
@@ -4118,6 +4295,8 @@ private:
                 target_copies_.erase(key);
                 return b;
             }
+            kept.image_bytes = vram_diag::approx_bytes(info.width, info.height, info.levels, 4);
+            vram_diag::created(vram_diag::Site::target_copy, kept.image_bytes);
             clear_first = w < cols || h < rows;
         } else {
             clear_first = kept.w > pw || kept.h > ph;
@@ -4176,19 +4355,154 @@ private:
     struct TargetCopy {
         ImageHandle image;
         uint32_t w = 0, h = 0; // (pixels: what copies wrote into it since it was cleared)
+        uint64_t image_bytes = 0;
     };
     std::unordered_map<uint64_t, TargetCopy> target_copies_;
+
+    void texture_added(vram_diag::Site site, uint64_t bytes) {
+        vram_diag::created(site, bytes);
+        texture_bytes_.add(bytes);
+    }
+
+    void texture_gone(vram_diag::Site site, uint64_t bytes) {
+        vram_diag::released(site, bytes);
+        texture_bytes_.remove(bytes);
+    }
+
+    // The byte cap is shared by both decoded-texture caches. Ask Granite once for the device-local heap's real
+    // budget (VK_EXT_memory_budget, with its heap-size fallback); KF4_SCN_TEXTURE_CAP_MIB sets its own, 0 no cap.
+    uint64_t texture_cap() {
+        if (!texture_cap_set_) {
+            texture_cap_set_ = true;
+            HeapBudget budgets[VK_MAX_MEMORY_HEAPS]{};
+            device_.get_memory_budget(budgets);
+            const VkPhysicalDeviceMemoryProperties &props = device_.get_memory_properties();
+            uint64_t largest = 0, budget_bytes = 0;
+            for (uint32_t i = 0; i < props.memoryHeapCount; i++) {
+                if ((props.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0 &&
+                    props.memoryHeaps[i].size > largest) {
+                    largest = props.memoryHeaps[i].size;
+                }
+            }
+            for (uint32_t i = 0; i < props.memoryHeapCount; i++) {
+                if ((props.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0 &&
+                    props.memoryHeaps[i].size == largest) {
+                    budget_bytes = budgets[i].budget_size;
+                    if (budget_bytes == 0 && budgets[i].max_size != 0) {
+                        budget_bytes = budgets[i].max_size - budgets[i].max_size / 4;
+                    }
+                    break;
+                }
+            }
+            texture_cap_ = texture_cap_bytes(budget_bytes, texture_cap_override(getenv("KF4_SCN_TEXTURE_CAP_MIB")));
+            fprintf(stderr, "[scn] kept textures held to %llu MiB (a device-local budget of %llu MiB)\n",
+                    (unsigned long long)(texture_cap_ >> 20), (unsigned long long)(budget_bytes >> 20));
+        }
+        return texture_cap_;
+    }
+
+    // An image made, or when the GPU has no memory for it, made again once the textures no draw of this vblank uses
+    // are let go. Without it a GPU memory filled over a long play (the textures are kept by count, not size) drew
+    // every picture black, a target not made, while the game and its sound went on.
+    ImageHandle make_image(const ImageCreateInfo &info, const ImageInitialData *data) {
+        ImageHandle image = device_.create_image(info, data);
+        if (image) {
+            return image;
+        }
+        size_t freed = free_unused_textures();
+        static std::atomic<int> logged{0};
+        if (logged.fetch_add(1) < 4) {
+            fprintf(stderr, "[scn] no GPU memory for a %ux%u image: %zu textures not used now let go, made again\n",
+                    info.width, info.height, freed);
+        }
+        return freed ? device_.create_image(info, data) : image;
+    }
+
+    // The textures no draw of this vblank uses let go (Granite frees them once the GPU is past them): how many
+    size_t free_unused_textures() {
+        size_t freed = 0;
+        for (auto it = textures_.begin(); it != textures_.end();) {
+            if (it->second.used == frame_) {
+                it = std::next(it);
+                continue;
+            }
+            texture_gone(vram_diag::Site::gpu_texture, it->second.image_bytes);
+            it = textures_.erase(it);
+            freed++;
+        }
+        for (auto it = sampled_.begin(); it != sampled_.end();) {
+            if (it->second.used == frame_) {
+                it = std::next(it);
+                continue;
+            }
+            texture_gone(vram_diag::Site::sampled_texture, it->second.image_bytes);
+            it = sampled_.erase(it);
+            freed++;
+        }
+        return freed;
+    }
 
     void evict_textures() {
         if (textures_.size() >= 4096) {
             for (auto it = textures_.begin(); it != textures_.end();) {
-                it = frame_ - it->second.used > 120 ? textures_.erase(it) : std::next(it);
+                if (frame_ - it->second.used > 120) {
+                    texture_gone(vram_diag::Site::gpu_texture, it->second.image_bytes);
+                    it = textures_.erase(it);
+                } else {
+                    it = std::next(it);
+                }
             }
         }
         if (sampled_.size() >= 4096) {
             for (auto it = sampled_.begin(); it != sampled_.end();) {
-                it = frame_ - it->second.used > 120 ? sampled_.erase(it) : std::next(it);
+                if (frame_ - it->second.used > 120) {
+                    texture_gone(vram_diag::Site::sampled_texture, it->second.image_bytes);
+                    it = sampled_.erase(it);
+                } else {
+                    it = std::next(it);
+                }
             }
+        }
+        counts_.texture_bytes_peak = std::max(counts_.texture_bytes_peak, texture_bytes_.live);
+        // The count/age rule above cannot fire before thousands of huge movie-frame images have been made (issues
+        // 258, 259: each of the opening movie's pictures is a texture of its own, used once). Over the byte cap the
+        // least recently used go, down to three quarters of it so the walk is not made again at the next vblank;
+        // never one drawn in this vblank or the last, which the pictures between may still look up, so the textures
+        // in use are not let go and uploaded again each vblank when they alone pass the cap.
+        const uint64_t cap = texture_cap();
+        if (!texture_bytes_.over(cap)) {
+            return;
+        }
+        struct Old {
+            uint64_t used, hash;
+            bool sampled;
+        };
+        std::vector<Old> olds;
+        for (const auto &[h, t] : textures_) {
+            if (frame_ - t.used > 1) {
+                olds.push_back({t.used, h, false});
+            }
+        }
+        for (const auto &[h, t] : sampled_) {
+            if (frame_ - t.used > 1) {
+                olds.push_back({t.used, h, true});
+            }
+        }
+        std::sort(olds.begin(), olds.end(), [](const Old &x, const Old &y) { return x.used < y.used; });
+        for (const Old &o : olds) {
+            if (!texture_bytes_.over(cap / 4 * 3)) {
+                break;
+            }
+            if (o.sampled) {
+                auto it = sampled_.find(o.hash);
+                texture_gone(vram_diag::Site::sampled_texture, it->second.image_bytes);
+                sampled_.erase(it);
+            } else {
+                auto it = textures_.find(o.hash);
+                texture_gone(vram_diag::Site::gpu_texture, it->second.image_bytes);
+                textures_.erase(it);
+            }
+            counts_.textures_let_go_for_size++;
         }
     }
 
@@ -4310,6 +4624,20 @@ private:
             if (!std::isfinite(lo) || !std::isfinite(hi)) {
                 return;
             }
+            // (on an axis that REPEATs, the GS reads the coordinates wrapped: a primitive whose texels lie a whole
+            // number of the texture's sizes off it, as the main menu's ailment icon at V 97-129 of 64 rows, moved by
+            // them onto it, the same texels read. Clamped where it was, its rect was the last row alone, and the
+            // cubic read that row down the whole icon)
+            float periods = std::floor((lo + hi) * 0.5f / size[a]);
+            if (bits(batch_.state.clamp, a * 2, 2) == 0 && periods != 0.0f && std::fabs(periods) < 65536.0f) {
+                float by = periods * size[a];
+                for (size_t k = 0; k < count; k++) {
+                    float &c = a ? v[k].t : v[k].s;
+                    c -= fst ? by : periods * v[k].q;
+                }
+                lo -= by;
+                hi -= by;
+            }
             float first = std::clamp(std::floor(lo + 1.0f / 32.0f), 0.0f, size[a] - 1.0f);
             float last = std::clamp(std::ceil(hi - 1.0f / 32.0f) - 1.0f, first, size[a] - 1.0f);
             rect[a] = uint32_t(first) | uint32_t(last) << 16;
@@ -4430,8 +4758,8 @@ private:
         if (bits(batch_.state.prim, 4, 1)) {
             Vertex pair[2] = {va, vb};
             texel_rect(pair, 2, fst);
-            memcpy(va.rect, pair[0].rect, sizeof(va.rect));
-            memcpy(vb.rect, pair[1].rect, sizeof(vb.rect));
+            va = pair[0]; // (its rect, and its coordinates moved onto the texture where they repeat)
+            vb = pair[1];
         }
         Vertex c = va, d = va;
         c.x = vb.x;
@@ -4605,6 +4933,9 @@ private:
         if (!copy) {
             return copy;
         }
+        vram_diag::created(vram_diag::Site::rect_copy,
+                           vram_diag::approx_bytes(info.width, info.height, info.levels,
+                                                   info.format == VK_FORMAT_D16_UNORM ? 2 : 4));
         op_copy(copy, {0, 0, 0}, s.image, {rect.offset.x, rect.offset.y, 0}, {rect.extent.width, rect.extent.height, 1},
                 false, work);
         return copy;
@@ -4677,13 +5008,11 @@ private:
         int32_t y0 = std::max(box.y0, int32_t(scay0)), y1 = std::min(box.y1, int32_t(scay1));
         if (x1 >= x0 && y1 >= y0) {
             VramRect drawn = {fbp * 32, fbw, fpsm, uint32_t(x0), uint32_t(y0), uint32_t(x1 - x0 + 1), uint32_t(y1 - y0 + 1)};
-            store_.drawn(drawn);
-            std::bitset<512> pages = pages_of(drawn);
+            std::bitset<512> pages = store_.drawn(drawn);
             if (wrote_z) {
                 VramRect z = {bits(s.zbuf, 0, 9) * 32, fbw, z_psm(s.zbuf), uint32_t(x0), uint32_t(y0),
                               uint32_t(x1 - x0 + 1), uint32_t(y1 - y0 + 1)};
-                store_.drawn(z);
-                pages |= pages_of(z);
+                pages |= store_.drawn(z);
             }
             // (the last native batch's texture kept only while nothing is drawn over its pages)
             if (last_native_.valid && (pages & last_native_.pages).any()) {
@@ -4821,7 +5150,7 @@ private:
         if (!shadow_candidate) {
             end_shadow_run();
         }
-        Placed placed = colour_target(fbp, fbw, fpsm == GSN_PSMCT24 ? GSN_PSMCT32 : fpsm, height);
+        Placed placed = colour_target(fbp, fbw, fpsm == GSN_PSMCT24 ? uint32_t(GSN_PSMCT32) : fpsm, height);
         Target *colour = placed.target;
         if (!colour) {
             return;
@@ -5227,6 +5556,10 @@ private:
             info.layout = ImageLayout::General;
             info.initial_layout = VK_IMAGE_LAYOUT_GENERAL;
             first_image_ = device_.create_image(info, nullptr);
+            if (first_image_) {
+                vram_diag::created(vram_diag::Site::first_pass,
+                                   vram_diag::approx_bytes(info.width, info.height, info.levels, 4));
+            }
             first_generation_ = first_generations;
             run_.cleared = false;
         }
@@ -5395,6 +5728,11 @@ private:
     std::vector<std::unique_ptr<Target>> colour_, depth_;
     std::unordered_map<uint64_t, GpuTexture> textures_;
     std::unordered_map<uint64_t, SampledTexture> sampled_;
+    // VRAM held by the two decoded-texture image caches, and the byte cap they share (0: never evict by bytes).
+    ByteTracker texture_bytes_;
+    uint64_t texture_cap_ = 0;
+    bool texture_cap_set_ = false;
+    std::unordered_map<uint64_t, uint64_t> sign_fingerprints_; // (sign_fingerprint's, by the texture's key)
     std::unordered_map<uint32_t, SamplerHandle> samplers_;
     std::unordered_map<uint32_t, SamplerHandle> gpu_levels_samplers_; // (gpu_levels_sampler's)
     Batch batch_;
@@ -5443,7 +5781,7 @@ private:
     };
     std::vector<AlphaWatch> alpha_watches_;
     const bool sampler_on_ = !getenv("KF4_PC_SAMPLER") || strcmp(getenv("KF4_PC_SAMPLER"), "0") != 0;
-    bool sharp_font_ = true; // (set_font: the game's font sheets made finer, their letters drawn again; font_sheet.h)
+    FinerAsked finer_asked_{true, {}, {}}; // (set_font, set_glyphs, set_disc: what is made finer; finer_pictures.h)
     const bool unblend_on_ = !(getenv("KF4_PC_UNBLEND") && strcmp(getenv("KF4_PC_UNBLEND"), "0") == 0);
     // (slice 3d's bound, developers' only: the picture lacks the shine) program 0x280's second, sphere-mapped passes
     // left out, so that its time with them gone is the most drawing both passes as one could save
@@ -5490,7 +5828,8 @@ private:
         uint64_t targets_made = 0, targets_grown = 0, filled_from_uploads = 0, uploads_into_targets = 0,
                  copies_between_targets = 0, depth_aliases_cleared = 0;
         uint64_t textures_uploaded = 0, textures_sampled = 0, textures_from_targets = 0, textures_missing = 0,
-                 textures_reused = 0, font_sheets = 0;
+                 textures_reused = 0, finer_pictures = 0;
+        uint64_t texture_bytes_peak = 0, textures_let_go_for_size = 0; // (evict_textures)
         uint64_t textures_gpu_levels = 0; // (of textures_sampled: read at the GPU's own level, gpu_levels_for)
         uint64_t shader_blends = 0, read_backs = 0;
         uint64_t fuse_firsts = 0, fused = 0, fused_same = 0; // (slice 3d: first passes, pairs drawn as one, of them the
@@ -5503,6 +5842,7 @@ private:
         uint64_t unsupported_shapes = 0, unsupported_blends = 0, unsupported_texture_on_target = 0,
                  unsupported_copies = 0, unsupported_uploads = 0, unsupported_read_backs = 0, uploads_again_passed = 0;
     } counts_;
+    int partial_read_backs_logged_ = 0; // (note_partial_read_back's lines so far)
 };
 
 std::unique_ptr<Drawing> make_builder(Device &device, GpuTimes &times, HangNotes &notes) {

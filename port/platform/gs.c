@@ -12,10 +12,14 @@
    the same, so VIF1 and VU1 run, and then dropped. What the game does never depends on it: the
    picture is all the GS gives back, apart from the textures sceGsExecStoreImage reads, which the
    game only sends to the GS again. */
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "gsn.h" /* (GSN_GLYPHS_*: the plain constants only) */
+#include "port/controls.h"
+#include "port/hint_keys.h"
 #include "port/debug.h"
 #include "port/host.h"
 #include "port/platform.h"
@@ -34,6 +38,58 @@ void port_gs_backend_read_fifo(void *dst, uint32_t qwords);
 int port_gs_backend_vsync(const uint64_t *privileged, int field, int want_pixels, PortGsFrame *frame);
 void *port_gs_backend_context(void);
 #include "gs_api.h"
+#endif
+#include "known_uploads.h" /* (PcrImageRun; the calls only with the PC renderer) */
+
+#ifdef KF4_HAVE_PARALLEL_GS
+/* The name of the first key or mouse button an action is bound to, "" when none (main thread) */
+static void first_key_of(int action, char *out, size_t size) {
+    out[0] = '\0';
+    for (int slot = 0; slot < BINDING_SLOTS; slot++) {
+        int binding = port_controls_binding(action, slot);
+        if (BINDING_KIND(binding) == BINDING_KEY || BINDING_KIND(binding) == BINDING_MOUSE) {
+            port_controls_binding_label(binding, out, size);
+            return;
+        }
+    }
+}
+
+/* Each face button's key's width in U (GsnGlyphs' order), for the hints drawn in parts: 1 but for the keyboard's
+   (written by the main thread, read by the game's) */
+static _Atomic float face_widths_u[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+/* Whether the menus' buttons are drawn again (any glyphs but the disc's), so a stretched hint's button is drawn round
+   (written by the main thread, read by the game's) */
+static _Atomic int buttons_redrawn = 0;
+
+/* The style drawn for port_options.glyphs: auto's by the device the player uses (main thread) */
+static int glyphs_drawn(int glyphs) {
+    if (glyphs != PORT_GLYPHS_AUTO) {
+        return glyphs;
+    }
+    switch (port_controls_device()) {
+    case PORT_DEVICE_PLAYSTATION_PAD:
+        return GSN_GLYPHS_PLAYSTATION;
+    case PORT_DEVICE_OTHER_PAD:
+        return GSN_GLYPHS_XBOX;
+    default:
+        return GSN_GLYPHS_KEYBOARD;
+    }
+}
+
+/* The buttons' style and the keys bound to the face buttons, to the renderer (main thread) */
+static void send_glyphs(int asked_glyphs) {
+    int glyphs = glyphs_drawn(asked_glyphs);
+    static const int faces[4] = {ACTION_CROSS, ACTION_CIRCLE, ACTION_SQUARE, ACTION_TRIANGLE};
+    GsnGlyphs asked = {.style = glyphs};
+
+    atomic_store(&buttons_redrawn, glyphs != GSN_GLYPHS_ORIGINAL);
+
+    for (int i = 0; i < 4; i++) {
+        first_key_of(faces[i], asked.keys[i], sizeof(asked.keys[i]));
+        atomic_store(&face_widths_u[i], glyphs == GSN_GLYPHS_KEYBOARD ? gsr_key_width_u(asked.keys[i]) : 1.0f);
+    }
+    gsr_set_glyphs(&asked);
+}
 #endif
 
 #define VSYNC_QUEUE 16
@@ -182,6 +238,8 @@ static int open_pc_renderer(void) {
     port_options.native_aniso = gsr_set_aniso(port_options.native_aniso);
     gsr_set_2d(port_options.native_2d);
     gsr_set_font(port_options.font);
+    gsr_set_disc(port_disc_played());
+    send_glyphs(port_options.glyphs);
     gsr_set_layer_z(port_options.native_layer_z);
     gsr_set_native_draw(GSN_NATIVE_DRAW_NATIVE);
     gsr_set_presenter(port_video_submit, port_video_submit_image);
@@ -214,6 +272,12 @@ static void open_backend(void *unused) {
         port_options.native_draw &= pcr_native_kinds();
     }
     backend = have_gs || have_pc;
+#endif
+}
+
+void port_gs_find_vulkan_layers(void) {
+#ifdef KF4_HAVE_PARALLEL_GS
+    gsr_find_vulkan_layers();
 #endif
 }
 
@@ -368,14 +432,15 @@ static void image_data(size_t qwords) {
 }
 
 /* ---- Widescreen ------------------------------------------------------------------------------
-   With port_widescreen() on, the game draws its 3D world with a 16:9 field of view into the same
-   640x448 frame, and the window shows that frame at 16:9 (GameLoop_SetCameraMatrices, patched: the
-   frame's projection three quarters as wide, and the water's reflection's with it, which the water
+   With port_widescreen() on, the game draws its 3D world with a field of view of the picture's shape
+   (port_picture_shape(): 16:9, 21:9, the window's, ...) into the same 640x448 frame, and the window shows that
+   frame at the shape (GameLoop_SetCameraMatrices, patched: the frame's projection port_widescreen_squeeze() as
+   wide, three quarters at 16:9, and the water's reflection's with it, which the water
    looks up by the place on the screen). Its 2D was laid out for 4:3, so it is
-   squeezed here to three quarters of its width, as the vertices go by, which keeps its shape:
+   squeezed here by the same fraction of its width, as the vertices go by, which keeps its shape:
    - into the middle of the frame (PORT_WIDESCREEN_2D): the menus, the title, the message boxes;
-   - or, for the HUD of the top left, against the frame's left edge, unless the player wants it
-     centred (PORT_WIDESCREEN_HUD_LEFT, port_options.widescreen_hud_centred).
+   - or, for the HUD of the top left, against the left edge of the HUD's area (the picture's edges, a 16:9 or 21:9
+     middle, or centred: PORT_WIDESCREEN_HUD_LEFT and _RIGHT, port_options.widescreen_hud, port_hud_fraction()).
    What the packet chain (PATH1 and PATH2) draws is what the game last said with an A+D write to
    PORT_GS_REG_WIDESCREEN (game/widescreen.c; sent only while the switch is on); PATH3 carries nothing
    but 2D (the menus and the title), so it is squeezed unless told otherwise.
@@ -396,15 +461,64 @@ static void image_data(size_t qwords) {
    middle of that frame, and its black clear, which reaches the edges, becomes the bars.
    With the switch off nothing here runs, and the packets go to the GS untouched. */
 static uint32_t draw_offset_x2 = 0x6C00; /* XYOFFSET_2's */
+static PortShape squeeze_shape = {4, 3}; /* the picture's shape, taken once a port_gs_gif */
+static int squeeze_hud_area;              /* the HUD's area (PORT_HUD_), taken with it */
+static int squeeze_hud_inset;             /* its edges' distance in from the picture's, in the frame's 12.4 */
 static uint32_t frame_fbp[2];            /* FRAME_1's and FRAME_2's FBP as last written (these two are
                                             not in save states: the game writes them again each frame) */
 
 int port_widescreen(void) {
-    return port_options.widescreen;
+    return port_options.widescreen != PORT_SHAPE_4_3;
+}
+
+/* The window's size in pixels as last presented, across << 16 | down (0: none yet), for Fill: written by the main
+   thread at each present, read by the game's and the GS's threads */
+static uint32_t window_seen;
+
+void port_widescreen_window_seen(int width, int height) {
+    uint32_t seen = width > 0 && height > 0 && width < 65536 && height < 65536 ? (uint32_t)width << 16 | (uint32_t)height : 0;
+
+    __atomic_store_n(&window_seen, seen, __ATOMIC_RELAXED);
+}
+
+PortShape port_picture_shape(void) {
+    uint32_t seen = __atomic_load_n(&window_seen, __ATOMIC_RELAXED);
+
+    return port_shape_of(port_options.widescreen, (int)(seen >> 16), (int)(seen & 0xFFFF));
+}
+
+float port_widescreen_squeeze(void) {
+    PortShape shape = port_picture_shape();
+
+    return (float)port_shape_squeeze_num(shape) / (float)port_shape_squeeze_den(shape);
+}
+
+int port_widescreen_hud_at_edge(void) {
+    return port_widescreen() && port_options.widescreen_hud != PORT_HUD_CENTRED;
+}
+
+float port_hud_fraction(void) {
+    return port_widescreen() ? (float)port_shape_hud_fraction(port_picture_shape(), port_options.widescreen_hud) : 1.0f;
+}
+
+int port_sharp_font(void) {
+    return port_options.font == 1; /* GSN_FONT_SHARP */
 }
 
 int port_whole_frame(void) {
     return port_options.whole_frame;
+}
+
+int port_whole_fields(void) {
+    return port_options.whole_frame && !port_options.interlaced_menus;
+}
+
+void port_field_screen_begins(void) {
+#ifdef KF4_HAVE_PARALLEL_GS
+    if (have_pc && port_whole_fields()) {
+        gsr_field_screen_begins();
+    }
+#endif
 }
 
 int port_seamless_scroll(void) {
@@ -452,6 +566,7 @@ static void squeeze_x(int path, uint8_t *data) {
     int x = data[0] | (data[1] << 8);
     int anchor = 0x8000;
     int shift = 0; /* the frame's place in this context's coordinates, from context 1's */
+    int moved = 0; /* the HUD's from the picture's edge to its area's (12.4) */
 
     if ((p->prim & 0x200) && frame_fbp[1] == frame_fbp[0]) {
         shift = (int)draw_offset_x2 - (int)draw_offset_x; /* context 2, into the frame (above) */
@@ -469,14 +584,16 @@ static void squeeze_x(int path, uint8_t *data) {
     if ((p->prim & 0x10) && is_frame_picture(p->tbp[(p->prim >> 9) & 1])) {
         return;
     }
-    if (mode == PORT_WIDESCREEN_HUD_LEFT && !port_options.widescreen_hud_centred) {
-        anchor = 0x6C00;
+    if (mode == PORT_WIDESCREEN_HUD_LEFT && squeeze_hud_area != PORT_HUD_CENTRED) {
+        anchor = 0x6C00; /* (then moved in from the edge to the HUD area's) */
+        moved = squeeze_hud_inset;
     }
-    if (mode == PORT_WIDESCREEN_HUD_RIGHT && !port_options.widescreen_hud_centred) {
+    if (mode == PORT_WIDESCREEN_HUD_RIGHT && squeeze_hud_area != PORT_HUD_CENTRED) {
         anchor = 0x9400;
+        moved = -squeeze_hud_inset;
     }
     anchor += shift;
-    x = anchor + (x - anchor) * 3 / 4;
+    x = port_shape_squeeze_x(squeeze_shape, x, anchor) + moved;
     data[0] = (uint8_t)x;
     data[1] = (uint8_t)(x >> 8);
 }
@@ -498,6 +615,36 @@ static void squeeze_register(int path, uint32_t reg, uint8_t *data) {
         squeeze_x(path, data);
         break;
     }
+}
+
+/* ---- Known uploads (port/gs/shared/known_uploads.h) ------------------------------------------------
+   A feed read straight from EE RAM has its IMAGE tags whose data is whole in it noted as read_gif meets them; the
+   renderer is then handed the feed with those named as known blocks rather than their bytes. */
+#define IMAGE_RUNS_MAX 64
+static PcrImageRun image_runs[IMAGE_RUNS_MAX];
+static size_t image_run_count;
+static int noting_image_runs; /* (read_gif notes them: the feed is from EE RAM, for the renderer) */
+
+static int known_uploads_wanted(void) {
+    static int wanted = -1;
+
+    if (wanted < 0) {
+        const char *v = getenv("KF4_KNOWN_UPLOADS");
+
+        wanted = !(v != NULL && strcmp(v, "0") == 0);
+    }
+    return wanted;
+}
+
+/* Whether the feed was read from EE RAM (not VU1's memory, the scratchpad or a copy), and its EE RAM address */
+static int ee_ram_address_of(const void *data, size_t bytes, uint32_t *address) {
+    uintptr_t at = (uintptr_t)data, base = (uintptr_t)ee_ram;
+
+    if (ee_ram == NULL || at < base || at - base >= EE_RAM_SIZE || bytes > EE_RAM_SIZE - (at - base)) {
+        return 0;
+    }
+    *address = (uint32_t)(at - base);
+    return 1;
 }
 
 /* squeeze: the qwords may be changed (port_widescreen() is on, and they are a copy) */
@@ -536,6 +683,12 @@ static void read_gif(int path, uint64_t *qwords, size_t count, int squeeze) {
                 p->dwords = nloop * p->nreg;
             } else {
                 p->left = nloop;
+                if (noting_image_runs && image_run_count < IMAGE_RUNS_MAX && nloop != 0 && nloop <= count - i - 1) {
+                    image_runs[image_run_count].tag_qword = (uint32_t)i;
+                    image_runs[image_run_count].qwords = nloop;
+                    image_runs[image_run_count].eop = p->eop;
+                    image_run_count++;
+                }
             }
             p->in_packet = !(p->eop && p->left == 0);
             i++;
@@ -605,8 +758,11 @@ int port_gs_path_idle(int path) {
 
 void port_gs_gif(int path, const void *data, size_t bytes) {
     uint64_t start = port_options.stats ? port_ticks() : 0;
+    uint32_t ee_address = 0;
 
-    if (port_options.widescreen) {
+    image_run_count = 0;
+    noting_image_runs = have_pc && known_uploads_wanted() && ee_ram_address_of(data, bytes, &ee_address);
+    if (port_widescreen()) {
         /* a copy, squeezed (the game's packets are its own, and may be sent again) */
         static uint64_t *copy;
         static size_t copy_bytes;
@@ -621,6 +777,9 @@ void port_gs_gif(int path, const void *data, size_t bytes) {
         }
         memcpy(copy, data, bytes);
         data = copy;
+        squeeze_shape = port_picture_shape();
+        squeeze_hud_area = port_options.widescreen_hud;
+        squeeze_hud_inset = (int)(0x1400 * (1.0 - port_shape_hud_fraction(squeeze_shape, squeeze_hud_area)) + 0.5);
         read_gif(path, copy, bytes / 16, 1);
     } else {
         read_gif(path, (uint64_t *)data, bytes / 16, 0);
@@ -631,14 +790,19 @@ void port_gs_gif(int path, const void *data, size_t bytes) {
     if (port_frame_interp() && backend) {
         port_interp_keep(path, data, bytes); /* --frame-rate 60 (port/platform/frame_interp.c) */
     }
-    if (port_whole_frame() && backend) {
+    if (port_whole_fields() && backend) {
         port_field_frames_keep(path, data, bytes); /* the fields' screens whole (port/platform/field_frames.c) */
     }
 #ifdef KF4_HAVE_PARALLEL_GS
     if (have_gs) {
         port_gs_backend_gif(path, data, bytes);
     }
-    if (have_pc) {
+    if (have_pc && image_run_count != 0) {
+        size_t named_bytes = 0;
+        const void *named = pcr_known_uploads_rewrite(data, bytes, ee_address, image_runs, image_run_count, &named_bytes);
+
+        gsr_gif_named(path, named, named_bytes, bytes);
+    } else if (have_pc) {
         gsr_gif(path, data, bytes);
     }
 #endif
@@ -896,6 +1060,79 @@ void port_gs_set_font(int font) {
 #endif
 }
 
+static const char *const glyphs_names[] = {
+    [GSN_GLYPHS_ORIGINAL] = "original",
+    [GSN_GLYPHS_PLAYSTATION] = "playstation",
+    [GSN_GLYPHS_XBOX] = "xbox",
+    [GSN_GLYPHS_KEYBOARD] = "keyboard",
+    [PORT_GLYPHS_AUTO] = "auto",
+};
+
+int port_glyphs_from_name(const char *name) {
+    for (int i = 0; i < (int)(sizeof(glyphs_names) / sizeof(glyphs_names[0])); i++) {
+        if (strcmp(name, glyphs_names[i]) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+const char *port_glyphs_name(int glyphs) {
+    if (glyphs < 0 || glyphs >= (int)(sizeof(glyphs_names) / sizeof(glyphs_names[0]))) {
+        return NULL;
+    }
+    return glyphs_names[glyphs];
+}
+
+void port_gs_set_glyphs(int glyphs) {
+    port_options.glyphs = glyphs;
+#ifdef KF4_HAVE_PARALLEL_GS
+    if (have_pc) {
+        send_glyphs(glyphs);
+    }
+#endif
+}
+
+int port_hint_parts(float x0, float x1, float y0, float y1, float u0, float u1, float v0, float v1,
+                    PortHintPart parts[PORT_HINT_PARTS]) {
+#ifdef KF4_HAVE_PARALLEL_GS
+    _Static_assert(PORT_HINT_PARTS == GSN_HINT_PARTS, "a hint's parts");
+    const GsnHintSprite sprite = {x0, x1, y0, y1, u0, u1, v0, v1};
+    float widths_u[4];
+    GsnHintPart out[GSN_HINT_PARTS];
+    int count;
+
+    if (!have_pc || !atomic_load(&buttons_redrawn)) {
+        return 0;
+    }
+    for (int i = 0; i < 4; i++) {
+        widths_u[i] = atomic_load(&face_widths_u[i]);
+    }
+    count = gsr_hint_parts(&sprite, widths_u, port_disc_played(), out);
+    for (int i = 0; i < count; i++) {
+        parts[i] = (PortHintPart){out[i].x0, out[i].x1, out[i].u0, out[i].u1, out[i].v0, out[i].v1};
+    }
+    return count;
+#else
+    (void)x0, (void)x1, (void)y0, (void)y1, (void)u0, (void)u1, (void)v0, (void)v1, (void)parts;
+    return 0;
+#endif
+}
+
+void port_gs_glyph_keys_changed(void) {
+#ifdef KF4_HAVE_PARALLEL_GS
+    if (glyphs_drawn(port_options.glyphs) == GSN_GLYPHS_KEYBOARD) {
+        port_gs_set_glyphs(port_options.glyphs);
+    }
+#endif
+}
+
+void port_gs_glyph_device_changed(void) {
+    if (port_options.glyphs == PORT_GLYPHS_AUTO) {
+        port_gs_set_glyphs(port_options.glyphs);
+    }
+}
+
 int port_gs_native_draws_now(void) {
     /* (the PC renderer moves them only in its own pictures between: frame_interp.c's CPU way cannot) */
     return port_frame_rate_hz() <= 30 || port_interp_on_gpu();
@@ -937,17 +1174,18 @@ void port_gs_set_antialias(int method) {
 #endif
 }
 
-/* --native-widescreen: the widescreen picture is the GS's 640x448 shown at 16:9, its 3D drawn with a
-   16:9 field of view and its 2D squeezed (above). The PC renderer draws it as it is, only with more
-   pixels across than down: 4/3 of --native-scale, rounded up (1x: 2, 2x: 3, 3x: 4, exactly 4/3; 4x: 6),
+/* --native-widescreen: the widescreen picture is the GS's 640x448 shown at its shape (16:9, ...), its 3D drawn with
+   that field of view and its 2D squeezed (above). The PC renderer draws it as it is, only with more pixels across
+   than down: the shape's width over 4:3's times --native-scale, rounded up (16:9: 1x 2, 2x 3, 3x 4, 4x 6;
+   port_shape_scale_x),
    so that a GS pixel's width on the 16:9 screen is never more than one of the target's pixels'
    height, and the window shrinks the picture across instead of stretching it. Nothing in the game or
    the GS's coordinates changes: the targets are only drawn finer across. */
 int port_gs_native_scale_x(void) {
     int s = port_gs_native_scale();
 
-    if (port_options.native_widescreen && port_options.widescreen) {
-        return (4 * s + 2) / 3;
+    if (port_options.native_widescreen && port_widescreen()) {
+        return port_shape_scale_x(port_picture_shape(), s);
     }
     return s;
 }
@@ -1121,8 +1359,10 @@ void port_gs_run_vsync(void) {
            field at a time) */
         int extras = have_pc && port_whole_frame();
 
-        interp_count = extras ? port_interp_schedule(request->vblank, interp_phases, PORT_INTERP_MOST_A_VBLANK) : 1;
+        interp_count = port_interp_schedule(request->vblank, interp_phases, PORT_INTERP_MOST_A_VBLANK);
         if (!extras) {
+            /* (the vblank's own, where it has a picture: --game-speed leaves some without) */
+            interp_count = interp_count > 0;
             interp_phases[0] = 0;
         }
         if (idle) {
@@ -1146,7 +1386,7 @@ void port_gs_run_vsync(void) {
                not a cliff to 60. Up to half a second to catch up after a cut; one more picture after interp_rest
                vblanks without one, and when that falls behind again within half a second, after twice as long
                (up to 2 s). A quick load or teleport ends any cut, and falling behind is not judged for 2 s after one,
-               nor while the player menu or the developers' overlay is open (its pictures are shown from the game's
+               nor while the player menu is open (its pictures are shown from the game's
                thread) and half a second after. Only those: the minimap and the stats mod's lines keep the overlay on
                screen through play, and judging nothing then would leave no cut at all. Seen in --stats and on the F3
                counter ("CUT"). */
@@ -1199,20 +1439,22 @@ void port_gs_run_vsync(void) {
             }
             interp_between = between;
         }
-        /* the vblank's own picture: shown when it is one of the pictures (or there is no picture between) */
-        own_shown = interp_phases[0] == 0 || !interp_live;
+        /* the vblank's own picture: shown when it is one of the pictures (or there is no picture between); not when the
+           vblank has none (--game-speed: not drawn, rather than drawn and left out by the window) */
+        own_shown = interp_count > 0 && (interp_phases[0] == 0 || !interp_live);
         if (interp_live && (own_shown || dump)) {
             port_interp_picture(request->vblank, 0, replay_gif);
         }
         interp_on = 1;
     } else {
         __atomic_store_n(&interp_cut_now, 0, __ATOMIC_RELAXED);
+        own_shown = port_interp_vblank_due(request->vblank); /* (--game-speed: the vblanks of 1x's rate only) */
         if (interp_on) {
             port_interp_forget(); /* turned off (the overlay): nothing kept for when it is on again */
             interp_on = 0;
         }
     }
-    if (port_whole_frame()) {
+    if (port_whole_fields()) {
         /* a screen drawn as fields (the menus): the picture just drawn drawn again into the buffer shown,
            for the other field, and given to the renderers as that field first, so that the vblank's
            woven picture is one moment (port/platform/field_frames.c) */
@@ -1246,7 +1488,7 @@ void port_gs_run_vsync(void) {
     } else if (dump) {
         fprintf(stderr, "[gs] vblank %llu: nothing is shown, no picture to dump\n", (unsigned long long)request->vblank);
     }
-    if (interp_live && interp_count > 0) {
+    if (interp_live) {
         /* the pictures between this vblank and the next: for the window, only while this thread and the
            PC renderer's keeps up with the game (a picture between left out rather than the game held up). A
            vblank whose own picture is not shown (above 60 its phases need not include 0) keeps at least one: when

@@ -13,14 +13,18 @@
    A pad script recorded with mouse look (--record-input) gives back the recorded turns instead. */
 int port_mouse_look(int gameplay, float *yaw, float *pitch);
 
+/* 1 while the mouse is what turns the view: it has turned it (port_mouse_look gave a turn, a pad script's recorded
+   turns too) since a game controller's last button or stick; 0 from the start until then. Keys change nothing, so
+   a mouse player standing still keeps it. Read by port_attack_tracking_scale's Auto. */
+int port_mouse_turning(void);
+
 /* Called by the game (Player_Update) with the pad's held buttons and the action button's bit (the
-   game's button for running and for using what is in front). With the separate run mod on
-   (port_options.separate_run) and Run bound, running is Run's: the action bit of
-   `held` becomes whether Run is held, so the action button only uses things (pressed is the game's
-   own). Otherwise `held` is returned as it is: the action button runs, as on the PS2. A pad script
-   gives what its recording held (run=), or nothing (the action button runs). */
+   game's button for running and for using what is in front). The action bit of `held` becomes whether the
+   player runs: Run held on the keyboard, or the controller's action button held (a controller has no Run: it
+   runs as on the PS2). So the keyboard's action key only uses things (pressed is the game's own). A pad script
+   gives what its recording held (run=), or nothing (`held` as it is: the action button runs). */
 unsigned int port_controls_run_held(unsigned int held, unsigned int action_bit);
-int port_controls_run_state(void); /* Run held (1) or not (0) with the mod on and bound; -1: the mod does not apply */
+int port_controls_run_state(void); /* running (1) or not (0); -1 under a pad script */
 
 /* ---- Recording and replaying the PC's controls (port/sdk/libpad.c, --record-input and --input) ---- */
 int port_pad_script_run(void);                      /* the script's run= at this vblank; -1 none */
@@ -30,6 +34,11 @@ void port_pad_record_event(const char *name, int slot); /* (recording) a PC key 
 void port_pad_record_note(const char *note);        /* (recording) a comment at this vblank */
 
 void port_controls_init(void);
+
+/* What the player used last, for the buttons the menus show with --glyphs auto (main thread): the keyboard or mouse
+   until a controller is used, or one is plugged in before anything is pressed */
+typedef enum { PORT_DEVICE_KEYS, PORT_DEVICE_PLAYSTATION_PAD, PORT_DEVICE_OTHER_PAD } PortDevice;
+PortDevice port_controls_device(void);
 
 /* ---- What can be bound ------------------------------------------------------------------------ */
 typedef enum {
@@ -57,7 +66,7 @@ typedef enum {
     ACTION_RIGHT_STICK_DOWN,
     ACTION_RIGHT_STICK_LEFT,
     ACTION_RIGHT_STICK_RIGHT,
-    ACTION_RUN,           /* the separate run mod: running apart from the action button (port_controls_run_held) */
+    ACTION_RUN,           /* running apart from the action key, keyboard and mouse only (port_controls_run_held) */
     ACTION_CAPTURE_MOUSE, /* let the mouse go in play, or take it back (unbound by default) */
     ACTION_QUICK_SAVE,    /* save states (port/include/port/savestate.h), the quick slot: F5, F7 */
     ACTION_QUICK_LOAD,
@@ -78,6 +87,8 @@ typedef enum {
                                 spare button (a DualSense's mute key) */
     ACTION_FLY_UP,           /* flying: rise and sink */
     ACTION_FLY_DOWN,
+    ACTION_MOD_FIRST,        /* the mods' keys (mod.json's "keys"): given out at start (port_controls_mod_action) */
+    ACTION_MOD_LAST = ACTION_MOD_FIRST + 15,
     ACTION_COUNT
 } PortAction;
 
@@ -97,6 +108,19 @@ typedef enum {
 const char *port_controls_action_label(int action); /* "Cross", "Left stick up", "Quick save" */
 const char *port_controls_action_id(int action);    /* "cross", "left_stick_up": settings.json's names */
 int port_controls_action_used(int action); /* the action means something (its mod is on) */
+/* An action's binding slots: all of them, or for Run (keys and mouse buttons only: a controller has no Run) those
+   before the controller's */
+static inline int port_controls_action_slots(int action) {
+    return action == ACTION_RUN ? BINDING_PAD_SLOT : BINDING_SLOTS;
+}
+/* A mod's key: the action `action` (ACTION_MOD_FIRST ...) named id ("mod.kf4-journal.open"), labelled, bound by
+   default to `binding` (port_controls_binding_parse's form, "key:B"; NULL none) */
+void port_controls_mod_action(int action, const char *id, const char *label, const char *binding);
+/* whether a mod's key is in use (its mod is applied): its row shown on Key Bindings */
+void port_controls_mod_action_used(int action, int used);
+/* a mod's key: presses since the last call, and whether held now */
+int port_controls_mod_presses(int action);
+int port_controls_mod_held(int action);
 int port_controls_binding(int action, int slot);
 void port_controls_bind(int action, int slot, int binding);
 int port_controls_is_default(int action);
@@ -116,7 +140,7 @@ double port_controls_mouse_sensitivity(void);
 int port_controls_mouse_invert(void);
 void port_controls_set_mouse(double sensitivity, int invert_y);
 /* Instant mouse look (port/include/port/mouse_lead.h): the pictures between show the mouse's turn by the vblank
-   it is read. On by default. */
+   it is read. Off by default. */
 int port_controls_mouse_lead(void);
 void port_controls_set_mouse_lead(int on);
 
