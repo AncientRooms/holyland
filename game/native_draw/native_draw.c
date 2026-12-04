@@ -77,6 +77,13 @@ static int camera_projection, camera_mode;
    included, comes from the chain; no culling, so the flipped winding does not matter): the pictures
    between do (P1-3). */
 void NativeDraw_MarkCamera(int projection, int mode) {
+    static unsigned trace_frames;
+    if (getenv("KF4_TRACE_MAP_TEXTURES") && (++trace_frames % 120) == 1) {
+        extern MapDrawRecord *record_draw_lists[2];
+        extern MapDrawRecord *late_record_draw_lists[2];
+        fprintf(stderr, "[map draw list] frame=%u primary=%d late=%d\n", trace_frames,
+                record_draw_lists[0] != NULL, late_record_draw_lists[0] != NULL);
+    }
     camera_projection = projection;
     camera_mode = mode;
 }

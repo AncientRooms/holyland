@@ -1,0 +1,9 @@
+# Start a new game, skip its opening, then walk after the generated teleport.
+100 CROSS 4
+300 START 4
+400 START 4
+500 CROSS 4
+700 CROSS 4
+740 START 4
+800 CROSS 4
+1850 ly=0 350

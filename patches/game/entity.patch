@@ -2831,22 +2831,37 @@ index 3f851ecb58af1f09bc639884ed2b7699938a1ef7..f9c5d8b5f360b456601ca521ea49e611
  }
  
 diff --git a/src/game/entity/entity_pool.c b/src/game/entity/entity_pool.c
-index 8c6974599c0c75327af9d17de26e6b132c7a4a8a..031333caf2ec97f29b66effb46f373d005a3a833 100644
 --- a/src/game/entity/entity_pool.c
 +++ b/src/game/entity/entity_pool.c
-@@ -5,9 +5,9 @@
+@@ -1,3 +1,6 @@
++#include "port/generated_map_image.h"
++#include "map/map.h"
++#include <float.h>
+ #include "common.h"
+ #include "entity/entity_world.h"
+ #include "entity/entity.h"
+@@ -5,9 +8,9 @@
  #include "model/model.h"
  #include "sound/sound.h"
  #include "effect/effect.h"
-+#include <stdio.h>
-+#include <string.h>
- 
+-
 -void *memset(void *, int, u32);
 -int sprintf(char *, char *, ...);
++#include <stdio.h>
++#include <string.h>
++
  
  #define ENTITY_POOL_BLOCK_SIZE  0x80000
  
-@@ -30,7 +30,8 @@ extern s64 entity_work_area[];
+@@ -17,6 +20,7 @@
+ extern char *entity_pool_area;              /* where they start */
+ extern int screen_textured_entity_type;     /* type of the last entity given the screen-textured draw, -1: none */
+ extern int map_spawn_counts[2];
++extern MapSlot map_slots[2];
+ extern u32 frame_counter;
+ extern float player_state[];
+ extern char file_load_buffer[0x80000];
+@@ -30,7 +34,8 @@
  extern ModelInstance entity_models[ENTITY_POOL_SLOT_COUNT];
  
  static EntityTypeFileHeader entity_type_file_header;                            /* 0x474B70 the loaded type file's first 0x20 bytes */
@@ -2856,7 +2871,7 @@ index 8c6974599c0c75327af9d17de26e6b132c7a4a8a..031333caf2ec97f29b66effb46f373d0
  char character_params[0x80000] __attribute__((section(".bss")));         /* 0x47EB90 param/chr.prm, read whole */
  
  int File_Sync(int, int);
-@@ -40,7 +41,7 @@ int File_IsLocked(void);
+@@ -40,7 +45,7 @@
  int File_Open(char *, int, int);
  int File_Read(int, void *, int);
  void File_Lock(void);
@@ -2865,7 +2880,7 @@ index 8c6974599c0c75327af9d17de26e6b132c7a4a8a..031333caf2ec97f29b66effb46f373d0
  s64 *Model_SaveGsWordsAndUvs(ModelInstance *, s64 *);
  MotionData *ModelMotion_LoadFile(MotionFile *, ModelChannel **, ModelInstance *, int);
  u32 *Map_GetSlotPacket(int, int);
-@@ -57,6 +58,8 @@ void GsDraw_CopyFrameToTexture(int, int, int, int);
+@@ -57,6 +62,8 @@
  void Model_SetBlockGsWords(void *, s64, s64, s64, s64);
  void Model_SetUvsFromScreen(void *);
  void Model_RestoreGsWordsAndUvs(void *);
@@ -2874,7 +2889,7 @@ index 8c6974599c0c75327af9d17de26e6b132c7a4a8a..031333caf2ec97f29b66effb46f373d0
  
  /* file-local functions, in order of definition */
  static int Entity_TryActivate(Entity *entity);
-@@ -76,11 +79,12 @@ static void EntityPool_CopyLoadedFile(EntityPoolSlot *slot);
+@@ -76,11 +83,12 @@
  static void EntityPool_AbandonLoad(EntityPoolSlot *slot);
  static void EntityPool_FreeUnusedBlocks(void);
  static int Entity_FindFreeWorkArea(void);
@@ -2889,7 +2904,7 @@ index 8c6974599c0c75327af9d17de26e6b132c7a4a8a..031333caf2ec97f29b66effb46f373d0
  static void EntityPool_BuildBlockModel(int slot_index);
  static void Entity_AppendToWaiting(Entity *entity);
  static Entity *Entity_UnlinkWaiting(Entity *entity);
-@@ -95,7 +99,7 @@ static void EntityPool_StepLoads(void);
+@@ -95,7 +103,7 @@
  /* Entity pool state. Lists A (waiting for a pool block), B (waiting for the block to load) and C (active) hold
     the entities; the pool blocks and work areas are below. */
  static EntityPoolSlot *loading_pool_slot;   /* 0x447098 the block being read or unpacked */
@@ -2898,7 +2913,7 @@ index 8c6974599c0c75327af9d17de26e6b132c7a4a8a..031333caf2ec97f29b66effb46f373d0
  static u8 entity_work_areas_used[8];        /* 0x4470A0 bit per work area in use */
  static Entity *waiting_entities_head;       /* 0x4470A8 list A head */
  static Entity *waiting_entities_tail;       /* 0x4470AC list A tail */
-@@ -110,7 +114,7 @@ float sqrtf(float);
+@@ -110,7 +118,7 @@
  /* Clear the entity pool and empty every entity list. */
  void Entity_ResetAllLists(void) {
      EntityPoolSlot *block;
@@ -2907,7 +2922,7 @@ index 8c6974599c0c75327af9d17de26e6b132c7a4a8a..031333caf2ec97f29b66effb46f373d0
      int blocks_left;
  
      memset(entity_pool_area, 0, entity_pool_area_size);
-@@ -127,8 +131,8 @@ void Entity_ResetAllLists(void) {
+@@ -127,8 +135,8 @@
      waiting_entity_count = 0;
      loading_entity_count = 0;
      active_entity_count = 0;
@@ -2918,7 +2933,64 @@ index 8c6974599c0c75327af9d17de26e6b132c7a4a8a..031333caf2ec97f29b66effb46f373d0
      block = entity_pool_slots;
      blocks_left = ENTITY_POOL_SLOT_COUNT - 1;
      do {
-@@ -366,13 +370,13 @@ static void EntityPool_StepLoads(void) {
+@@ -205,8 +213,44 @@
+     }
+ }
+ 
+-/* Per-frame entity update: runs the pool, list and despawn steps in order. */
++/* Generated maps can place characters in any record order. Queue nearby characters first,
++   with the Story NPC first when it is in range, rather than loading in map-record order. */
++static int Entity_PrioritizeGeneratedWaiting(void) {
++    Entity *ordered[256],*entity;
++    float scores[256];
++    int count=0,generated=0;
++    for(entity=waiting_entities_head;entity&&count<256;entity=entity->next){
++        float score=FLT_MAX;
++        if(port_generated_map_active(map_slots[entity->group_id].tag)){
++            float distance=Entity_SpawnDistanceToPlayer(entity);
++            float height=ABS(player_state[1]-entity->spawn_info->spawn_y);
++            generated=1;
++            if(distance<=entity->spawn_info->despawn_range &&
++               (!entity->spawn_info->vertical_despawn_range || height<entity->spawn_info->vertical_despawn_range)){
++                score=distance;
++                if(entity->spawn_info->type_id==108 &&
++                   ((const EntitySpawnFlags *)&entity->spawn_info->spawn_flags)->bytes[4]==250)score=-1;
++            }
++        }
++        int index=count++;
++        while(index>0&&scores[index-1]>score){ordered[index]=ordered[index-1];scores[index]=scores[index-1];--index;}
++        ordered[index]=entity;scores[index]=score;
++    }
++    if(!generated||entity)return 0; /* Never truncate a list if its capacity changes in the future. */
++    waiting_entities_head=count?ordered[0]:NULL;
++    waiting_entities_tail=count?ordered[count-1]:NULL;
++    for(int i=0;i<count;i++){
++        ordered[i]->prev=i?ordered[i-1]:NULL;
++        ordered[i]->next=i+1<count?ordered[i+1]:NULL;
++    }
++    return 1;
++}
++/* Per-frame entity update: release out-of-range generated characters before claiming blocks. */
+ void Entity_UpdatePool(void) {
++    if(port_generated_map_active(map_slots[0].tag)||port_generated_map_active(map_slots[1].tag)){
++        Entity_DespawnOutOfRange();
++        Entity_PrioritizeGeneratedWaiting();
++    }
+     Entity_StartLoadsInRange();
+     Entity_ActivateLoaded();
+     Entity_DespawnOutOfRange();
+@@ -310,6 +354,10 @@
+         Entity *despawned;
+ 
+         distance = Entity_SpawnDistanceToPlayer(entity);
++        if(port_generated_map_active(map_slots[entity->group_id].tag)&&entity->model){
++            float dx=entity->model->position[0]-player_state[0],dz=entity->model->position[2]-player_state[2];
++            distance=sqrtf(dx*dx+dz*dz); /* A nearby enemy chasing away from its spawn must stay loaded. */
++        }
+         entity->distance_to_player = distance;
+         spawn_info = entity->spawn_info;
+         height_difference = player_state[1] - spawn_info->spawn_y;
+@@ -366,13 +414,13 @@
                  entity_type_file_header = *(EntityTypeFileHeader *)file_load_buffer;
                  chr_file_slot = -1;
                  if (entity_type_file_header.unk18 != 0 && entity_type_file_header.unk14 != 0) {
@@ -2936,7 +3008,7 @@ index 8c6974599c0c75327af9d17de26e6b132c7a4a8a..031333caf2ec97f29b66effb46f373d0
                  } else {
                      slot->head.fields.kind = ENTITY_POOL_READY;
                  }
-@@ -426,8 +430,8 @@ static void EntityPool_StepLoads(void) {
+@@ -426,8 +474,8 @@
  
  /* Gives an entity whose pool block is ready its work area and model; FALSE if it has to wait. */
  static int Entity_TryActivate(Entity *entity) {
@@ -2947,7 +3019,7 @@ index 8c6974599c0c75327af9d17de26e6b132c7a4a8a..031333caf2ec97f29b66effb46f373d0
      EntityPoolSlot *slot = &entity_pool_slots[entity->pool_slot_index];
      EntityPoolData *data = (EntityPoolData *)slot->base_address;
      ModelInstance *model;
-@@ -442,10 +446,11 @@ static int Entity_TryActivate(Entity *entity) {
+@@ -442,10 +490,11 @@
      }
      entity->work_area_index = work_index;
      work_address = Entity_ClaimWorkArea(work_index);
@@ -2960,17 +3032,18 @@ index 8c6974599c0c75327af9d17de26e6b132c7a4a8a..031333caf2ec97f29b66effb46f373d0
      model->after_draw = NULL;
      if (entity->spawn_info->type_id == 0x47) {
          model->model_flags |= 0x200;
-@@ -453,16 +458,16 @@ static int Entity_TryActivate(Entity *entity) {
+@@ -453,16 +502,16 @@
          model->draw = Entity_PrepareScreenTexturedDraw;
          model->after_draw = func_00124AF8;
          screen_textured_entity_type = entity->spawn_info->type_id;
 -        work_address = (int)entity_work_area;
 -        work_address = (int)Model_SaveGsWordsAndUvs(model, (s64 *)work_address);
-+        work_address = (char *)entity_work_area;
-+        work_address = (char *)Model_SaveGsWordsAndUvs(model, (s64 *)work_address);
-     }
+-    }
 -    data_address = slot->base_address + (int)data->motion_offset;
 -    ModelMotion_LoadFile(data_address, &work_address, ENTITY_MODEL(entity), 1);
++        work_address = (char *)entity_work_area;
++        work_address = (char *)Model_SaveGsWordsAndUvs(model, (s64 *)work_address);
++    }
 +    data_address = slot->base_address + data->motion_offset;
 +    ModelMotion_LoadFile((MotionFile *)data_address, (ModelChannel **)&work_address, ENTITY_MODEL(entity), 1);
      data_address = slot->base_address + data->texture_data;
@@ -2984,7 +3057,7 @@ index 8c6974599c0c75327af9d17de26e6b132c7a4a8a..031333caf2ec97f29b66effb46f373d0
      entity->sound_bank = slot->sound_bank;
      EntityPool_AddUser(entity->pool_slot_index);
      ((void (*)(Entity *))Entity_ResetToSpawn)(entity); // match: declared without its argument elsewhere
-@@ -838,7 +843,7 @@ static void EntityPool_CopyLoadedFile(EntityPoolSlot *slot) {
+@@ -838,7 +887,7 @@
      } else if (size > 0x80000) {
          goto hang;
      }
@@ -2993,7 +3066,7 @@ index 8c6974599c0c75327af9d17de26e6b132c7a4a8a..031333caf2ec97f29b66effb46f373d0
      return;
  hang:
      goto hang;
-@@ -941,24 +946,24 @@ static int Entity_FindFreeWorkArea(void) {
+@@ -941,24 +990,24 @@
  }
  
  /* Marks work area `index` in use, clears it, and returns its address. */
@@ -3025,7 +3098,7 @@ index 8c6974599c0c75327af9d17de26e6b132c7a4a8a..031333caf2ec97f29b66effb46f373d0
  }
  
  /* Before an entity model is drawn (ModelInstance.draw): sets the GS Z buffer, test and alpha registers by the
-@@ -966,13 +971,13 @@ static void Entity_FreeWorkArea(int index) {
+@@ -966,13 +1015,13 @@
  static void Entity_PrepareModelDraw(ModelInstance *model) {
      Packet_BeginGsRegisters();
      if (model->alpha >= 128.0f) {
@@ -3043,7 +3116,7 @@ index 8c6974599c0c75327af9d17de26e6b132c7a4a8a..031333caf2ec97f29b66effb46f373d0
          Packet_AddGsRegister(GS_REG_TEST_1, 0x5000D);
          Packet_AddGsRegister(GS_REG_TEST_2, 0x30001);
      }
-@@ -986,7 +991,7 @@ static void Entity_PrepareModelDraw(ModelInstance *model) {
+@@ -986,7 +1035,7 @@
     Nothing calls it. */
  void Entity_PrepareAdditiveDraw(ModelInstance *model) {
      Packet_BeginGsRegisters();
@@ -3052,7 +3125,7 @@ index 8c6974599c0c75327af9d17de26e6b132c7a4a8a..031333caf2ec97f29b66effb46f373d0
      Packet_AddGsRegister(GS_REG_TEST_1, 0x50000);
      Packet_AddGsRegister(GS_REG_ALPHA_1, 0x48);
      Packet_EndGsRegisters();
-@@ -998,7 +1003,7 @@ void Entity_PrepareAdditiveDraw(ModelInstance *model) {
+@@ -998,7 +1047,7 @@
     coordinates back; then sets the GS registers by the model's alpha. */
  static void Entity_PrepareScreenTexturedDraw(ModelInstance *model) {
      if (model->draw_flags & MODEL_FLAG_800) {
@@ -3061,7 +3134,7 @@ index 8c6974599c0c75327af9d17de26e6b132c7a4a8a..031333caf2ec97f29b66effb46f373d0
          Model_SetUvsFromScreen(model);
          GsDraw_CopyFrameToTexture(0x3540, 0, 0x100, 0x100);
          GsDraw_ResetDrawTarget();
-@@ -1010,27 +1015,36 @@ static void Entity_PrepareScreenTexturedDraw(ModelInstance *model) {
+@@ -1010,27 +1059,36 @@
      Packet_BeginGsRegisters();
  
      if (128.0f <= model->alpha) {
@@ -3408,77 +3481,1418 @@ index fb60460a3876d71caa23331e952e6898f39cb22d..68a26b290a4e06fab73f2a0ee3270fce
                  }
                  if (entity->model->position[0] < record->lowest[0] - reach) {
 diff --git a/src/game/entity/npc.c b/src/game/entity/npc.c
-index 8039de148481441bff8078edb5159c71bd3e53ec..dd713c9621eec3a0e1c1f2f4c0ee06c7eb4e9be6 100644
+index 8039de148481441bff8078edb5159c71bd3e53ec..ed04f048bf53e939463accfad9380ffff8d6b2f5 100644
 --- a/src/game/entity/npc.c
 +++ b/src/game/entity/npc.c
-@@ -7,11 +7,12 @@
- #include "entity/entity_events.h"
- #include "model/motion.h"
- #include "entity/entity_math.h"
-+#include <libvu0.h>
- 
+@@ -1,680 +1,687 @@
+-/* The talking characters: entity types 15 and 81. Every character a Recollection page describes has a chr.prm
+-   record of type 15 (from the game data). Type 15 turns to the player and watches it while scripts put it in
+-   states 4 to 6; type 81 only stands and walks back to its spawn point. */
+-#include "entity/npc.h"
+-#include "entity/entity_ai_handlers.h"
+-#include "entity/entity_ai_choice.h"
+-#include "entity/entity_events.h"
+-#include "model/motion.h"
+-#include "entity/entity_math.h"
+-
 -void EntityAi_SetUpdate(char *, s32);
-+void EntityAi_SetUpdate(char *, void (*)(Entity *));
- int EntityAi_StartAction(Entity *entity, void (*handler)(Entity *), int run_now);
- void Vector_Copy(void *, void *);
+-int EntityAi_StartAction(Entity *entity, void (*handler)(Entity *), int run_now);
+-void Vector_Copy(void *, void *);
 -extern s32 entity_type_handlers[][2];
-+extern void (*entity_type_handlers[][2])(Entity *);
- int EntityAi_LookAtPlayer(Entity *, void *, s32, void *, f32);
- extern EntityGroupRecord entity_group_state[];
- int EntityAi_SetReaction(Entity *entity, void (*reaction)(void), int run_now);
-@@ -22,9 +23,6 @@ int EntityAi_AnimationFrameCount(void *, int);
- void EntityAi_SetAttackDelay(Entity *, s32);
- extern char story_flags[0x40];
- extern f32 identity_matrix[16];
+-int EntityAi_LookAtPlayer(Entity *, void *, s32, void *, f32);
+-extern EntityGroupRecord entity_group_state[];
+-int EntityAi_SetReaction(Entity *entity, void (*reaction)(void), int run_now);
+-void EntityAi_SetState(char *, u8);
+-extern PlayerData player_state;
+-extern u8 map_script_flags[0x80][0x40];
+-int EntityAi_AnimationFrameCount(void *, int);
+-void EntityAi_SetAttackDelay(Entity *, s32);
+-extern char story_flags[0x40];
+-extern f32 identity_matrix[16];
 -void sceVu0RotMatrixX(float *, float *, float);
 -void sceVu0RotMatrixY(float *, float *, float);
 -void sceVu0RotMatrixZ(float *, float *, float);
- void Vector_ApplyMatrix(void *, void *, void *);
- void Vector_Normalize(void *, void *);
- void Vector_Scale(float *, float *, float);
-@@ -33,8 +31,7 @@ extern u32 frame_counter;
- void EntityAi_SensePlayer(Entity *, s32);
- void EntityAi_CheckFarFromSpawn(char *);
- 
+-void Vector_ApplyMatrix(void *, void *, void *);
+-void Vector_Normalize(void *, void *);
+-void Vector_Scale(float *, float *, float);
+-float EntityAi_Accelerate(Entity *, float);
+-extern u32 frame_counter;
+-void EntityAi_SensePlayer(Entity *, s32);
+-void EntityAi_CheckFarFromSpawn(char *);
+-
 -/* Motion_BlendToPose as if it returned a value.
 -   match: the callee is void, but retail keeps what it leaves in $2 */
-+/* Motion_BlendToPose, which returns the blend frames left. */
- #define MOTION_BLEND_TO_POSE ((int (*)(EntityModel *, f32))Motion_BlendToPose)
- 
- static void Npc_Animate(Entity *entity);
-@@ -52,7 +49,7 @@ static void Npc_Death(Entity *entity);
- static void Npc_Move(Entity *entity);
- static void Npc_OnHitType81(Entity *entity);
- static void Npc_ThinkType81(Entity *entity, s32 run_now);
+-#define MOTION_BLEND_TO_POSE ((int (*)(EntityModel *, f32))Motion_BlendToPose)
+-
+-static void Npc_Animate(Entity *entity);
+-static void Npc_OnHit(Entity *entity);
+-static void Npc_ThinkStand(Entity *entity, int unknown);
+-static void Npc_ThinkReactToPlayer(Entity *entity, s32 run_now);
+-static void Npc_ThinkTurnToPlayer(Entity *entity, s32 run_now);
+-static void Npc_ThinkWatchPlayer(Entity *entity, int unknown);
+-static void Npc_ThinkStopWatching(Entity *entity, int unknown);
+-static void Npc_ThinkTurnBack(Entity *entity, s32 run_now);
+-static void Npc_TurnToPlayer(Entity *entity);
+-static void Npc_TurnToSpawnHeading(Entity *entity);
+-static void Npc_ReactionHeavy(Entity *entity);
+-static void Npc_Death(Entity *entity);
+-static void Npc_Move(Entity *entity);
+-static void Npc_OnHitType81(Entity *entity);
+-static void Npc_ThinkType81(Entity *entity, s32 run_now);
 -static int Npc_ThinkType81Stand(void *entity_ptr, int unknown);
-+static void Npc_ThinkType81Stand(void *entity_ptr, int unknown);
- 
- /* The set-up function of entity type 15, the talking characters (chr.prm): as EntityAi_InitDefaults, with the
-    Npc_ handlers, its look part from EntityParams.type_param_1, and flag bit 16 set. */
-@@ -88,7 +85,7 @@ void Npc_Init(Entity *entity) {
-     if (ENTITY_PARAMS_BITS(entity)->bit25 || ENTITY_PARAMS_BITS(entity)->bit26) {
-         ENTITY_FLAG_BITS(entity)->bit28 = TRUE;
-     }
+-
+-/* The set-up function of entity type 15, the talking characters (chr.prm): as EntityAi_InitDefaults, with the
+-   Npc_ handlers, its look part from EntityParams.type_param_1, and flag bit 16 set. */
+-void Npc_Init(Entity *entity) {
+-    EntityAiState *ai_state = &entity->ai_state;
+-    u8 *unkBC = entity->choice_weights;
+-    u8 *unkC0 = entity->attack_weights;
+-    EntityModelPart80 *part;
+-    s32 i;
+-
+-    part = (EntityModelPart80 *)entity->model->parts + entity->params->type_param_1;
+-    entity->model->look_at_part = part;
+-    // match: in the three loops the pointer has to be formed inside the loop
+-    for (i = ENTITY_WORK_AREA_SIZE - 1; i != -1; i--) {
+-        u8 *dest = (u8 *)&entity->ai_state;
+-
+-        dest[i] = 0;
+-    }
+-    EntityAi_SetUpdate((char *)entity, entity_type_handlers[entity->params->entity_type][1]);
+-    ai_state->think = Npc_Think;
+-    ai_state->animate = (void (*)(void))Npc_Animate;
+-    ai_state->on_hit = (void (*)(void))Npc_OnHit;
+-    ai_state->move = (void (*)(void))Npc_Move;
+-    ai_state->dormant = (void (*)(void))EntityAi_Dormant;
+-    ai_state->death = (void (*)(void))Npc_Death;
+-    for (i = 4 - 1; i != -1; i--) {
+-        entity->choice_weights[i] = 0x80;
+-    }
+-    for (i = 6 - 1; i != -1; i--) {
+-        entity->attack_weights[i] = 0x80;
+-    }
+-    ENTITY_UNK5C(entity)->as_s32 = 0;
+-    if (ENTITY_PARAMS_BITS(entity)->bit25 || ENTITY_PARAMS_BITS(entity)->bit26) {
+-        ENTITY_FLAG_BITS(entity)->bit28 = TRUE;
+-    }
 -    if (entity->spawn_info->spawn_flags & (0x8000L << 43)) {
-+    if (entity->spawn_info->spawn_flags & (0x8000LL << 43)) {
-         EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->dormant, 1);
-     } else {
-         EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->move, 0);
-@@ -620,7 +617,7 @@ void Npc_InitType81(Entity *entity) {
-     if (ENTITY_PARAMS_BITS(entity)->bit25 || ENTITY_PARAMS_BITS(entity)->bit26) {
-         ENTITY_FLAG_BITS(entity)->bit28 = TRUE;
-     }
+-        EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->dormant, 1);
+-    } else {
+-        EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->move, 0);
+-    }
+-    if (part != NULL) {
+-        Vector_Copy(ai_state->look_part_angles, part->unk50);
+-    }
+-    ai_state->pose_blend_weight = 0.5f;
+-    entity->model_alpha = (entity->params->flags & ENTITY_PARAMS_FLAG_HALF_MODEL_ALPHA) ? 0x40 : 0x80;
+-    entity->model->alpha = entity->model_alpha;
+-    Motion_ClearPartSlots(entity->model);
+-    // match: called as returning an int, which keeps $2 busy after the call
+-    ((int (*)(EntityModel *, s32, s32))Motion_StepModel)(entity->model, 0, 0);
+-    ENTITY_FLAG_BITS(entity)->bit16 = TRUE;
+-}
+-
+-/* The animate handler of types 15 and 81: as EntityAi_Animate, but the blend runs at ai_state->unk40 only in a
+-   busy-bit-2 reaction, and the head turns at the rates EntityParams.action_frames (towards the target) and unk436. */
+-static void Npc_Animate(Entity *entity) {
+-    f32 limits[4];
+-    s32 look_at_target;
+-    u32 blend_frames; // match: converted to float as unsigned
+-    s64 flags;
+-    EntityAiState *ai_state;
+-
+-    flags = entity->flags;
+-    ai_state = &entity->ai_state;
+-    if (ENTITY_FLAG_BITS(entity)->bit14) {
+-        blend_frames = entity->model->level_tables->blend_left;
+-        if (blend_frames != 0) {
+-            ENTITY_FLAG_BITS(entity)->bit34 = MOTION_BLEND_TO_POSE(entity->model, (entity->busy_flags & ENTITY_BUSY_REACTION_LIGHT) ? ai_state->pose_blend_weight : 1.0f / (f32)blend_frames);
+-        } else {
+-            ENTITY_FLAG_BITS(entity)->bit34 = Motion_Step(entity, (s32)(flags >> 11) & 7);
+-        }
+-        look_at_target = ENTITY_FLAG_BITS(entity)->bit9;
+-        limits[1] = entity->params->pitch_limit_deg * 0.017453292f;
+-        limits[0] = -entity->params->pitch_limit_deg * 0.017453292f;
+-        limits[3] = entity->params->yaw_limit_deg * 0.017453292f;
+-        limits[2] = -entity->params->yaw_limit_deg * 0.017453292f;
+-        if (look_at_target) {
+-            EntityAi_LookAtPlayer(entity, ai_state->look_part_angles, look_at_target, limits, ENTITY_CONTROLLER(entity)->action_frames);
+-        } else {
+-            EntityAi_LookAtPlayer(entity, ai_state->look_part_angles, 0, NULL, entity->params->near_distance);
+-        }
+-    }
+-}
+-
+-/* The on_hit handler of type 15: lowers the weights of the last choice (EntityAi_LowerWeightsAfterHit),
+-   forgets the target, stops the head following it, starts Npc_ReactionHeavy and marks its group record
+-   (entity_group_state[EntityParams.type_param_0].unk02). */
+-static void Npc_OnHit(Entity *entity) {
+-    EntityAi_LowerWeightsAfterHit(entity);
+-    entity->flags &= ~ENTITY_FLAG_400;
+-    entity->target = NULL;
+-    entity->flags &= ~ENTITY_FLAG_LOOK_AT_TARGET;
+-    EntityAi_SetReaction(entity, (void (*)(void))Npc_ReactionHeavy, 0);
+-    entity_group_state[ENTITY_CONTROLLER(entity)->entity_group_index].member_died = 1;
+-}
+-
+-/* The think handler of type 15, while not busy: state 4 turns to the player, state 5 watches the player until
+-   it is farther than EntityParams.attack_range (then state 6), state 6 turns back; any other state stands. */
+-void Npc_Think(Entity *entity, s32 unknown) {
+-    if (entity->busy_flags == 0) {
+-        switch (entity->state) {
+-        case 4:
+-            if (entity->params->flags & ENTITY_PARAMS_FLAG_TURNS_IN_PLACE) {
+-                Npc_ThinkTurnToPlayer(entity, unknown);
+-            } else {
+-                Npc_ThinkReactToPlayer(entity, unknown);
+-            }
+-            break;
+-        case 5:
+-            Npc_ThinkWatchPlayer(entity, unknown);
+-            if (entity->params->attack_range < entity->distance_to_player) {
+-                EntityAi_SetState((char *)entity, 6);
+-            }
+-            break;
+-        case 6:
+-            if (entity->params->flags & ENTITY_PARAMS_FLAG_TURNS_IN_PLACE) {
+-                Npc_ThinkTurnBack(entity, unknown);
+-            } else {
+-                Npc_ThinkStopWatching(entity, unknown);
+-            }
+-            break;
+-        case 0:
+-        case 1:
+-        case 2:
+-        case 3:
+-        default:
+-            Npc_ThinkStand(entity, unknown);
+-            break;
+-        }
+-    }
+-}
+-
+-/* The think function of states 0-3: the head stops following the target and the move action runs with no
+-   command (standing). */
+-static void Npc_ThinkStand(Entity *entity, int unknown) {
+-    ENTITY_FLAG_BITS(entity)->bit9 = FALSE;
+-    EntityAi_StartAction(entity, (void (*)(Entity *))entity->ai_state.move, unknown);
+-}
+-
+-/* The think function of state 4 when EntityParams.flags has no 0x80: picks the animation by where the player
+-   is (26 within EntityParams.far_distance degrees of the heading, else 28 or 27 for the side), then state 5. */
+-static void Npc_ThinkReactToPlayer(Entity *entity, s32 run_now) {
+-    EntityAiState *ai_state = &entity->ai_state;
+-    f32 angle;
+-    f32 limit;
+-    f32 direction;
+-
+-    direction = EntityMath_HeadingTo(entity->model->position, player_state.position);
+-    angle = EntityMath_AngleDifference(entity->model->rotation[1], direction);
+-    limit = (f32)ENTITY_CONTROLLER(entity)->far_distance * 0.017453292f;
+-    if (0.0f <= angle ? limit < angle : limit < -angle) {
+-        if (0.0f <= angle) {
+-            ai_state->pause_timer = MOVE_COMMAND_ANIMATION_28;
+-        } else {
+-            ai_state->pause_timer = MOVE_COMMAND_ANIMATION_27;
+-        }
+-    } else {
+-        ai_state->pause_timer = MOVE_COMMAND_ANIMATION_26;
+-    }
+-    entity->move_command = ai_state->pause_timer;
+-    EntityAi_SetState((char *)entity, 5);
+-    EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->move, run_now);
+-}
+-
+-/* The think function of state 4 when EntityParams.flags has 0x80: turns to the player (Npc_TurnToPlayer) when
+-   it is more than EntityParams.far_distance degrees off the heading, else animation 26 and state 5. */
+-static void Npc_ThinkTurnToPlayer(Entity *entity, s32 run_now) {
+-    EntityAiState *ai_state = &entity->ai_state;
+-    f32 angle;
+-    f32 limit;
+-    f32 direction;
+-
+-    direction = EntityMath_HeadingTo(entity->model->position, player_state.position);
+-    angle = EntityMath_AngleDifference(entity->model->rotation[1], direction);
+-    limit = (f32)ENTITY_CONTROLLER(entity)->far_distance * 0.017453292f;
+-    if (0.0f <= angle ? limit < angle : limit < -angle) {
+-        EntityAi_StartAction(entity, Npc_TurnToPlayer, run_now);
+-    } else {
+-        ai_state->pause_timer = MOVE_COMMAND_ANIMATION_26;
+-        entity->move_command = MOVE_COMMAND_ANIMATION_26;
+-        EntityAi_SetState((char *)entity, 5);
+-        EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->move, run_now);
+-    }
+-}
+-
+-/* The think function of state 5: the head follows the target (flag bit 9) and the animation picked in state 4
+-   goes on. */
+-static void Npc_ThinkWatchPlayer(Entity *entity, int unknown) {
+-    EntityAiState *ai_state = &entity->ai_state;
+-    u16 timer = ai_state->pause_timer;
+-
+-    ENTITY_FLAGS(entity) |= 0x200;
+-    entity->move_command = timer;
+-    EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->move, unknown);
+-}
+-
+-/* The think function of state 6 when EntityParams.flags has no 0x80: the head stops following the target,
+-   state 0. */
+-static void Npc_ThinkStopWatching(Entity *entity, int unknown) {
+-    EntityAiState *ai_state = &entity->ai_state;
+-
+-    ai_state->pause_timer = 0;
+-    ENTITY_FLAG_BITS(entity)->bit9 = FALSE;
+-    EntityAi_SetState((char *)entity, 0);
+-    EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->move, unknown);
+-}
+-
+-/* The think function of state 6 when EntityParams.flags has 0x80: turns back to the spawn heading
+-   (Npc_TurnToSpawnHeading) when more than EntityParams.far_distance degrees off it, else as Npc_ThinkStopWatching. */
+-static void Npc_ThinkTurnBack(Entity *entity, s32 run_now) {
+-    EntityAiState *ai_state = &entity->ai_state;
+-    f32 angle;
+-    f32 limit;
+-
+-    angle = EntityMath_AngleDifference(entity->model->rotation[1], entity->spawn_info->spawn_rotation_y);
+-    limit = (f32)ENTITY_CONTROLLER(entity)->far_distance * 0.017453292f;
+-    if (0.0f <= angle ? limit < angle : limit < -angle) {
+-        EntityAi_StartAction(entity, Npc_TurnToSpawnHeading, run_now);
+-    } else {
+-        ai_state->pause_timer = 0;
+-        ENTITY_FLAG_BITS(entity)->bit9 = FALSE;
+-        EntityAi_SetState((char *)entity, 0);
+-        EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->move, run_now);
+-    }
+-}
+-
+-/* An action (busy bit 0x1000): plays the turning animation for the side the player is on (27 or 28; 30 or 31
+-   in spawn mode 1 when its map_script_flags entry is set) and turns the body to the heading towards the player
+-   (Entity.heading_to_player). */
+-static void Npc_TurnToPlayer(Entity *entity) {
+-    EntityAiState *ai_state = &entity->ai_state;
+-    f32 yaw;
+-    f32 angle;
+-
+-    entity->busy_flags |= ENTITY_BUSY_1000;
+-    switch (entity->action_step) {
+-    case 0:
+-        angle = EntityMath_AngleDifference(entity->model->rotation[1], entity->heading_to_player);
+-        if (entity->spawn_info->spawn_mode == 1
+-            && map_script_flags[entity->spawn_info->variant][entity->spawn_info->map_object_id] == entity->spawn_info->second_map_object_id) {
+-            if (0.0f <= angle) {
+-                Motion_Start(entity, 0x1F, 0, entity->params->motion_blend_frames, 0);
+-            } else {
+-                Motion_Start(entity, 0x1E, 0, entity->params->motion_blend_frames, 0);
+-            }
+-        } else {
+-            if (0.0f <= angle) {
+-                Motion_Start(entity, 0x1C, 0, entity->params->motion_blend_frames, 0);
+-            } else {
+-                Motion_Start(entity, 0x1B, 0, entity->params->motion_blend_frames, 0);
+-            }
+-        }
+-        ENTITY_FLAG_BITS(entity)->bits11 = 0;
+-        entity->action_step++;
+-    case 1:
+-        if (entity->model->level_tables->blend_left == 0) {
+-            entity->action_timer = EntityAi_AnimationFrameCount(entity, entity->animation_index);
+-            entity->action_step++;
+-        }
+-        break;
+-    case 2:
+-        yaw = entity->model->rotation[1];
+-        EntityMath_EaseAngleToward(&yaw, entity->heading_to_player, entity->action_timer);
+-        entity->turn_delta_yaw += yaw - entity->model->rotation[1];
+-        if (ENTITY_FLAG_BITS(entity)->bit34) {
+-            entity->busy_flags = 0;
+-            entity->move_command = 0;
+-            entity->action_timer = 0;
+-            if (ENTITY_FLAG_BITS(entity)->bit5) {
+-                entity->ai_state.think(entity, 1);
+-            } else {
+-                EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->move, 1);
+-            }
+-        }
+-        break;
+-    }
+-}
+-
+-/* An action (busy bit 0x1000): as Npc_TurnToPlayer, towards the heading in the spawn record
+-   (EntitySpawnInfo.spawn_rotation_y). */
+-static void Npc_TurnToSpawnHeading(Entity *entity) {
+-    EntityAiState *ai_state = &entity->ai_state;
+-    f32 yaw;
+-    f32 angle;
+-
+-    entity->busy_flags |= ENTITY_BUSY_1000;
+-    switch (entity->action_step) {
+-    case 0:
+-        angle = EntityMath_AngleDifference(entity->model->rotation[1], entity->spawn_info->spawn_rotation_y);
+-        if (entity->spawn_info->spawn_mode == 1
+-            && map_script_flags[entity->spawn_info->variant][entity->spawn_info->map_object_id] == entity->spawn_info->second_map_object_id) {
+-            if (0.0f <= angle) {
+-                Motion_Start(entity, 0x1F, 0, entity->params->motion_blend_frames, 0);
+-            } else {
+-                Motion_Start(entity, 0x1E, 0, entity->params->motion_blend_frames, 0);
+-            }
+-        } else {
+-            if (0.0f <= angle) {
+-                Motion_Start(entity, 0x1C, 0, entity->params->motion_blend_frames, 0);
+-            } else {
+-                Motion_Start(entity, 0x1B, 0, entity->params->motion_blend_frames, 0);
+-            }
+-        }
+-        ENTITY_FLAG_BITS(entity)->bits11 = 0;
+-        entity->action_step++;
+-    case 1:
+-        if (entity->model->level_tables->blend_left == 0) {
+-            entity->action_timer = EntityAi_AnimationFrameCount(entity, entity->animation_index);
+-            entity->action_step++;
+-        }
+-        break;
+-    case 2:
+-        yaw = entity->model->rotation[1];
+-        EntityMath_EaseAngleToward(&yaw, entity->spawn_info->spawn_rotation_y, entity->action_timer);
+-        entity->turn_delta_yaw += yaw - entity->model->rotation[1];
+-        if (ENTITY_FLAG_BITS(entity)->bit34) {
+-            entity->busy_flags = 0;
+-            entity->move_command = 0;
+-            entity->action_timer = 0;
+-            if (ENTITY_FLAG_BITS(entity)->bit5) {
+-                entity->ai_state.think(entity, 1);
+-            } else {
+-                EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->move, 1);
+-            }
+-        }
+-        break;
+-    }
+-}
+-
+-/* The reaction to every hit (busy bit 4): as EntityAi_ReactionHeavy, with animation 18 instead of 15 in spawn
+-   mode 1 when its map_script_flags entry is set. */
+-static void Npc_ReactionHeavy(Entity *entity) {
+-    EntityAiState *ai_state = &entity->ai_state;
+-    EntityParams *params;
+-    s32 kind;
+-
+-    entity->busy_flags = ENTITY_BUSY_REACTION_HEAVY;
+-    switch (entity->reaction_step) {
+-    case 0:
+-        if (entity->spawn_info->spawn_mode == 1
+-            && map_script_flags[entity->spawn_info->variant][entity->spawn_info->map_object_id] == entity->spawn_info->second_map_object_id) {
+-            Motion_Start(entity, 0x12, 0, 5, 1);
+-        } else {
+-            Motion_Start(entity, 0xF, 0, 5, 1);
+-        }
+-        params = entity->params;
+-        if (params->flags & ENTITY_PARAMS_FLAG_MOTION_DOES_NOT_MOVE) {
+-            ENTITY_FLAG_BITS(entity)->bits11 = 0;
+-        } else {
+-            kind = 1;
+-            if (ENTITY_PARAMS_MOVEMENT_KIND(params) == ENTITY_PARAMS_MOVEMENT_1) {
+-                kind = 2;
+-            }
+-            ENTITY_FLAG_BITS(entity)->bits11 = kind;
+-        }
+-        ai_state->turn_rate = 0.0f;
+-        ENTITY_FLAG_BITS(entity)->bit14 = 1;
+-        ENTITY_FLAG_BITS(entity)->bit19 = 0;
+-        ENTITY_FLAG_BITS(entity)->bit35 = 0;
+-        if (ENTITY_PARAMS_MOVEMENT_KIND(params) == ENTITY_PARAMS_MOVEMENT_WALK) {
+-            ENTITY_FLAG_BITS(entity)->bit28 = 0;
+-        }
+-        ENTITY_FLAG_BITS(entity)->bit10 = 0;
+-        ENTITY_FLAG_BITS(entity)->bit9 = 0;
+-        entity->reaction_step++;
+-        break;
+-    case 1:
+-        if (entity->model->level_tables->blend_left == 0) {
+-            entity->reaction_step++;
+-        }
+-        break;
+-    case 2:
+-        if (ENTITY_FLAG_BITS(entity)->bit34) {
+-            EntityAi_SetAttackDelay(entity, entity->params->attack_delay);
+-            EntityAi_SetReaction(entity, NULL, 0);
+-            entity->busy_flags = 0;
+-            entity->move_command = 0;
+-            entity->action_timer = 0;
+-            if (ENTITY_FLAG_BITS(entity)->bit5) {
+-                ai_state->think(entity, 1);
+-            } else {
+-                EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->move, 1);
+-            }
+-        }
+-        break;
+-    }
+-}
+-
+-/* The death action of types 15 and 81 (busy bit 0x40): as EntityAi_Death (animation 19 instead of 16 in spawn
+-   mode 1 when its map_script_flags entry is set); also writes into its group record whether the player killed it
+-   (1) or not (2), and sets story_flags[13] when the player did. */
+-static void Npc_Death(Entity *entity) {
+-    EntityParams *params;
+-    s32 kind;
+-
+-    entity->busy_flags = ENTITY_BUSY_DEATH;
+-    switch (entity->action_step) {
+-    case 0:
+-        if (entity->spawn_info->spawn_mode == 1
+-            && map_script_flags[entity->spawn_info->variant][entity->spawn_info->map_object_id] == entity->spawn_info->second_map_object_id) {
+-            Motion_Start(entity, 0x13, 0, 5, 1);
+-        } else {
+-            Motion_Start(entity, 0x10, 0, 5, 1);
+-        }
+-        params = entity->params;
+-        if (params->flags & ENTITY_PARAMS_FLAG_MOTION_DOES_NOT_MOVE) {
+-            ENTITY_FLAG_BITS(entity)->bits11 = 0;
+-        } else {
+-            kind = 1;
+-            if (ENTITY_PARAMS_MOVEMENT_KIND(params) == ENTITY_PARAMS_MOVEMENT_1) {
+-                kind = 2;
+-            }
+-            ENTITY_FLAG_BITS(entity)->bits11 = kind;
+-        }
+-        ENTITY_FLAG_BITS(entity)->bit14 = 1;
+-        ENTITY_FLAG_BITS(entity)->bit20 = 1;
+-        ENTITY_FLAG_BITS(entity)->bits2 = 1;
+-        ENTITY_FLAG_BITS(entity)->bit27 = 1;
+-        ENTITY_FLAG_BITS(entity)->bit26 = 1;
+-        ENTITY_FLAG_BITS(entity)->bit9 = 0;
+-        entity->action_step++;
+-    case 1:
+-        if (entity->model->level_tables->blend_left == 0) {
+-            entity->action_step++;
+-        }
+-        break;
+-    case 2:
+-        if (ENTITY_FLAG_BITS(entity)->bit34) {
+-            entity->action_timer = 20;
+-            ENTITY_FLAG_BITS(entity)->bit14 = 0;
+-            ENTITY_FLAG_BITS(entity)->bits2 = 2;
+-            ENTITY_FLAG_BITS(entity)->bit4 = 1;
+-            EntityEvent_OnDeath(entity);
+-            entity_group_state[ENTITY_CONTROLLER(entity)->entity_group_index].unk00 = ((s32)(entity->flags >> 38) & 3) ? 1 : 2;
+-            if ((s32)(entity->flags >> 38) & 3) {
+-                story_flags[0xD] = 1;
+-            }
+-            entity->action_step++;
+-        }
+-        break;
+-    case 3:
+-        if (entity->action_timer != 0) {
+-            entity->model->alpha = (f32)entity->model_alpha * (f32)entity->action_timer / 20.0f;
+-        } else {
+-            ENTITY_FLAG_BITS(entity)->bits2 = 3;
+-            ENTITY_FLAG_BITS(entity)->bit1 = 0;
+-        }
+-        break;
+-    }
+-}
+-
+-/* The move action of types 15 and 81: as EntityAi_Move for forward and back only; plays animation 17 in spawn
+-   mode 1 when its map_script_flags entry is set, and animations 26-28 for the commands 0x1000, 0x2000 and 0x4000. */
+-static void Npc_Move(Entity *entity) {
+-    EntityAiState *ai_state = &entity->ai_state;
+-    f32 *vector;
+-    f32 turn;
+-    f32 amount;
+-
+-    turn = 0.0f;
+-    if (entity->move_command & MOVE_COMMAND_TURN_LEFT) {
+-        ai_state->turn_rate -= entity->params->turn_step_per_frame;
+-        if (ai_state->turn_rate < -entity->params->turn_limit) {
+-            ai_state->turn_rate = -entity->params->turn_limit;
+-        }
+-    } else if (entity->move_command & MOVE_COMMAND_TURN_RIGHT) {
+-        ai_state->turn_rate += entity->params->turn_step_per_frame;
+-        if (entity->params->turn_limit < ai_state->turn_rate) {
+-            ai_state->turn_rate = entity->params->turn_limit;
+-        }
+-    } else {
+-        ai_state->turn_rate = turn;
+-    }
+-    turn = ai_state->turn_rate;
+-    if (entity->move_command & MOVE_COMMAND_TURN_FAST) {
+-        turn += turn;
+-    }
+-    entity->turn_delta_yaw += turn;
+-    if (ENTITY_FLAG_BITS(entity)->bits11 == 0) {
+-        vector = ENTITY_SCRATCH_VECTOR;
+-        vector[0] = vector[1] = vector[2] = vector[3] = 0.0f;
+-        if (entity->move_command & MOVE_COMMAND_FORWARD_BACK) {
+-            amount = 0.0f;
+-            if (entity->move_command & MOVE_COMMAND_FORWARD) {
+-                amount = -1.0f;
+-            } else if (entity->move_command & MOVE_COMMAND_BACK) {
+-                amount = 1.0f;
+-            }
+-            vector[2] += amount;
+-        }
+-        if (entity->move_command & MOVE_COMMAND_FORWARD_BACK) {
+-            ai_state->move_speed = EntityAi_Accelerate(entity, ai_state->move_speed);
+-            amount = ai_state->move_speed;
+-            if (entity->move_command & MOVE_COMMAND_RUN) {
+-                amount += amount;
+-            }
+-            sceVu0RotMatrixZ(ENTITY_SCRATCH_MATRIX, identity_matrix, entity->model->rotation[2]);
+-            sceVu0RotMatrixX(ENTITY_SCRATCH_MATRIX, ENTITY_SCRATCH_MATRIX, entity->model->rotation[0]);
+-            sceVu0RotMatrixY(ENTITY_SCRATCH_MATRIX, ENTITY_SCRATCH_MATRIX, entity->model->rotation[1]);
+-            Vector_ApplyMatrix(ENTITY_SCRATCH_VECTOR, ENTITY_SCRATCH_MATRIX, ENTITY_SCRATCH_VECTOR);
+-            Vector_Normalize(ENTITY_SCRATCH_VECTOR, ENTITY_SCRATCH_VECTOR);
+-            Vector_Scale(ENTITY_SCRATCH_VECTOR, ENTITY_SCRATCH_VECTOR, amount);
+-            entity->move_delta_x += ENTITY_SCRATCH_VECTOR[0];
+-            entity->move_delta_y += ENTITY_SCRATCH_VECTOR[1];
+-            entity->move_delta_z += ENTITY_SCRATCH_VECTOR[2];
+-        } else {
+-            ai_state->move_speed = 0.0f;
+-        }
+-    } else {
+-        ai_state->move_speed = 0.0f;
+-    }
+-    if (entity->spawn_info->spawn_mode == 1
+-        && map_script_flags[entity->spawn_info->variant][entity->spawn_info->map_object_id] == entity->spawn_info->second_map_object_id) {
+-        Motion_Start(entity, 0x11, 0, entity->params->motion_blend_frames, 0);
+-    } else if (entity->move_command & MOVE_COMMAND_FORWARD) {
+-        if (entity->move_command & MOVE_COMMAND_RUN) {
+-            Motion_Start(entity, 4, 0, entity->params->motion_blend_frames >> 1, 0);
+-        } else {
+-            Motion_Start(entity, 3, 0, entity->params->motion_blend_frames, 0);
+-        }
+-    } else if (entity->move_command & MOVE_COMMAND_BACK) {
+-        Motion_Start(entity, 5, 0, entity->params->motion_blend_frames, 0);
+-    } else if (entity->move_command & MOVE_COMMAND_ANIMATION_26) {
+-        Motion_Start(entity, 0x1A, 0, entity->params->motion_blend_frames, 0);
+-    } else if (entity->move_command & MOVE_COMMAND_ANIMATION_27) {
+-        Motion_Start(entity, 0x1B, 0, entity->params->motion_blend_frames, 0);
+-    } else if (entity->move_command & MOVE_COMMAND_ANIMATION_28) {
+-        Motion_Start(entity, 0x1C, 0, entity->params->motion_blend_frames, 0);
+-    } else if (entity->move_command & MOVE_COMMAND_TURNS) {
+-        Motion_Start(entity, 3, 0, entity->params->motion_blend_frames, 0);
+-    } else {
+-        Motion_Start(entity, 0, 0, entity->params->motion_blend_frames, 0);
+-    }
+-}
+-
+-/* The set-up function of entity type 81: as Npc_Init, with Npc_ThinkType81 and Npc_OnHitType81. */
+-void Npc_InitType81(Entity *entity) {
+-    EntityAiState *ai_state = &entity->ai_state;
+-    u8 *unkBC = entity->choice_weights;
+-    u8 *unkC0 = entity->attack_weights;
+-    EntityModelPart80 *part;
+-    s32 i;
+-
+-    part = (EntityModelPart80 *)entity->model->parts + entity->params->type_param_1;
+-    entity->model->look_at_part = part;
+-    // match: in the three loops the pointer has to be formed inside the loop
+-    for (i = ENTITY_WORK_AREA_SIZE - 1; i != -1; i--) {
+-        u8 *dest = (u8 *)&entity->ai_state;
+-
+-        dest[i] = 0;
+-    }
+-    EntityAi_SetUpdate((char *)entity, entity_type_handlers[entity->params->entity_type][1]);
+-    ai_state->think = (void (*)(Entity *, s32))Npc_ThinkType81;
+-    ai_state->animate = (void (*)(void))Npc_Animate;
+-    ai_state->on_hit = (void (*)(void))Npc_OnHitType81;
+-    ai_state->move = (void (*)(void))Npc_Move;
+-    ai_state->dormant = (void (*)(void))EntityAi_Dormant;
+-    ai_state->death = (void (*)(void))Npc_Death;
+-    for (i = 4 - 1; i != -1; i--) {
+-        entity->choice_weights[i] = 0x80;
+-    }
+-    for (i = 6 - 1; i != -1; i--) {
+-        entity->attack_weights[i] = 0x80;
+-    }
+-    ENTITY_UNK5C(entity)->as_s32 = 0;
+-    if (ENTITY_PARAMS_BITS(entity)->bit25 || ENTITY_PARAMS_BITS(entity)->bit26) {
+-        ENTITY_FLAG_BITS(entity)->bit28 = TRUE;
+-    }
 -    if (entity->spawn_info->spawn_flags & (0x8000L << 43)) {
-+    if (entity->spawn_info->spawn_flags & (0x8000LL << 43)) {
-         EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->dormant, 1);
-     } else {
-         EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->move, 0);
-@@ -672,7 +669,7 @@ static void Npc_ThinkType81(Entity *entity, s32 run_now) {
- }
- 
- /* The think function of type 81 that stands: as Npc_ThinkStand. */
+-        EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->dormant, 1);
+-    } else {
+-        EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->move, 0);
+-    }
+-    if (part != NULL) {
+-        Vector_Copy(ai_state->look_part_angles, part->unk50);
+-    }
+-    ai_state->pose_blend_weight = 0.5f;
+-    entity->model_alpha = (entity->params->flags & ENTITY_PARAMS_FLAG_HALF_MODEL_ALPHA) ? 0x40 : 0x80;
+-    entity->model->alpha = entity->model_alpha;
+-    Motion_ClearPartSlots(entity->model);
+-    // match: called as returning an int, which keeps $2 busy after the call
+-    ((int (*)(EntityModel *, s32, s32))Motion_StepModel)(entity->model, 0, 0);
+-    ENTITY_FLAG_BITS(entity)->bit16 = TRUE;
+-}
+-
+-/* The on_hit handler of type 81: as Npc_OnHit, and sets flag bit 29 when the player dealt the hit (flag bits
+-   38-39). */
+-static void Npc_OnHitType81(Entity *entity) {
+-    EntityAi_LowerWeightsAfterHit(entity);
+-    entity->target = NULL;
+-    entity->flags &= ~ENTITY_FLAG_400;
+-    entity->flags &= ~ENTITY_FLAG_LOOK_AT_TARGET;
+-    EntityAi_SetReaction(entity, (void (*)(void))Npc_ReactionHeavy, 0);
+-    entity_group_state[ENTITY_CONTROLLER(entity)->entity_group_index].member_died = 1;
+-    if (((u64)entity->flags >> 38) & 3) {
+-        entity->flags |= ENTITY_FLAG_20000000;
+-    }
+-}
+-
+-/* The think handler of type 81: clears flag bit 29, updates what it knows of the player every tenth frame,
+-   walks back while flag bit 53 is set, else stands. */
+-static void Npc_ThinkType81(Entity *entity, s32 run_now) {
+-    s32 mask = ~ENTITY_FLAG_20000000;
+-
+-    entity->flags &= mask;
+-    if (frame_counter % 10U == entity->spawn_index % 10U) {
+-        EntityAi_SensePlayer(entity, 1);
+-    }
+-    if (entity->busy_flags != 0) {
+-        return;
+-    }
+-    EntityAi_CheckFarFromSpawn((char *)entity);
+-    if ((s32)(entity->flags >> 53) & 1) {
+-        EntityAi_ThinkReturn(entity, run_now);
+-        return;
+-    }
+-    Npc_ThinkType81Stand(entity, run_now);
+-}
+-
+-/* The think function of type 81 that stands: as Npc_ThinkStand. */
 -static int Npc_ThinkType81Stand(void *entity_ptr, int unknown) {
+-    Entity *entity = entity_ptr;
+-
+-    ENTITY_FLAG_BITS(entity)->bit9 = FALSE;
+-    EntityAi_StartAction(entity, (void (*)(Entity *))entity->ai_state.move, unknown);
+-}
++/* The talking characters: entity types 15 and 81. Every character a Recollection page describes has a chr.prm
++   record of type 15 (from the game data). Type 15 turns to the player and watches it while scripts put it in
++   states 4 to 6; type 81 only stands and walks back to its spawn point. */
++#include "entity/npc.h"
++#include "map/map.h"
++#include "port/generated_map_image.h"
++#include "entity/entity_ai_handlers.h"
++#include "entity/entity_ai_choice.h"
++#include "entity/entity_events.h"
++#include "model/motion.h"
++#include "entity/entity_math.h"
++#include <libvu0.h>
++
++void EntityAi_SetUpdate(char *, void (*)(Entity *));
++int EntityAi_StartAction(Entity *entity, void (*handler)(Entity *), int run_now);
++void Vector_Copy(void *, void *);
++extern void (*entity_type_handlers[][2])(Entity *);
++int EntityAi_LookAtPlayer(Entity *, void *, s32, void *, f32);
++extern EntityGroupRecord entity_group_state[];
++int EntityAi_SetReaction(Entity *entity, void (*reaction)(void), int run_now);
++void EntityAi_SetState(char *, u8);
++extern PlayerData player_state;
++extern MapSlot map_slots[];
++extern u8 map_script_flags[0x80][0x40];
++int EntityAi_AnimationFrameCount(void *, int);
++void EntityAi_SetAttackDelay(Entity *, s32);
++extern char story_flags[0x40];
++extern f32 identity_matrix[16];
++void Vector_ApplyMatrix(void *, void *, void *);
++void Vector_Normalize(void *, void *);
++void Vector_Scale(float *, float *, float);
++float EntityAi_Accelerate(Entity *, float);
++extern u32 frame_counter;
++void EntityAi_SensePlayer(Entity *, s32);
++void EntityAi_CheckFarFromSpawn(char *);
++
++/* Motion_BlendToPose, which returns the blend frames left. */
++#define MOTION_BLEND_TO_POSE ((int (*)(EntityModel *, f32))Motion_BlendToPose)
++
++static void Npc_Animate(Entity *entity);
++static void Npc_OnHit(Entity *entity);
++static void Npc_ThinkStand(Entity *entity, int unknown);
++static void Npc_ThinkReactToPlayer(Entity *entity, s32 run_now);
++static void Npc_ThinkTurnToPlayer(Entity *entity, s32 run_now);
++static void Npc_ThinkWatchPlayer(Entity *entity, int unknown);
++static void Npc_ThinkStopWatching(Entity *entity, int unknown);
++static void Npc_ThinkTurnBack(Entity *entity, s32 run_now);
++static void Npc_TurnToPlayer(Entity *entity);
++static void Npc_TurnToSpawnHeading(Entity *entity);
++static void Npc_ReactionHeavy(Entity *entity);
++static void Npc_Death(Entity *entity);
++static void Npc_Move(Entity *entity);
++static void Npc_OnHitType81(Entity *entity);
++static void Npc_ThinkType81(Entity *entity, s32 run_now);
++static void Npc_ThinkType81Stand(void *entity_ptr, int unknown);
++
++int Npc_IsGeneratedLynn(const Entity *entity) {
++    const EntitySpawnInfo *info = entity->spawn_info;
++    return port_generated_is_lynn(map_slots[entity->group_id].tag, info->type_id,
++                                  ((const EntitySpawnFlags *)&info->spawn_flags)->bytes[4]);
++}
++
++/* The set-up function of entity type 15, the talking characters (chr.prm): as EntityAi_InitDefaults, with the
++   Npc_ handlers, its look part from EntityParams.type_param_1, and flag bit 16 set. */
++void Npc_Init(Entity *entity) {
++    EntityAiState *ai_state = &entity->ai_state;
++    u8 *unkBC = entity->choice_weights;
++    u8 *unkC0 = entity->attack_weights;
++    EntityModelPart80 *part;
++    s32 i;
++
++    part = (EntityModelPart80 *)entity->model->parts + entity->params->type_param_1;
++    entity->model->look_at_part = part;
++    // match: in the three loops the pointer has to be formed inside the loop
++    for (i = ENTITY_WORK_AREA_SIZE - 1; i != -1; i--) {
++        u8 *dest = (u8 *)&entity->ai_state;
++
++        dest[i] = 0;
++    }
++    EntityAi_SetUpdate((char *)entity, entity_type_handlers[entity->params->entity_type][1]);
++    ai_state->think = Npc_Think;
++    ai_state->animate = (void (*)(void))Npc_Animate;
++    ai_state->on_hit = (void (*)(void))Npc_OnHit;
++    ai_state->move = (void (*)(void))Npc_Move;
++    ai_state->dormant = (void (*)(void))EntityAi_Dormant;
++    ai_state->death = (void (*)(void))Npc_Death;
++    for (i = 4 - 1; i != -1; i--) {
++        entity->choice_weights[i] = 0x80;
++    }
++    for (i = 6 - 1; i != -1; i--) {
++        entity->attack_weights[i] = 0x80;
++    }
++    ENTITY_UNK5C(entity)->as_s32 = 0;
++    if (ENTITY_PARAMS_BITS(entity)->bit25 || ENTITY_PARAMS_BITS(entity)->bit26) {
++        ENTITY_FLAG_BITS(entity)->bit28 = TRUE;
++    }
++    if (entity->spawn_info->spawn_flags & (0x8000LL << 43)) {
++        EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->dormant, 1);
++    } else {
++        EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->move, 0);
++    }
++    if (part != NULL) {
++        Vector_Copy(ai_state->look_part_angles, part->unk50);
++    }
++    ai_state->pose_blend_weight = 0.5f;
++    entity->model_alpha = (entity->params->flags & ENTITY_PARAMS_FLAG_HALF_MODEL_ALPHA) ? 0x40 : 0x80;
++    entity->model->alpha = entity->model_alpha;
++    Motion_ClearPartSlots(entity->model);
++    // match: called as returning an int, which keeps $2 busy after the call
++    ((int (*)(EntityModel *, s32, s32))Motion_StepModel)(entity->model, 0, 0);
++    ENTITY_FLAG_BITS(entity)->bit16 = TRUE;
++}
++
++/* The animate handler of types 15 and 81: as EntityAi_Animate, but the blend runs at ai_state->unk40 only in a
++   busy-bit-2 reaction, and the head turns at the rates EntityParams.action_frames (towards the target) and unk436. */
++static void Npc_Animate(Entity *entity) {
++    f32 limits[4];
++    s32 look_at_target;
++    u32 blend_frames; // match: converted to float as unsigned
++    s64 flags;
++    EntityAiState *ai_state;
++
++    flags = entity->flags;
++    ai_state = &entity->ai_state;
++    if (ENTITY_FLAG_BITS(entity)->bit14) {
++        blend_frames = entity->model->level_tables->blend_left;
++        if (blend_frames != 0) {
++            ENTITY_FLAG_BITS(entity)->bit34 = MOTION_BLEND_TO_POSE(entity->model, (entity->busy_flags & ENTITY_BUSY_REACTION_LIGHT) ? ai_state->pose_blend_weight : 1.0f / (f32)blend_frames);
++        } else {
++            ENTITY_FLAG_BITS(entity)->bit34 = Motion_Step(entity, (s32)(flags >> 11) & 7);
++        }
++        look_at_target = ENTITY_FLAG_BITS(entity)->bit9;
++        limits[1] = entity->params->pitch_limit_deg * 0.017453292f;
++        limits[0] = -entity->params->pitch_limit_deg * 0.017453292f;
++        limits[3] = entity->params->yaw_limit_deg * 0.017453292f;
++        limits[2] = -entity->params->yaw_limit_deg * 0.017453292f;
++        if (look_at_target) {
++            EntityAi_LookAtPlayer(entity, ai_state->look_part_angles, look_at_target, limits, ENTITY_CONTROLLER(entity)->action_frames);
++        } else {
++            EntityAi_LookAtPlayer(entity, ai_state->look_part_angles, 0, NULL, entity->params->near_distance);
++        }
++    }
++}
++
++/* The on_hit handler of type 15: lowers the weights of the last choice (EntityAi_LowerWeightsAfterHit),
++   forgets the target, stops the head following it, starts Npc_ReactionHeavy and marks its group record
++   (entity_group_state[EntityParams.type_param_0].unk02). */
++static void Npc_OnHit(Entity *entity) {
++    EntityAi_LowerWeightsAfterHit(entity);
++    entity->flags &= ~ENTITY_FLAG_400;
++    entity->target = NULL;
++    entity->flags &= ~ENTITY_FLAG_LOOK_AT_TARGET;
++    EntityAi_SetReaction(entity, (void (*)(void))Npc_ReactionHeavy, 0);
++    if (!Npc_IsGeneratedLynn(entity))
++        entity_group_state[ENTITY_CONTROLLER(entity)->entity_group_index].member_died = 1;
++}
++
++/* The think handler of type 15, while not busy: state 4 turns to the player, state 5 watches the player until
++   it is farther than EntityParams.attack_range (then state 6), state 6 turns back; any other state stands. */
++void Npc_Think(Entity *entity, s32 unknown) {
++    if (entity->busy_flags == 0) {
++        switch (entity->state) {
++        case 4:
++            if (entity->params->flags & ENTITY_PARAMS_FLAG_TURNS_IN_PLACE) {
++                Npc_ThinkTurnToPlayer(entity, unknown);
++            } else {
++                Npc_ThinkReactToPlayer(entity, unknown);
++            }
++            break;
++        case 5:
++            Npc_ThinkWatchPlayer(entity, unknown);
++            if (entity->params->attack_range < entity->distance_to_player) {
++                EntityAi_SetState((char *)entity, 6);
++            }
++            break;
++        case 6:
++            if (entity->params->flags & ENTITY_PARAMS_FLAG_TURNS_IN_PLACE) {
++                Npc_ThinkTurnBack(entity, unknown);
++            } else {
++                Npc_ThinkStopWatching(entity, unknown);
++            }
++            break;
++        case 0:
++        case 1:
++        case 2:
++        case 3:
++        default:
++            Npc_ThinkStand(entity, unknown);
++            break;
++        }
++    }
++}
++
++/* The think function of states 0-3: the head stops following the target and the move action runs with no
++   command (standing). */
++static void Npc_ThinkStand(Entity *entity, int unknown) {
++    ENTITY_FLAG_BITS(entity)->bit9 = FALSE;
++    EntityAi_StartAction(entity, (void (*)(Entity *))entity->ai_state.move, unknown);
++}
++
++/* The think function of state 4 when EntityParams.flags has no 0x80: picks the animation by where the player
++   is (26 within EntityParams.far_distance degrees of the heading, else 28 or 27 for the side), then state 5. */
++static void Npc_ThinkReactToPlayer(Entity *entity, s32 run_now) {
++    EntityAiState *ai_state = &entity->ai_state;
++    f32 angle;
++    f32 limit;
++    f32 direction;
++
++    direction = EntityMath_HeadingTo(entity->model->position, player_state.position);
++    angle = EntityMath_AngleDifference(entity->model->rotation[1], direction);
++    limit = (f32)ENTITY_CONTROLLER(entity)->far_distance * 0.017453292f;
++    if (0.0f <= angle ? limit < angle : limit < -angle) {
++        if (0.0f <= angle) {
++            ai_state->pause_timer = MOVE_COMMAND_ANIMATION_28;
++        } else {
++            ai_state->pause_timer = MOVE_COMMAND_ANIMATION_27;
++        }
++    } else {
++        ai_state->pause_timer = MOVE_COMMAND_ANIMATION_26;
++    }
++    entity->move_command = ai_state->pause_timer;
++    EntityAi_SetState((char *)entity, 5);
++    EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->move, run_now);
++}
++
++/* The think function of state 4 when EntityParams.flags has 0x80: turns to the player (Npc_TurnToPlayer) when
++   it is more than EntityParams.far_distance degrees off the heading, else animation 26 and state 5. */
++static void Npc_ThinkTurnToPlayer(Entity *entity, s32 run_now) {
++    EntityAiState *ai_state = &entity->ai_state;
++    f32 angle;
++    f32 limit;
++    f32 direction;
++
++    direction = EntityMath_HeadingTo(entity->model->position, player_state.position);
++    angle = EntityMath_AngleDifference(entity->model->rotation[1], direction);
++    limit = (f32)ENTITY_CONTROLLER(entity)->far_distance * 0.017453292f;
++    if (0.0f <= angle ? limit < angle : limit < -angle) {
++        EntityAi_StartAction(entity, Npc_TurnToPlayer, run_now);
++    } else {
++        ai_state->pause_timer = MOVE_COMMAND_ANIMATION_26;
++        entity->move_command = MOVE_COMMAND_ANIMATION_26;
++        EntityAi_SetState((char *)entity, 5);
++        EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->move, run_now);
++    }
++}
++
++/* The think function of state 5: the head follows the target (flag bit 9) and the animation picked in state 4
++   goes on. */
++static void Npc_ThinkWatchPlayer(Entity *entity, int unknown) {
++    EntityAiState *ai_state = &entity->ai_state;
++    u16 timer = ai_state->pause_timer;
++
++    ENTITY_FLAGS(entity) |= 0x200;
++    entity->move_command = timer;
++    EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->move, unknown);
++}
++
++/* The think function of state 6 when EntityParams.flags has no 0x80: the head stops following the target,
++   state 0. */
++static void Npc_ThinkStopWatching(Entity *entity, int unknown) {
++    EntityAiState *ai_state = &entity->ai_state;
++
++    ai_state->pause_timer = 0;
++    ENTITY_FLAG_BITS(entity)->bit9 = FALSE;
++    EntityAi_SetState((char *)entity, 0);
++    EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->move, unknown);
++}
++
++/* The think function of state 6 when EntityParams.flags has 0x80: turns back to the spawn heading
++   (Npc_TurnToSpawnHeading) when more than EntityParams.far_distance degrees off it, else as Npc_ThinkStopWatching. */
++static void Npc_ThinkTurnBack(Entity *entity, s32 run_now) {
++    EntityAiState *ai_state = &entity->ai_state;
++    f32 angle;
++    f32 limit;
++
++    angle = EntityMath_AngleDifference(entity->model->rotation[1], entity->spawn_info->spawn_rotation_y);
++    limit = (f32)ENTITY_CONTROLLER(entity)->far_distance * 0.017453292f;
++    if (0.0f <= angle ? limit < angle : limit < -angle) {
++        EntityAi_StartAction(entity, Npc_TurnToSpawnHeading, run_now);
++    } else {
++        ai_state->pause_timer = 0;
++        ENTITY_FLAG_BITS(entity)->bit9 = FALSE;
++        EntityAi_SetState((char *)entity, 0);
++        EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->move, run_now);
++    }
++}
++
++/* An action (busy bit 0x1000): plays the turning animation for the side the player is on (27 or 28; 30 or 31
++   in spawn mode 1 when its map_script_flags entry is set) and turns the body to the heading towards the player
++   (Entity.heading_to_player). */
++static void Npc_TurnToPlayer(Entity *entity) {
++    EntityAiState *ai_state = &entity->ai_state;
++    f32 yaw;
++    f32 angle;
++
++    entity->busy_flags |= ENTITY_BUSY_1000;
++    switch (entity->action_step) {
++    case 0:
++        angle = EntityMath_AngleDifference(entity->model->rotation[1], entity->heading_to_player);
++        if (entity->spawn_info->spawn_mode == 1
++            && map_script_flags[entity->spawn_info->variant][entity->spawn_info->map_object_id] == entity->spawn_info->second_map_object_id) {
++            if (0.0f <= angle) {
++                Motion_Start(entity, 0x1F, 0, entity->params->motion_blend_frames, 0);
++            } else {
++                Motion_Start(entity, 0x1E, 0, entity->params->motion_blend_frames, 0);
++            }
++        } else {
++            if (0.0f <= angle) {
++                Motion_Start(entity, 0x1C, 0, entity->params->motion_blend_frames, 0);
++            } else {
++                Motion_Start(entity, 0x1B, 0, entity->params->motion_blend_frames, 0);
++            }
++        }
++        ENTITY_FLAG_BITS(entity)->bits11 = 0;
++        entity->action_step++;
++    case 1:
++        if (entity->model->level_tables->blend_left == 0) {
++            entity->action_timer = EntityAi_AnimationFrameCount(entity, entity->animation_index);
++            entity->action_step++;
++        }
++        break;
++    case 2:
++        yaw = entity->model->rotation[1];
++        EntityMath_EaseAngleToward(&yaw, entity->heading_to_player, entity->action_timer);
++        entity->turn_delta_yaw += yaw - entity->model->rotation[1];
++        if (ENTITY_FLAG_BITS(entity)->bit34) {
++            entity->busy_flags = 0;
++            entity->move_command = 0;
++            entity->action_timer = 0;
++            if (ENTITY_FLAG_BITS(entity)->bit5) {
++                entity->ai_state.think(entity, 1);
++            } else {
++                EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->move, 1);
++            }
++        }
++        break;
++    }
++}
++
++/* An action (busy bit 0x1000): as Npc_TurnToPlayer, towards the heading in the spawn record
++   (EntitySpawnInfo.spawn_rotation_y). */
++static void Npc_TurnToSpawnHeading(Entity *entity) {
++    EntityAiState *ai_state = &entity->ai_state;
++    f32 yaw;
++    f32 angle;
++
++    entity->busy_flags |= ENTITY_BUSY_1000;
++    switch (entity->action_step) {
++    case 0:
++        angle = EntityMath_AngleDifference(entity->model->rotation[1], entity->spawn_info->spawn_rotation_y);
++        if (entity->spawn_info->spawn_mode == 1
++            && map_script_flags[entity->spawn_info->variant][entity->spawn_info->map_object_id] == entity->spawn_info->second_map_object_id) {
++            if (0.0f <= angle) {
++                Motion_Start(entity, 0x1F, 0, entity->params->motion_blend_frames, 0);
++            } else {
++                Motion_Start(entity, 0x1E, 0, entity->params->motion_blend_frames, 0);
++            }
++        } else {
++            if (0.0f <= angle) {
++                Motion_Start(entity, 0x1C, 0, entity->params->motion_blend_frames, 0);
++            } else {
++                Motion_Start(entity, 0x1B, 0, entity->params->motion_blend_frames, 0);
++            }
++        }
++        ENTITY_FLAG_BITS(entity)->bits11 = 0;
++        entity->action_step++;
++    case 1:
++        if (entity->model->level_tables->blend_left == 0) {
++            entity->action_timer = EntityAi_AnimationFrameCount(entity, entity->animation_index);
++            entity->action_step++;
++        }
++        break;
++    case 2:
++        yaw = entity->model->rotation[1];
++        EntityMath_EaseAngleToward(&yaw, entity->spawn_info->spawn_rotation_y, entity->action_timer);
++        entity->turn_delta_yaw += yaw - entity->model->rotation[1];
++        if (ENTITY_FLAG_BITS(entity)->bit34) {
++            entity->busy_flags = 0;
++            entity->move_command = 0;
++            entity->action_timer = 0;
++            if (ENTITY_FLAG_BITS(entity)->bit5) {
++                entity->ai_state.think(entity, 1);
++            } else {
++                EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->move, 1);
++            }
++        }
++        break;
++    }
++}
++
++/* The reaction to every hit (busy bit 4): as EntityAi_ReactionHeavy, with animation 18 instead of 15 in spawn
++   mode 1 when its map_script_flags entry is set. */
++static void Npc_ReactionHeavy(Entity *entity) {
++    EntityAiState *ai_state = &entity->ai_state;
++    EntityParams *params;
++    s32 kind;
++
++    entity->busy_flags = ENTITY_BUSY_REACTION_HEAVY;
++    switch (entity->reaction_step) {
++    case 0:
++        if (entity->spawn_info->spawn_mode == 1
++            && map_script_flags[entity->spawn_info->variant][entity->spawn_info->map_object_id] == entity->spawn_info->second_map_object_id) {
++            Motion_Start(entity, 0x12, 0, 5, 1);
++        } else {
++            Motion_Start(entity, 0xF, 0, 5, 1);
++        }
++        params = entity->params;
++        if (params->flags & ENTITY_PARAMS_FLAG_MOTION_DOES_NOT_MOVE) {
++            ENTITY_FLAG_BITS(entity)->bits11 = 0;
++        } else {
++            kind = 1;
++            if (ENTITY_PARAMS_MOVEMENT_KIND(params) == ENTITY_PARAMS_MOVEMENT_1) {
++                kind = 2;
++            }
++            ENTITY_FLAG_BITS(entity)->bits11 = kind;
++        }
++        ai_state->turn_rate = 0.0f;
++        ENTITY_FLAG_BITS(entity)->bit14 = 1;
++        ENTITY_FLAG_BITS(entity)->bit19 = 0;
++        ENTITY_FLAG_BITS(entity)->bit35 = 0;
++        if (ENTITY_PARAMS_MOVEMENT_KIND(params) == ENTITY_PARAMS_MOVEMENT_WALK) {
++            ENTITY_FLAG_BITS(entity)->bit28 = 0;
++        }
++        ENTITY_FLAG_BITS(entity)->bit10 = 0;
++        ENTITY_FLAG_BITS(entity)->bit9 = 0;
++        entity->reaction_step++;
++        break;
++    case 1:
++        if (entity->model->level_tables->blend_left == 0) {
++            entity->reaction_step++;
++        }
++        break;
++    case 2:
++        if (ENTITY_FLAG_BITS(entity)->bit34) {
++            EntityAi_SetAttackDelay(entity, entity->params->attack_delay);
++            EntityAi_SetReaction(entity, NULL, 0);
++            entity->busy_flags = 0;
++            entity->move_command = 0;
++            entity->action_timer = 0;
++            if (ENTITY_FLAG_BITS(entity)->bit5) {
++                ai_state->think(entity, 1);
++            } else {
++                EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->move, 1);
++            }
++        }
++        break;
++    }
++}
++
++/* The death action of types 15 and 81 (busy bit 0x40): as EntityAi_Death (animation 19 instead of 16 in spawn
++   mode 1 when its map_script_flags entry is set); also writes into its group record whether the player killed it
++   (1) or not (2), and sets story_flags[13] when the player did. */
++static void Npc_Death(Entity *entity) {
++    EntityParams *params;
++    s32 kind;
++
++    entity->busy_flags = ENTITY_BUSY_DEATH;
++    switch (entity->action_step) {
++    case 0:
++        if (entity->spawn_info->spawn_mode == 1
++            && map_script_flags[entity->spawn_info->variant][entity->spawn_info->map_object_id] == entity->spawn_info->second_map_object_id) {
++            Motion_Start(entity, 0x13, 0, 5, 1);
++        } else {
++            Motion_Start(entity, 0x10, 0, 5, 1);
++        }
++        params = entity->params;
++        if (params->flags & ENTITY_PARAMS_FLAG_MOTION_DOES_NOT_MOVE) {
++            ENTITY_FLAG_BITS(entity)->bits11 = 0;
++        } else {
++            kind = 1;
++            if (ENTITY_PARAMS_MOVEMENT_KIND(params) == ENTITY_PARAMS_MOVEMENT_1) {
++                kind = 2;
++            }
++            ENTITY_FLAG_BITS(entity)->bits11 = kind;
++        }
++        ENTITY_FLAG_BITS(entity)->bit14 = 1;
++        ENTITY_FLAG_BITS(entity)->bit20 = 1;
++        ENTITY_FLAG_BITS(entity)->bits2 = 1;
++        ENTITY_FLAG_BITS(entity)->bit27 = 1;
++        ENTITY_FLAG_BITS(entity)->bit26 = 1;
++        ENTITY_FLAG_BITS(entity)->bit9 = 0;
++        entity->action_step++;
++    case 1:
++        if (entity->model->level_tables->blend_left == 0) {
++            entity->action_step++;
++        }
++        break;
++    case 2:
++        if (ENTITY_FLAG_BITS(entity)->bit34) {
++            entity->action_timer = 20;
++            ENTITY_FLAG_BITS(entity)->bit14 = 0;
++            ENTITY_FLAG_BITS(entity)->bits2 = 2;
++            ENTITY_FLAG_BITS(entity)->bit4 = 1;
++            EntityEvent_OnDeath(entity);
++            if (!Npc_IsGeneratedLynn(entity)) {
++                entity_group_state[ENTITY_CONTROLLER(entity)->entity_group_index].unk00 = ((s32)(entity->flags >> 38) & 3) ? 1 : 2;
++                if ((s32)(entity->flags >> 38) & 3) story_flags[0xD] = 1;
++            }
++            entity->action_step++;
++        }
++        break;
++    case 3:
++        if (entity->action_timer != 0) {
++            entity->model->alpha = (f32)entity->model_alpha * (f32)entity->action_timer / 20.0f;
++        } else {
++            ENTITY_FLAG_BITS(entity)->bits2 = 3;
++            ENTITY_FLAG_BITS(entity)->bit1 = 0;
++        }
++        break;
++    }
++}
++
++/* The move action of types 15 and 81: as EntityAi_Move for forward and back only; plays animation 17 in spawn
++   mode 1 when its map_script_flags entry is set, and animations 26-28 for the commands 0x1000, 0x2000 and 0x4000. */
++static void Npc_Move(Entity *entity) {
++    EntityAiState *ai_state = &entity->ai_state;
++    f32 *vector;
++    f32 turn;
++    f32 amount;
++
++    turn = 0.0f;
++    if (entity->move_command & MOVE_COMMAND_TURN_LEFT) {
++        ai_state->turn_rate -= entity->params->turn_step_per_frame;
++        if (ai_state->turn_rate < -entity->params->turn_limit) {
++            ai_state->turn_rate = -entity->params->turn_limit;
++        }
++    } else if (entity->move_command & MOVE_COMMAND_TURN_RIGHT) {
++        ai_state->turn_rate += entity->params->turn_step_per_frame;
++        if (entity->params->turn_limit < ai_state->turn_rate) {
++            ai_state->turn_rate = entity->params->turn_limit;
++        }
++    } else {
++        ai_state->turn_rate = turn;
++    }
++    turn = ai_state->turn_rate;
++    if (entity->move_command & MOVE_COMMAND_TURN_FAST) {
++        turn += turn;
++    }
++    entity->turn_delta_yaw += turn;
++    if (ENTITY_FLAG_BITS(entity)->bits11 == 0) {
++        vector = ENTITY_SCRATCH_VECTOR;
++        vector[0] = vector[1] = vector[2] = vector[3] = 0.0f;
++        if (entity->move_command & MOVE_COMMAND_FORWARD_BACK) {
++            amount = 0.0f;
++            if (entity->move_command & MOVE_COMMAND_FORWARD) {
++                amount = -1.0f;
++            } else if (entity->move_command & MOVE_COMMAND_BACK) {
++                amount = 1.0f;
++            }
++            vector[2] += amount;
++        }
++        if (entity->move_command & MOVE_COMMAND_FORWARD_BACK) {
++            ai_state->move_speed = EntityAi_Accelerate(entity, ai_state->move_speed);
++            amount = ai_state->move_speed;
++            if (entity->move_command & MOVE_COMMAND_RUN) {
++                amount += amount;
++            }
++            sceVu0RotMatrixZ(ENTITY_SCRATCH_MATRIX, identity_matrix, entity->model->rotation[2]);
++            sceVu0RotMatrixX(ENTITY_SCRATCH_MATRIX, ENTITY_SCRATCH_MATRIX, entity->model->rotation[0]);
++            sceVu0RotMatrixY(ENTITY_SCRATCH_MATRIX, ENTITY_SCRATCH_MATRIX, entity->model->rotation[1]);
++            Vector_ApplyMatrix(ENTITY_SCRATCH_VECTOR, ENTITY_SCRATCH_MATRIX, ENTITY_SCRATCH_VECTOR);
++            Vector_Normalize(ENTITY_SCRATCH_VECTOR, ENTITY_SCRATCH_VECTOR);
++            Vector_Scale(ENTITY_SCRATCH_VECTOR, ENTITY_SCRATCH_VECTOR, amount);
++            entity->move_delta_x += ENTITY_SCRATCH_VECTOR[0];
++            entity->move_delta_y += ENTITY_SCRATCH_VECTOR[1];
++            entity->move_delta_z += ENTITY_SCRATCH_VECTOR[2];
++        } else {
++            ai_state->move_speed = 0.0f;
++        }
++    } else {
++        ai_state->move_speed = 0.0f;
++    }
++    if (entity->spawn_info->spawn_mode == 1
++        && map_script_flags[entity->spawn_info->variant][entity->spawn_info->map_object_id] == entity->spawn_info->second_map_object_id) {
++        Motion_Start(entity, 0x11, 0, entity->params->motion_blend_frames, 0);
++    } else if (entity->move_command & MOVE_COMMAND_FORWARD) {
++        if (entity->move_command & MOVE_COMMAND_RUN) {
++            Motion_Start(entity, 4, 0, entity->params->motion_blend_frames >> 1, 0);
++        } else {
++            Motion_Start(entity, 3, 0, entity->params->motion_blend_frames, 0);
++        }
++    } else if (entity->move_command & MOVE_COMMAND_BACK) {
++        Motion_Start(entity, 5, 0, entity->params->motion_blend_frames, 0);
++    } else if (entity->move_command & MOVE_COMMAND_ANIMATION_26) {
++        Motion_Start(entity, 0x1A, 0, entity->params->motion_blend_frames, 0);
++    } else if (entity->move_command & MOVE_COMMAND_ANIMATION_27) {
++        Motion_Start(entity, 0x1B, 0, entity->params->motion_blend_frames, 0);
++    } else if (entity->move_command & MOVE_COMMAND_ANIMATION_28) {
++        Motion_Start(entity, 0x1C, 0, entity->params->motion_blend_frames, 0);
++    } else if (entity->move_command & MOVE_COMMAND_TURNS) {
++        Motion_Start(entity, 3, 0, entity->params->motion_blend_frames, 0);
++    } else {
++        Motion_Start(entity, 0, 0, entity->params->motion_blend_frames, 0);
++    }
++}
++
++/* The set-up function of entity type 81: as Npc_Init, with Npc_ThinkType81 and Npc_OnHitType81. */
++void Npc_InitType81(Entity *entity) {
++    EntityAiState *ai_state = &entity->ai_state;
++    u8 *unkBC = entity->choice_weights;
++    u8 *unkC0 = entity->attack_weights;
++    EntityModelPart80 *part;
++    s32 i;
++
++    part = (EntityModelPart80 *)entity->model->parts + entity->params->type_param_1;
++    entity->model->look_at_part = part;
++    // match: in the three loops the pointer has to be formed inside the loop
++    for (i = ENTITY_WORK_AREA_SIZE - 1; i != -1; i--) {
++        u8 *dest = (u8 *)&entity->ai_state;
++
++        dest[i] = 0;
++    }
++    EntityAi_SetUpdate((char *)entity, entity_type_handlers[entity->params->entity_type][1]);
++    ai_state->think = (void (*)(Entity *, s32))Npc_ThinkType81;
++    ai_state->animate = (void (*)(void))Npc_Animate;
++    ai_state->on_hit = (void (*)(void))Npc_OnHitType81;
++    ai_state->move = (void (*)(void))Npc_Move;
++    ai_state->dormant = (void (*)(void))EntityAi_Dormant;
++    ai_state->death = (void (*)(void))Npc_Death;
++    for (i = 4 - 1; i != -1; i--) {
++        entity->choice_weights[i] = 0x80;
++    }
++    for (i = 6 - 1; i != -1; i--) {
++        entity->attack_weights[i] = 0x80;
++    }
++    ENTITY_UNK5C(entity)->as_s32 = 0;
++    if (ENTITY_PARAMS_BITS(entity)->bit25 || ENTITY_PARAMS_BITS(entity)->bit26) {
++        ENTITY_FLAG_BITS(entity)->bit28 = TRUE;
++    }
++    if (entity->spawn_info->spawn_flags & (0x8000LL << 43)) {
++        EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->dormant, 1);
++    } else {
++        EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->move, 0);
++    }
++    if (part != NULL) {
++        Vector_Copy(ai_state->look_part_angles, part->unk50);
++    }
++    ai_state->pose_blend_weight = 0.5f;
++    entity->model_alpha = (entity->params->flags & ENTITY_PARAMS_FLAG_HALF_MODEL_ALPHA) ? 0x40 : 0x80;
++    entity->model->alpha = entity->model_alpha;
++    Motion_ClearPartSlots(entity->model);
++    // match: called as returning an int, which keeps $2 busy after the call
++    ((int (*)(EntityModel *, s32, s32))Motion_StepModel)(entity->model, 0, 0);
++    ENTITY_FLAG_BITS(entity)->bit16 = TRUE;
++}
++
++/* The on_hit handler of type 81: as Npc_OnHit, and sets flag bit 29 when the player dealt the hit (flag bits
++   38-39). */
++static void Npc_OnHitType81(Entity *entity) {
++    EntityAi_LowerWeightsAfterHit(entity);
++    entity->target = NULL;
++    entity->flags &= ~ENTITY_FLAG_400;
++    entity->flags &= ~ENTITY_FLAG_LOOK_AT_TARGET;
++    EntityAi_SetReaction(entity, (void (*)(void))Npc_ReactionHeavy, 0);
++    entity_group_state[ENTITY_CONTROLLER(entity)->entity_group_index].member_died = 1;
++    if (((u64)entity->flags >> 38) & 3) {
++        entity->flags |= ENTITY_FLAG_20000000;
++    }
++}
++
++/* The think handler of type 81: clears flag bit 29, updates what it knows of the player every tenth frame,
++   walks back while flag bit 53 is set, else stands. */
++static void Npc_ThinkType81(Entity *entity, s32 run_now) {
++    s32 mask = ~ENTITY_FLAG_20000000;
++
++    entity->flags &= mask;
++    if (frame_counter % 10U == entity->spawn_index % 10U) {
++        EntityAi_SensePlayer(entity, 1);
++    }
++    if (entity->busy_flags != 0) {
++        return;
++    }
++    EntityAi_CheckFarFromSpawn((char *)entity);
++    if ((s32)(entity->flags >> 53) & 1) {
++        EntityAi_ThinkReturn(entity, run_now);
++        return;
++    }
++    Npc_ThinkType81Stand(entity, run_now);
++}
++
++/* The think function of type 81 that stands: as Npc_ThinkStand. */
 +static void Npc_ThinkType81Stand(void *entity_ptr, int unknown) {
-     Entity *entity = entity_ptr;
- 
-     ENTITY_FLAG_BITS(entity)->bit9 = FALSE;
++    Entity *entity = entity_ptr;
++
++    ENTITY_FLAG_BITS(entity)->bit9 = FALSE;
++    EntityAi_StartAction(entity, (void (*)(Entity *))entity->ai_state.move, unknown);
++}
+diff --git a/src/game/entity/npc.h b/src/game/entity/npc.h
+index b1ce48c1e16ea334f19736f907378d4531036ba9..48cbebc5ed02ddf18a6f3d36082468e052084f5c 100644
+--- a/src/game/entity/npc.h
++++ b/src/game/entity/npc.h
+@@ -1,19 +1,20 @@
+-/* The talking characters: entity types 15 and 81. Every character a Recollection page describes has a chr.prm
+-   record of type 15 (from the game data). Type 15 turns to the player and watches it while scripts put it in
+-   states 4 to 6; type 81 only stands and walks back to its spawn point. */
+-#ifndef KF_NPC_H
+-#define KF_NPC_H
+-
+-#include "common.h"
+-#include "entity/entity.h"
+-
+-/* The set-up function of entity type 15, the talking characters. */
+-void Npc_Init(Entity *entity);
+-
+-/* The think handler of type 15: turns to the player, watches it, turns back (states 4-6). */
+-void Npc_Think(Entity *entity, s32 unknown);
+-
+-/* The set-up function of entity type 81: as Npc_Init, with Npc_ThinkType81 and Npc_OnHitType81. */
+-void Npc_InitType81(Entity *entity);
+-
+-#endif
++/* The talking characters: entity types 15 and 81. Every character a Recollection page describes has a chr.prm
++   record of type 15 (from the game data). Type 15 turns to the player and watches it while scripts put it in
++   states 4 to 6; type 81 only stands and walks back to its spawn point. */
++#ifndef KF_NPC_H
++#define KF_NPC_H
++
++#include "common.h"
++#include "entity/entity.h"
++
++/* The set-up function of entity type 15, the talking characters. */
++void Npc_Init(Entity *entity);
++int Npc_IsGeneratedLynn(const Entity *entity);
++
++/* The think handler of type 15: turns to the player, watches it, turns back (states 4-6). */
++void Npc_Think(Entity *entity, s32 unknown);
++
++/* The set-up function of entity type 81: as Npc_Init, with Npc_ThinkType81 and Npc_OnHitType81. */
++void Npc_InitType81(Entity *entity);
++
++#endif

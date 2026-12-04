@@ -70,7 +70,9 @@ static volatile int interp_cut_reset_asked; /* (port_gs_interp_cut_reset: the ga
 /* After a quick load or teleport: no cut, and the load's falling behind not judged */
 void port_gs_interp_cut_reset(void) {
     __atomic_store_n(&interp_cut_reset_asked, 1, __ATOMIC_RELEASE);
+#ifdef KF4_HAVE_PARALLEL_GS
     gsr_antialias_cut(); /* (the temporal anti-aliasing's history is of the place left) */
+#endif
 }
 
 /* KF4_INTERP_CUT=0 (measure): no cut, every picture between drawn however far behind the PC renderer falls (the
@@ -336,6 +338,15 @@ static void image_register(int path, uint32_t reg, uint64_t value) {
     } else if (reg == GS_REG_TRXREG) {
         image_trxreg = value;
     } else if (reg == GS_REG_TRXDIR) {
+          if ((value & 3) == 0 && getenv("KF4_TRACE_MAP_TEXTURES")) {
+              uint32_t dest = (uint32_t)(image_bitbltbuf >> 32) & 0x3FFF;
+              if (dest >= 0x2800 && dest <= 0x3800) {
+                  fprintf(stderr, "[map texture upload] TBP=%u width=%u height=%u format=%u path=%d\n",
+                          dest, (unsigned)(image_trxreg & 0xFFF),
+                          (unsigned)((image_trxreg >> 32) & 0xFFF),
+                          (unsigned)((image_bitbltbuf >> 56) & 0x3F), path);
+              }
+          }
         if ((value & 3) != 1) {
             /* A full-width movie upload is a source texture. It still needs widescreen squeeze. */
             int frame_upload = (image_trxreg & 0xFFF) == 640 && !movie_gif_path(path);
@@ -1292,6 +1303,12 @@ void port_gs_run_vsync(void) {
     }
     __atomic_store_n(&queue_tail, tail + 1, __ATOMIC_RELEASE);
 }
+
+#ifndef KF4_HAVE_PARALLEL_GS
+void port_gs_present_scale(int width, int height, float sharpen) {
+    (void)width; (void)height; (void)sharpen;
+}
+#endif
 
 /* ---- Save states -------------------------------------------------------------------------------
    On the controller's thread, between GIF packets: the paths' places, and the GS's VRAM, registers

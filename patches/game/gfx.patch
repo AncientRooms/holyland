@@ -1394,7 +1394,7 @@ index 7e713c82bf342d08c684c940eee9f846d35a9fce..c273360f77d9fd746c04ece28dbc0f63
  
  #endif
 diff --git a/src/game/gfx/packet_buffer.c b/src/game/gfx/packet_buffer.c
-index dcf2a52beaaf10c4a77004b85984e517627efa29..cff45121d8a471d9c3afc263a42d7b3fce6cb593 100644
+index dcf2a52beaaf10c4a77004b85984e517627efa29..17d9a178a80a9f26fd2074a70d03b34f79d3dfb8 100644
 --- a/src/game/gfx/packet_buffer.c
 +++ b/src/game/gfx/packet_buffer.c
 @@ -3,26 +3,26 @@
@@ -1489,7 +1489,19 @@ index dcf2a52beaaf10c4a77004b85984e517627efa29..cff45121d8a471d9c3afc263a42d7b3f
      int half;
  
      packet_fill_index = 0;
-@@ -218,8 +224,8 @@ u32 *Packet_Alloc(int quadwords) {
+@@ -206,7 +212,10 @@ u32 *Packet_Alloc(int quadwords) {
+ 
+     packet_quadwords_used += quadwords;
+     if (packet_overflowed == 0) {
+-        if (packet_buffers_size / 16 >= packet_quadwords_used) {
++        /* Each frame fills one half of the double-buffered packet area.
++           Counting both halves permits draw packets to corrupt the other
++           frame's commands (and eventually memory past the packet area). */
++        if (packet_buffers_size / 32 >= packet_quadwords_used) {
+             packet_next = result + quadwords * 4;
+             return result;
+         }
+@@ -218,8 +227,8 @@ u32 *Packet_Alloc(int quadwords) {
  }
  
  /* Returns the spare area's address and size. */

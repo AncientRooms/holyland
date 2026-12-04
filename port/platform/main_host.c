@@ -2,6 +2,7 @@
    main.
 
      kf4 --disc <image.iso, image.chd or folder> [options]
+     kf4 <image.iso, image.chd or folder> [options] (also accepts a file dropped on kf4.exe)
        --disc PATH       the user's own disc: an ISO or CHD image, or the folder it was extracted to
                          (or KF4_DISC in the environment)
        --fast            do not hold the game to 59.94 vblanks a second
@@ -300,6 +301,7 @@ static FILE *log_file;
 static void usage(const char *program) {
     fprintf(stderr,
             "usage: %s --disc <image.iso|image.chd|folder> [--fast] [--door-speed N] [--game-speed N] [--frames N] [--input FILE] [--log FILE|-]\n"
+            "       %s <image.iso|image.chd|folder> [options] (drag an image onto the executable)\n"
             "          [--clock YYYY-MM-DDTHH:MM:SS] [--headless] [--no-gs] [--ps2-scanout] [--host-dir DIR]\n"
             "          [--dump-frames N,N,...] [--dump-dir DIR] [--stats]\n"
             "          [--audio-dump FILE] [--no-audio] [--saves DIR|none]\n"
@@ -317,7 +319,7 @@ static void usage(const char *program) {
             "          [--test-dma-wait]\n"
             "          [--vu1 hle|interp|check] [--frame-rate 30|60|120|144|240|monitor|unlocked]\n"
             "          [--draw-distance 1|1.5|2|4|max] [--draw-distance-sky ps2|push]\n",
-            program);
+            program, program);
     exit(2);
 }
 
@@ -367,6 +369,7 @@ int port_native_draw_parse(const char *value); /* (below) */
 
 static void parse_options(int argc, char **argv) {
     int i;
+    int disc_arg_seen = 0;
 
     port_options.disc = getenv("KF4_DISC");
     port_options.door_speed = 1;
@@ -396,6 +399,14 @@ static void parse_options(int argc, char **argv) {
     for (i = 1; i < argc; i++) {
         const char *option = argv[i];
         const char *value = i + 1 < argc ? argv[i + 1] : NULL;
+
+        /* Windows Explorer passes a dropped image as one quoted positional argument. */
+        if (option[0] != '-') {
+            if (disc_arg_seen) usage(argv[0]);
+            port_options.disc = option;
+            disc_arg_seen = 1;
+            continue;
+        }
 
         if (strcmp(option, "--no-audio") == 0) {
             port_options.no_audio = 1;
@@ -523,7 +534,9 @@ static void parse_options(int argc, char **argv) {
         }
         i++;
         if (strcmp(option, "--disc") == 0) {
+            if (disc_arg_seen) usage(argv[0]);
             port_options.disc = value;
+            disc_arg_seen = 1;
         } else if (strcmp(option, "--fov") == 0) {
             char *end;
             long fov = strtol(value, &end, 10);

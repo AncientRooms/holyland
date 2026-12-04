@@ -26,6 +26,10 @@ int port_cheat_spell_level(void);
 
 /* The last thing the cheats did or why they waited, for the overlay */
 const char *port_cheat_message(void);
+/* Inventory quantities, including keys, weapons, and worn equipment. */
+int port_inventory_ready(void);
+int port_inventory_get_quantity(int item_id,int *quantity);
+int port_inventory_set_quantity(int item_id,int quantity);
 
 /* ---- The game's side (game/cheats.c) --------------------------------------------------------- */
 /* The cheats asked for, cleared (0: none) */

@@ -1,0 +1,14 @@
+# Visit a generated map, walk into a wall, and look down at the near floor.
+100 CROSS 4
+300 START 4
+400 START 4
+500 CROSS 4
+700 CROSS 4
+740 START 4
+800 CROSS 4
+1790 ly=0 440
+2235 ry=0 55
+2300 ry=255 55
+2360 rx=255 55
+2420 ly=0 90
+2540 ly=0 260

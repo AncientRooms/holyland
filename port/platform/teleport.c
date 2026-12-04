@@ -9,6 +9,9 @@
 #include "port/platform.h"
 #include "port/quicksave.h"
 #include "port/teleport.h"
+#include "port/generated_map_image.h"
+#include "port/generated_geometry.h"
+#include "port/floor_plan.h"
 
 #define MAX_MAPS 128
 #define TOC_SIZE 0x20000u
@@ -104,6 +107,8 @@ static int map_count = -1; /* -1: KF4.DAT not read yet */
 /* --teleport */
 static uint64_t command_vblank;
 static int command_map = -1, command_place;
+static int generated_test_pending;
+static float generated_test_spawn[3];
 
 static uint32_t le32(const uint8_t *p) {
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
@@ -648,13 +653,37 @@ static int request(int map, int place, int patient) {
 }
 
 int port_teleport_request(int map, int place) {
+    port_generated_clear_image();
     return request(map, place, 0);
 }
 
 void port_teleport_init(void) {
     const char *text = port_options.teleport;
+    const char *test_seed = getenv("KF4_TEST_GENERATED_SEED");
     char *end;
     unsigned long long first;
+
+    if(test_seed && *test_seed && !text){
+        FloorPlanOptions options=floor_plan_village_ruins_options(atoi(test_seed));
+        FloorPlan plan={0};uint8_t *image=NULL;size_t length=0;
+        if(options.seed<1||!floor_plan_generate(&options,&plan))return;
+        int first_floor=-1;
+        for(int i=0;i<plan.width*plan.height;i++)if(plan.cells[i]==1){first_floor=i;break;}
+        if(first_floor>=0&&port_generated_map_image_build(&plan,0,0,10,
+              first_floor%plan.width,first_floor/plan.width,GENERATED_ROOM_HEIGHT,&image,&length)&&
+           port_generated_install_image(0,image,length)){
+            generated_test_spawn[0]=(first_floor%plan.width+0.5f)*256.0f;
+            generated_test_spawn[1]=-50.0f;
+            generated_test_spawn[2]=(first_floor/plan.width+0.5f)*256.0f;
+            generated_test_pending=1;
+            fprintf(stderr,"[generated] test image: %zu bytes, spawn %g,%g\n",length,
+                    generated_test_spawn[0],generated_test_spawn[2]);
+        }else{
+            free(image);
+            fprintf(stderr,"[generated] could not assemble test map\n");
+        }
+        floor_plan_free(&plan);
+    }
 
     if (text == NULL) {
         return;
@@ -685,6 +714,11 @@ void port_teleport_init(void) {
 }
 
 void port_teleport_vblank(void) {
+    if(generated_test_pending && port_quick_wanted()==PORT_QUICK_NONE){
+        port_quick_request_teleport(0,generated_test_spawn,0.0f,"generated test",1);
+        generated_test_pending=0;
+        return;
+    }
     if (command_map >= 0 && port_vblank_count() >= command_vblank && port_quick_wanted() == PORT_QUICK_NONE) {
         if (!request(command_map, command_place, 1)) {
             fprintf(stderr, "--teleport: map %d has no place %d\n", command_map, command_place);

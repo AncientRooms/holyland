@@ -1,3 +1,4 @@
+#include "port/generated_map_image.h"
 /* stats.c: PC-only. The game's side of the extended stats mod (port/include/port/stats.h,
    docs/port/EXTENDED_STATS.md): reads what the game keeps about the player into a snapshot for the
    overlay's panel, and watches the hits. It only reads the game's state, never writes it.
@@ -470,6 +471,7 @@ int port_stats_sample(PortStatsSnapshot *out) {
         it->durability = record->level;
         it->wear = record->exp;
         it->wear_per_point = ((const LevelDef *)item_name_defs)[it->item].exp_per_level;
+        if (slot == 0) it->wear_per_point = port_generated_weapon_wear_threshold(it->wear_per_point);
     }
 
     /* spells: the effect of school r, slot c at level L is (r * 5 + c) * 3 + L (Player_CountMagicUse) */

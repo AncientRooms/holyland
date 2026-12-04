@@ -141,8 +141,14 @@ static int sky_record(ModelInstance *model, const MapDrawRecord *record, int fir
 int NativeDraw_MapRecord(ModelInstance *model, const MapDrawRecord *record) {
     int kind = record_kind(record);
     int first = records_drawn == 0;
+    static unsigned trace_calls;
 
     records_drawn++;
+    if (getenv("KF4_TRACE_MAP_TEXTURES") && (++trace_calls % 120) == 1) {
+        fprintf(stderr, "[map draw record] sky=%d first=%d flags=%08x parts=%u native=%d\n",
+                kind == PORT_ND_SKY, first, (unsigned)record->flags,
+                (unsigned)model->part_count, port_native_draw(kind));
+    }
     if (!port_native_draw(kind)) {
         return 0;
     }

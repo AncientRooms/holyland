@@ -36,10 +36,19 @@ extern u16 spell_experience[SPELL_SCHOOLS][SPELL_SLOTS];
 extern u8 item_counts[];
 extern ItemCommonDef item_common_defs[];
 extern GameDefinition item_name_defs[];
+const char *Quick_WhyNotInPlay(void);
+int port_inventory_ready(void){return Quick_WhyNotInPlay()==NULL;}
+int port_inventory_get_quantity(int item_id,int *quantity){
+    if(!port_inventory_ready()||item_id<0||item_id>=ITEM_COUNT||!quantity)return 0;
+    *quantity=item_counts[item_id];return 1;
+}
+int port_inventory_set_quantity(int item_id,int quantity){
+    if(!port_inventory_ready()||item_id<0||item_id>=ITEM_COUNT||quantity<0||quantity>255)return 0;
+    item_counts[item_id]=(u8)quantity;return 1;
+}
 
 void Player_RecomputeStats(void);
 void Player_PickChargingMagic(void);
-const char *Quick_WhyNotInPlay(void);
 
 /* An item the menus never list (LevelDef.state bit 1) */
 static int unlisted(int item) {

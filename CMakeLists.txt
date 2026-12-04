@@ -188,6 +188,16 @@ add_library(kf4_port STATIC
     port/platform/savestate.c
     port/platform/quicksave.c
     port/platform/teleport.c
+    port/platform/floor_plan.c
+    port/platform/wall_spline.c
+    port/platform/floor_smoothing.c
+    port/platform/floor_zones.c
+    port/platform/generated_geometry.c
+    port/platform/generated_environment.c
+    port/platform/generated_map_header.c
+    port/platform/generated_map_sections.c
+    port/platform/generated_model.c
+    port/platform/generated_map_image.c
     port/platform/cheats.c
     port/platform/cinematic.c
     port/platform/cinematic_math.c
@@ -568,7 +578,7 @@ list(APPEND KF4_GAME_TARGETS game_data)
 # image (below), since their globals hold the host's memory (malloc'd buffers), which a state cannot carry
 # from one run, or one moment, to another. A part that matters to a state writes it itself (the automap's
 # fog of war: Automap_State, port/platform/savestate.c).
-add_library(game_host OBJECT game/automap.c game/automap_guide.c game/automap_script.c)
+add_library(game_host OBJECT game/automap.c game/automap_guide.c game/automap_script.c game/character_editor.c game/magic_editor.c game/data_editor.c)
 # the extended stats mod (port/include/port/stats.h, docs/port/EXTENDED_STATS.md)
 target_sources(game_data PRIVATE game/stats.c)
 target_sources(kf4_port PRIVATE port/overlay/stats_mod.c)
