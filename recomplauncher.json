@@ -72,6 +72,8 @@
       "help": "30 FPS is the original. Higher rates add interpolated frames; game logic stays at 30 FPS.",
       "choices": [
         { "label": "30", "set": { "display/frame_rate": "30" } },
+        { "label": "40", "set": { "display/frame_rate": "40" } },
+        { "label": "45", "set": { "display/frame_rate": "45" } },
         { "label": "60", "set": { "display/frame_rate": "60" } },
         { "label": "120", "set": { "display/frame_rate": "120" } },
         { "label": "144", "set": { "display/frame_rate": "144" } },

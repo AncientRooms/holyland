@@ -169,7 +169,7 @@ const char *kind_name(ZoneKind kind) {
 
 double target_per_second() {
     // (at the PS2's 30 the window still shows a picture each vblank: 60)
-    return port_frame_rate_hz() > 60 ? double(port_frame_rate_hz()) : 60.0;
+    return port_frame_rate_hz() > 60 || port_frame_rate_under_vblanks() ? double(port_frame_rate_hz()) : 60.0;
 }
 
 std::string lane_name(const FrameSnapshot &f, int lane) {

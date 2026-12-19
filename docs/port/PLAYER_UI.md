@@ -36,6 +36,8 @@ is not borrowed.
   the width. The controller's slots are narrower than the key slots (one button's picture each); a key slot fits the widest
   key's picture (Space, 3 U); the action names are a column as wide as the longest (360dp, down to 170dp and "..." if the rows are ever too
   narrow) with the slots right after it, and the rows and the intro end with the slots (at most 700dp).
+- **Quit**, the last section: Quit to Desktop, the same way out as closing the window (issue 351). A section of its own
+  so that it is easy to find and never one press away from a setting; nothing more is asked.
 - **Keyboard**: Up / Down (or W / S) move; Left / Right (A / D) change the value in place; Enter (or Space) opens a
   choice's list, turns a toggle over, or does an action; Esc (Backspace) closes the list, then the menu; Q / E (Page
   Up / Down, Tab / Shift+Tab) change the section; Delete empties a binding's slot; F1 closes. F11 still switches full screen.
@@ -230,7 +232,7 @@ picture.
 - Pictures without anyone at the screen: `KF4_OVERLAY_SHOT=ui-<tab>[:keys]@vblank,...` opens the menu on a tab,
   presses the keys once (`up down left right confirm back next previous clear`, separated by `.`; `xbox`,
   `playstation`, `nintendo` or `keyboard` show the prompts as if that was used last; `ui-setup-<page>[:keys]` shows the
-  setup on that page (`welcome controls picture play hands ready`); the sections are `display graphics controls keys gameplay interface general mods cheats`, `cheats` only with `"overlay": {"cheats_shown": true}` in the data folder's settings.json), and writes
+  setup on that page (`welcome controls picture play hands ready`); the sections are `display graphics controls keys gameplay interface general mods cheats report quit`, `cheats` only with `"overlay": {"cheats_shown": true}` in the data folder's settings.json), and writes
   `overlay_ui-<tab>[:keys].png` into `--dump-dir`. `shown@vblank` pictures the window as it is, opening and closing
   nothing (a page the game opened itself, such as a mods site link's). Use a scratch `KF4_DATA_DIR`, since the keys change settings and
   the run writes them:

@@ -127,6 +127,21 @@ the game falls behind (56-58 vblanks a second): about 240 is the ceiling today. 
 | 0.210 | 3 | 2D untextured, Z always write: probably clears drawn as rectangles (not looked at yet) |
 | 0.300 | | native 700 (two states) |
 
+## Built 2026-12-19: rates between 30 and 60 (40, 45; issue 351)
+
+For a screen the machine cannot fill: a Steam Deck OLED's 90 Hz, where the screen's rate dips to the fifties. Before, any
+rate from 31 to 59 ran as 60. Now (`port_frame_rate_under_vblanks`) the pictures are between the vblanks, and each is
+drawn when ready but handed to the screen only at its turn, a picture's time later ("Pictures held evenly",
+`port/platform/video.c`): nearly all of a picture's time to draw it in, for that much latency. Where the rate goes into
+the screen's, a picture every second, third ... refresh by the refresh clock (`refresh_clock_next_of_s`); else evenly by
+the game's clock, which beats against the screen.
+
+Measured on an RX 9070 XT, map 009:0, about 5 s of play each, a real window at 119.88 Hz, `KF4_DIAG_GPU_COPIES=240`
+(times the pictures were handed over, `KF4_PRESENT_LOG`): the screen's rate 52 a second, gaps of 1 to 4 refreshes; 40, all
+199 gaps 3 refreshes; 45, which does not go into 120, 45 a second with gaps of 1 to 4 (all 22.2 ms with the GPU not
+slowed). 45 on a 90 Hz screen was only simulated (`KF4_PRESENT_SIM=89.95`, GPU not slowed): 365 of 366 gaps 2 refreshes.
+Not tried on a Steam Deck. Headless runs have the renderer's budget off: slowed, they cut the pictures between.
+
 ## Built 2026-12-08: drawn when ready (branch `feat/draw-when-ready`)
 
 **Why.** A player's F8 flashes (120 Hz screen, Frame Rate at the screen's, vsync on, no adaptive sync) showed 90
@@ -145,7 +160,7 @@ or the next was nearer), and the picture slowed by each game frame's work missed
 - Timed by the screen's refreshes, each moment is half a refresh before one, the same on every machine (not the
   measured lead, `ahead_s`, which went to 17-26 ms).
 - Unlocked's pictures are not left out as too late (`leave_out_late` 0).
-- At 60 and below nothing changes: there are no pictures between.
+- At 60 and 30 nothing changes: there are no pictures between. (Between them, 40 and 45: the next section.)
 
 **Measured** (RX 9070 XT, real window, `~/.cache/kf4opt/run.sh`, map 009:0, 20 s of play, Frame Rate at the screen's,
 vsync on; `KF4_DIAG_GPU_COPIES` slows the GPU):

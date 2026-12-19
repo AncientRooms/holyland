@@ -215,7 +215,7 @@ tab {
 	font-size: 17dp;
 	letter-spacing: 1dp;
 	color: #8790a0;
-	padding: 6dp 18dp 6dp 26dp;
+	padding: 4dp 18dp 4dp 26dp;
 	border-left: 3dp #00000000;
 }
 

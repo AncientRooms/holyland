@@ -140,7 +140,7 @@
        --dump-present WxH
                          --dump-frames writes the picture as a WxH window shows it with the best
                          scaling (and --present-sharpen)
-       --frame-rate 30|60|120|144|240|N|monitor|unlocked
+       --frame-rate 30|40|45|60|120|144|240|N|monitor|unlocked
                          the opt-in higher frame rates: pictures between the game's 30 a second
                          in play, each drawn from the game's frame with the camera, the moving
                          models, the HUD, fades and scrolling textures moved to where they are at
@@ -356,7 +356,7 @@ static void usage(const char *program) {
             "          [--native-wave-uvs ps2|gpu|cpu|late] [--sky modern|ps2] [--reflection-clip on|off]\n"
             "          [--arachnophobia on|off]\n"
             "          [--test-dma-wait]\n"
-            "          [--vu1 hle|interp|check] [--frame-rate 30|60|120|144|240|monitor|unlocked]\n"
+            "          [--vu1 hle|interp|check] [--frame-rate 30|40|45|60|120|144|240|monitor|unlocked]\n"
             "          [--draw-distance 1|1.5|2|4|max] [--draw-distance-sky ps2|push]\n",
             program);
     exit(2);
@@ -662,7 +662,7 @@ static void parse_options(int argc, char **argv) {
                                                                        : atoi(value);
             if (port_options.frame_rate != PORT_FRAME_RATE_MONITOR && port_options.frame_rate != PORT_FRAME_RATE_UNLOCKED &&
                 (port_options.frame_rate < 30 || port_options.frame_rate >= PORT_FRAME_RATE_MONITOR)) {
-                fprintf(stderr, "--frame-rate wants 30 or more (30, 60, 120, 144, 240 ...), monitor or unlocked, not %s\n",
+                fprintf(stderr, "--frame-rate wants 30 or more (30, 40, 45, 60, 120, 144, 240 ...), monitor or unlocked, not %s\n",
                         value);
                 exit(2);
             }
