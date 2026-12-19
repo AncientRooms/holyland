@@ -2003,8 +2003,9 @@ public:
         m.tag = v.tag;
         m.reply = v.reply;
         m.vblank = (v.want & GSN_EXTRA) == 0;
-        // (above 60 the window's own thread shows the pictures by their times and waits for none: nothing handed out)
-        const bool window_waits = port_options.frame_rate <= 60;
+        // (above 60, and under the vblanks' rate, the window's own thread shows the pictures by their times and waits
+        // for none: nothing handed out)
+        const bool window_waits = port_options.frame_rate <= 60 && !port_frame_rate_under_vblanks();
         if (window_waits && last_slot_ >= 0 && (v.want & GSN_WANT_IMAGE) && !(v.want & GSN_WANT_PIXELS)) {
             m.slot = last_slot_;
             m.ok = GSN_WANT_IMAGE;
@@ -3775,7 +3776,7 @@ private:
                    }),
                    true);
         return watch_.admit(kind, port_wall_seconds(), shown, phase, port_vblank_wall_seconds(), next_frame,
-                            port_frame_rate_hz() <= 60);
+                            port_frame_rate_hz() <= 60 && !port_frame_rate_under_vblanks());
     }
 
     // (kf4-pc, pull pacing: pcr_pull.h) Begun no sooner than its cost before its time (the mouse's hand taken as late as

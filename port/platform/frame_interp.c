@@ -109,6 +109,9 @@ int port_frame_interp(void) {
    keeps its own time (169.83 Hz where the system names 170), and pictures on any other clock beat
    against it, a refresh with two steps of the world or none every few seconds, which vsync hides
    (each refresh takes one picture) and nothing else does.
+   Between 30 and 60 (45) some vblanks have no picture and the others one at its time between, never all at the
+   vblanks' own times: 45 of 60 vblanks would be steps of one and two vblanks by turns. Where the rate goes into the
+   screen's (45 into 90), a picture every second refresh, by the same clock.
    Unlocked (PORT_FRAME_RATE_UNLOCKED): as other games' unlocked rate, each picture shows the world at the time it
    reaches the screen, and as many are drawn as the renderer has time for. The schedule asks for a picture every
    1 / the cap of a second (UNLOCKED_MOST_A_VBLANK a vblank without one), timed as a fixed rate is; the renderer draws
@@ -178,12 +181,12 @@ int port_frame_rate_hz(void) {
     return hz < 30 ? 30 : hz;
 }
 
-/* The pictures the window shows a second of the host's: the frame rate's, and at 60 and below a vblank's at 1x
+/* The pictures the window shows a second of the host's: the frame rate's, and at 60 and 30 a vblank's at 1x
    (59.94: the PS2's vblanks, each a picture, as they always were) */
 static double shown_a_second(void) {
     int hz = port_frame_rate_hz();
 
-    return hz > 60 ? (double)hz : 60000.0 / 1001.0;
+    return hz > 60 || port_frame_rate_under_vblanks() ? (double)hz : 60000.0 / 1001.0;
 }
 
 static double pictures_a_vblank(void) {
@@ -216,12 +219,13 @@ int port_interp_schedule(uint64_t vblank, double *phases, int max) {
         phases[0] = 0;
         return 1;
     }
-    if (port_frame_rate_hz() <= 60) {
-        /* a vblank's own picture, where it has one (60 and below: no pictures between are shown) */
+    if (port_frame_rate_hz() <= 60 && !port_frame_rate_under_vblanks()) {
+        /* a vblank's own picture, where it has one (60 and 30: no pictures between are shown) */
         phases[0] = 0;
         return vblank_due(vblank, p);
     }
-    if (port_options.frame_rate == PORT_FRAME_RATE_MONITOR && (n = port_video_refresh_schedule(vblank, phases, max)) >= 0) {
+    if ((port_options.frame_rate == PORT_FRAME_RATE_MONITOR || port_frame_rate_under_vblanks()) &&
+        (n = port_video_refresh_schedule(vblank, phases, max)) >= 0) {
         return n; /* (none: a vblank shorter than a refresh, --game-speed, with no refresh in it) */
     }
     n = 0;

@@ -4,6 +4,8 @@
 
 #include "disc_choice.hpp"
 
+#include <SDL3/SDL.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -175,7 +177,7 @@ bool scaling_overridden() {
     return port_options.present_scaling >= 0 && port_options.present_scaling != port_settings.scaling;
 }
 
-const Choice frame_rates[] = {{"30", 30},   {"60", 60},   {"120", 120},
+const Choice frame_rates[] = {{"30", 30},   {"40", 40},   {"45", 45},   {"60", 60},   {"120", 120},
                               {"144", 144}, {"165", 165}, {"240", 240},
                               {"Refresh Rate", PORT_FRAME_RATE_MONITOR}, {"Unlocked", PORT_FRAME_RATE_UNLOCKED}};
 int get_frame_rate() {
@@ -568,7 +570,8 @@ const SettingRow display_rows[] = {
      scaling_overridden},
     {"Frame Rate", "", RowKind::heading},
     {"Frame Rate",
-     "30 FPS is the original. Higher rates add interpolated frames; game logic stays at 30 FPS.",
+     "30 FPS is the original. Higher rates add interpolated frames; game logic stays at 30 FPS.\n40 is even on a 120 Hz "
+     "screen, 45 on a 90 Hz one (Steam Deck OLED).",
      RowKind::choice, frame_rates, {}, get_frame_rate, set_frame_rate, nullptr, describe_frame_rate, nullptr, nullptr,
      frame_rate_overridden},
     {"Vertical Sync",
@@ -1986,6 +1989,21 @@ const SettingRow report_rows[] = {
      port_report_message},
 };
 
+// The same way out as closing the window (port/sdk/libpad.c): the settings and the mods' data are saved, the game is not
+void quit_to_desktop() {
+    SDL_Event quit{};
+    quit.type = SDL_EVENT_QUIT;
+    if (!SDL_PushEvent(&quit)) {
+        std::fprintf(stderr, "[ui] quit to desktop: %s\n", SDL_GetError());
+    }
+}
+
+// (a section of its own, the last: easy to find, and never a press away from a setting)
+const SettingRow quit_rows[] = {
+    {"Quit to Desktop", "Closes Holyland. Play since your last save is lost.", RowKind::action, {}, {}, nullptr, nullptr,
+     quit_to_desktop},
+};
+
 const SettingRow cheats_rows[] = {
     {"Cheats", "", RowKind::heading},
     {"Invincible", "No HP lost. Off again at the next start.", RowKind::toggle, on_off, {}, get_invincible,
@@ -2081,6 +2099,7 @@ const SettingTab tabs[] = {
     {"general", "General", general_rows},       {"mods", "Mods", mod_rows_table, nullptr, mods_tab_title},
     {"cheats", "Cheats", cheats_rows, cheats_shown},
     {"report", "Report an Issue", report_rows},
+    {"quit", "Quit", quit_rows},
 };
 
 bool tab_shown(const SettingTab &tab) {

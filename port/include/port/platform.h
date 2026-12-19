@@ -138,7 +138,8 @@ typedef struct {
        or PORT_FRAME_RATE_MONITOR (the window's screen's refresh) with --frame-rate or settings.json,
        live from the overlay. PORT_FRAME_RATE_UNLOCKED: as many as the renderer has time for, each shown at
        the time it shows (port/platform/frame_interp.c), no more than frame_rate_cap a second (0: no cap).
-       A fixed rate has no top: any from 30 up to the two names' values, which are far above any rate. */
+       A fixed rate has no top: any from 30 up to the two names' values, which are far above any rate. Between 30 and
+       60 (45, for a 90 Hz screen) the pictures are between the vblanks too (port_frame_rate_under_vblanks). */
 #define PORT_FRAME_RATE_MONITOR 1000000
 #define PORT_FRAME_RATE_UNLOCKED 1000001
 /* the most pictures a vblank the schedule holds (port_interp_schedule, gs.c's room): ~7,670 a second, no cap in practice */
@@ -604,6 +605,9 @@ int port_interp_on_gpu(void);
    times in vblank (0 to 1) of the pictures shown in it: up to max, their count returned (the
    vblank's own, at 0, among them when it is shown; none for a vblank --game-speed leaves without one) */
 int port_frame_rate_hz(void);
+/* (any thread; port/platform/video.c) 1 with a fixed rate between 30 and 60: fewer pictures than vblanks, each at its
+   own time between them and held on the screen as long as the others ("Pictures held evenly") */
+int port_frame_rate_under_vblanks(void);
 int port_interp_schedule(uint64_t vblank, double *phases, int max);
 /* 1 if the vblank has a picture shown: always at 1x; above it, at 60 and below, the vblanks shown at 1x's rate of
    the host (its own picture, and the window's present) */
@@ -673,8 +677,8 @@ void *port_video_window(void);
    (port/include/port/screen_vblank.h), or the KF4_PRESENT_SIM screen's. The screen's refresh clock learns from
    them (port/include/port/refresh_clock.h). */
 void port_video_refresh_seen(double seen_s);
-/* (the controller's thread) --frame-rate monitor: the times in the vblank (0 to 1) of its pictures, one a
-   refresh of the screen, each the world a little before the refresh it is shown at, by as much as the
+/* (the controller's thread) --frame-rate monitor, or a rate under 60 that goes into the screen's: the times in the
+   vblank (0 to 1) of its pictures, one a refresh of the screen (or every second, third ... refresh), each the world a little before the refresh it is shown at, by as much as the
    renderer's pictures need (port/platform/video.c, "Pictures timed by the screen's refreshes";
    port_interp_schedule). Up to max, their count returned; -1 while the refresh clock is not sure of the
    screen's refreshes. */
@@ -686,7 +690,7 @@ double port_video_vblanks_at(double wall_s);
    the vblanks' times are not known */
 double port_video_picture_due_s(uint64_t tag);
 /* Any thread: 1 when each picture is shown as soon as it is drawn, none left out for being late (above 60 pictures a
-   second; KF4_DRAW_WHEN_READY=0: not, each held to a time chosen for it as before): port/platform/video.c */
+   second, and between 30 and 60, where the window holds it to its turn; KF4_DRAW_WHEN_READY=0: not, each held to a time chosen for it as before): port/platform/video.c */
 int port_video_draw_when_ready(void);
 /* 1 in a --headless run with KF4_PRESENT_SIM (a test of the window's pacing, with nothing drawn) */
 int port_video_simulated(void);

@@ -300,15 +300,51 @@ static double ahead_s; /* 0: not measured yet */
    port_frame_rate_hz, which kf4-gsreplay does not link) */
 static int screen_adaptive; /* the screen in adaptive sync by the compositor's choice (screen_adaptive_check) */
 
+int port_frame_rate_under_vblanks(void) {
+    return port_options.frame_rate > 30 && port_options.frame_rate < 60;
+}
+
+/* The screen's refreshes each picture is shown for: 1 with monitor, 2 at 45 on a 90 Hz screen; 0, the rate does not
+   go into the screen's (to 1%, as a system names it) or is timed by the game's clock anyway */
+static int refreshes_a_picture(void) {
+    int screen = port_video_refresh_rate(), rate = port_options.frame_rate, n;
+
+    if (rate == PORT_FRAME_RATE_MONITOR) {
+        return 1;
+    }
+    if (!port_frame_rate_under_vblanks()) {
+        return 0;
+    }
+    n = (screen + rate / 2) / rate;
+    return n >= 1 && abs(screen - n * rate) * 100 <= screen ? n : 0;
+}
+
 static int by_refresh(void) {
-    return port_options.frame_rate == PORT_FRAME_RATE_MONITOR && !port_options.adaptive_sync &&
+    return refreshes_a_picture() > 0 && !port_options.adaptive_sync &&
            !__atomic_load_n(&screen_adaptive, __ATOMIC_RELAXED) &&
            port_video_refresh_rate() > 60 && !port_options.fast && times_set && refresh_clock_locked(&refresh_clock);
+}
+
+/* ---- Pictures held evenly -----------------------------------------------------------------------------
+   Between 30 and 60 pictures a second (45 on a 90 Hz screen: a Steam Deck's, which cannot always draw 90) the point is
+   that every picture stays on the screen as long as the last. Each is drawn at its time as above 60 (drawn when ready:
+   none left out for being late), but handed to the screen only when its turn comes, a picture's time after: shown as
+   soon as it was drawn, one that took a little over a refresh would be on for one refresh and the next for three. So a
+   picture has nearly all of its own time (22 ms at 45) to be drawn in, at the cost of that much latency.
+   Timed by the refreshes, its turn is the refresh a picture's time after its own (refresh_ahead_s); else HELD_FOR of a
+   picture's time after it. */
+#define HELD_FOR 0.75
+
+static int pictures_held(void) {
+    return port_frame_rate_under_vblanks() && port_video_draw_when_ready();
 }
 
 static double refresh_ahead_s(void) {
     double half = 0.5 * refresh_clock_period_s(&refresh_clock);
 
+    if (pictures_held()) {
+        return refreshes_a_picture() * refresh_clock_period_s(&refresh_clock);
+    }
     if (port_video_draw_when_ready()) {
         /* (drawn when ready: a picture goes to the screen when it is drawn, so its time is not measured against its
            refresh; half a refresh before one, its time is the same each refresh and a picture begun then has half a
@@ -356,7 +392,7 @@ static void note_ready(uint64_t tag) {
    picture is shown a little late, not left out, so no refresh goes without one where the GPU has the time on the
    whole. Before, each was held to a time chosen for it and left out when it would miss that time: a picture made slow
    by each game frame's work left the same refresh empty 30 times a second (a player's 120 Hz screen, 2026-12-08: 90
-   pictures a second, 8, 8 and 17 ms apart). At 60 and below there are no pictures between, and nothing changes. */
+   pictures a second, 8, 8 and 17 ms apart). At 60 and 30 there are no pictures between, and nothing changes. */
 static int draw_when_ready_wanted(void) {
     static int wanted = -1; /* (any thread: read and set atomically, the same value by any) */
     int w = __atomic_load_n(&wanted, __ATOMIC_ACQUIRE);
@@ -377,23 +413,25 @@ int port_video_draw_when_ready(void) {
     if (port_options.frame_rate == PORT_FRAME_RATE_MONITOR) {
         return port_video_refresh_rate() > 60;
     }
-    return port_options.frame_rate > 60;
+    return port_options.frame_rate > 60 || port_frame_rate_under_vblanks();
 }
 
 /* (under the lock) When a picture may be handed to the screen: drawn when ready, at its time (it is drawn from then,
-   so as soon as it is there); else by the refreshes, just after the refresh before its own (the one nearest its time
-   and ahead_s); else at its time and delay */
+   so as soon as it is there) unless it is held; else by the refreshes, just after the refresh before its own (the one
+   nearest its time and ahead_s); else at its time and delay (a held picture's is its own) */
 static double show_at(uint64_t tag, double delay) {
-    if (port_video_draw_when_ready()) {
+    if (port_video_draw_when_ready() && !pictures_held()) {
         return picture_time(tag);
     }
     if (by_refresh()) {
         double period = refresh_clock_period_s(&refresh_clock);
-        double refresh = refresh_clock_next_s(&refresh_clock, picture_time(tag) + refresh_ahead_s() - 0.5 * period);
+        int every = refreshes_a_picture();
+        double refresh = refresh_clock_next_of_s(&refresh_clock,
+                                                 picture_time(tag) + refresh_ahead_s() - 0.5 * every * period, every);
 
         return refresh - (1.0 - SHOW_AFTER_REFRESH) * period;
     }
-    return picture_time(tag) + delay;
+    return picture_time(tag) + (pictures_held() ? HELD_FOR / port_options.frame_rate : delay);
 }
 
 double port_video_vblanks_at(double wall_s) {
@@ -411,7 +449,8 @@ double port_video_picture_due_s(uint64_t tag) {
     double due;
 
     LOCK();
-    due = times_set ? show_at(tag, THREAD_DELAY) : 0;
+    /* (a held picture is begun at its time, not when its turn on the screen comes) */
+    due = !times_set ? 0 : pictures_held() ? picture_time(tag) : show_at(tag, THREAD_DELAY);
     UNLOCK();
     return due;
 }
@@ -445,7 +484,7 @@ float port_video_sharpen(void) {
    HZ times a second (169.83: named 170, as a system names it; 0: none). Each picture presented is seen
    at the screen's next refresh, and the refresh clock learns the refreshes as from a screen's vblanks.
    --stats counts them, and the refreshes whose picture is not one refresh on from the last one's (a
-   step of none, or two: what shows as a jump); KF4_PRESENT_LOG=FILE writes each present's wall time and
+   step of none, or two: what shows as a jump); KF4_PRESENT_LOG=FILE (in a window too) writes each present's wall time and
    the picture's vblank and phase (and "R" with the screen's first refresh and rate, "S" each handed over) */
 static int sim;
 static FILE *sim_log;
@@ -672,15 +711,18 @@ int port_video_make_surface(void *instance, uint64_t *surface) {
 
 void port_video_init(void) {
 #ifdef KF4_HAVE_SDL
+    if (getenv("KF4_PRESENT_LOG") != NULL) {
+        sim_log = fopen(getenv("KF4_PRESENT_LOG"), "w");
+        if (sim_log == NULL) {
+            fprintf(stderr, "[present] cannot write KF4_PRESENT_LOG's %s\n", getenv("KF4_PRESENT_LOG"));
+        }
+    }
     if (port_options.headless && port_gs_enabled() && getenv("KF4_PRESENT_SIM") != NULL) {
         sim = 1;
         sim_hz = atof(getenv("KF4_PRESENT_SIM"));
         refresh_rate = (int)floor(sim_hz + 0.5);
         sim_start = port_wall_seconds() + 0.37 / (sim_hz > 0 ? sim_hz : 60);
         __atomic_store_n(&presenter, PORT_PRESENTER_VULKAN, __ATOMIC_RELEASE);
-        if (getenv("KF4_PRESENT_LOG") != NULL) {
-            sim_log = fopen(getenv("KF4_PRESENT_LOG"), "w");
-        }
         if (sim_log != NULL && sim_hz > 0) {
             fprintf(sim_log, "R %.6f %.6f\n", sim_start, sim_hz); /* (the screen: its first refresh, its rate) */
         }
@@ -1011,7 +1053,7 @@ static void draw_window(int fresh, int image, uint64_t tag, int overlay) {
         }
         stat_last = now;
     }
-    if (fresh && !sim && port_options.frame_rate == PORT_FRAME_RATE_MONITOR && !port_options.adaptive_sync) {
+    if (fresh && !sim && refreshes_a_picture() > 0 && !port_options.adaptive_sync) {
         screen_adaptive_check();
         /* the screen's last vblank, to the refresh clock (each once) */
         static double fed;
@@ -1022,13 +1064,13 @@ static void draw_window(int fresh, int image, uint64_t tag, int overlay) {
             port_video_refresh_seen(vblank);
         }
     }
+    if (sim_log != NULL && fresh) {
+        fprintf(sim_log, "%.6f %llu %.4f\n", port_wall_seconds(), (unsigned long long)PORT_PICTURE_VBLANK(tag),
+                PORT_PICTURE_PHASE(tag));
+    }
     if (sim) {
         if (fresh && sim_hz > 0) {
             sim_screen(tag);
-        }
-        if (sim_log != NULL && fresh) {
-            fprintf(sim_log, "%.6f %llu %.4f\n", port_wall_seconds(), (unsigned long long)PORT_PICTURE_VBLANK(tag),
-                    PORT_PICTURE_PHASE(tag));
         }
         return;
     }
@@ -1270,7 +1312,7 @@ void port_video_show_blank(void) {
    120 Hz). The thread leaves them to the game's thread only while the player menu is shown or a test picture
    is due (port_overlay_each_picture). With SDL_Renderer (which is the game thread's) they are the game thread's always:
    shown while it waits for the next vblank (port_video_wait) and whenever it is in the kernel meanwhile
-   (port_video_poll). (At 60 and below every picture is a vblank's own, shown by port_video_present.) */
+   (port_video_poll). (Between 30 and 60 the same; at 60 and 30 every picture is a vblank's own, shown by port_video_present.) */
 static int between_thread_up; /* (atomic: the thread reads it, and runs before between_start sets it) */
 static int between_stop;      /* (atomic) */
 #ifdef _WIN32
@@ -1281,7 +1323,7 @@ static pthread_t between_handle;
 
 static int between_on(void) {
     return (window != NULL || sim) && !port_options.fast && __atomic_load_n(&times_set, __ATOMIC_ACQUIRE) &&
-           port_frame_interp() && port_frame_rate_hz() > 60;
+           port_frame_interp() && (port_frame_rate_hz() > 60 || port_frame_rate_under_vblanks());
 }
 
 /* the thread shows them now */
@@ -1298,12 +1340,15 @@ int port_video_refresh_schedule(uint64_t vblank, double *phases, int max) {
         return -1;
     }
     {
-        /* a picture at each refresh's time less ahead_s */
-        double period = refresh_clock_period_s(&refresh_clock), ahead = refresh_ahead_s();
+        /* a picture at each of its refreshes' times less ahead_s */
+        double ahead = refresh_ahead_s();
+        int every = refreshes_a_picture();
+        double step = every * refresh_clock_period_s(&refresh_clock);
         double vblank_s = port_vblank_wall_seconds();
         double start = picture_time(PORT_PICTURE_TAG(vblank, 0)), end = start + vblank_s, t;
 
-        for (t = refresh_clock_next_s(&refresh_clock, start + ahead) - ahead; t < end - 1e-6 && n < max; t += period) {
+        for (t = refresh_clock_next_of_s(&refresh_clock, start + ahead, every) - ahead; t < end - 1e-6 && n < max;
+             t += step) {
             double phase = (t - start) / vblank_s;
 
             phases[n++] = phase < 1e-6 ? 0 : phase;
