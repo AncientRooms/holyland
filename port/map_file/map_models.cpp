@@ -7,66 +7,13 @@
 #include <tuple>
 
 #include "little_endian.hpp"
+#include "part_pose.hpp"
 
 namespace port::map {
 namespace {
 
 constexpr std::uint16_t kNone = 0xFFFF;
 constexpr std::uint32_t kNoTriangle = 0x8000; // on a vertex: the strip's last three points are not a triangle
-
-// ---- Placing a model's parts (decomp: ModelMatrix_BuildPartLocal) -------------------------------------------------
-struct Matrix {
-    float m[3][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};
-
-    std::array<float, 3> turned(const std::array<float, 3> &v) const {
-        std::array<float, 3> out{};
-        for (std::size_t r = 0; r < 3; r++) {
-            out[r] = m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2];
-        }
-        return out;
-    }
-    std::array<float, 3> placed(const std::array<float, 3> &v) const {
-        std::array<float, 3> out = turned(v);
-        for (std::size_t r = 0; r < 3; r++) {
-            out[r] += m[r][3];
-        }
-        return out;
-    }
-    Matrix operator*(const Matrix &b) const {
-        Matrix out;
-        for (int r = 0; r < 3; r++) {
-            for (int c = 0; c < 4; c++) {
-                out.m[r][c] = m[r][0] * b.m[0][c] + m[r][1] * b.m[1][c] + m[r][2] * b.m[2][c] + (c == 3 ? m[r][3] : 0.0F);
-            }
-        }
-        return out;
-    }
-};
-
-Matrix turn(int axis, float angle) {
-    Matrix out;
-    const int a = (axis + 1) % 3, b = (axis + 2) % 3;
-    out.m[a][a] = out.m[b][b] = std::cos(angle);
-    out.m[a][b] = -std::sin(angle);
-    out.m[b][a] = std::sin(angle);
-    return out;
-}
-
-struct Pose {
-    std::array<float, 3> position{}, rotation{}, scale{1, 1, 1};
-
-    Matrix matrix() const {
-        Matrix scaled;
-        for (int i = 0; i < 3; i++) {
-            scaled.m[i][i] = scale[static_cast<std::size_t>(i)];
-        }
-        Matrix out = turn(1, rotation[1]) * turn(2, rotation[2]) * turn(0, rotation[0]) * scaled;
-        for (int i = 0; i < 3; i++) {
-            out.m[i][3] = position[static_cast<std::size_t>(i)];
-        }
-        return out;
-    }
-};
 
 std::array<float, 3> get_vector(Bytes b, std::size_t at) {
     return {get_float(b, at), get_float(b, at + 4), get_float(b, at + 8)};

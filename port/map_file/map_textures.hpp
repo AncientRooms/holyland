@@ -22,6 +22,8 @@ public:
     void upload_map_packet(const MapFile &map, int index);
     // An object's own textures: the chunk table at `offset` in the map's file
     void upload_table(const MapFile &map, std::size_t offset);
+    // One chunk's packet of such a table: a VIF DIRECT's quadword, then GIF packets
+    void upload_packet(std::span<const std::uint8_t> packet) { upload_gif(packet); }
     // The picture a model's TEX0 names
     Picture picture(std::uint64_t tex0) const;
 

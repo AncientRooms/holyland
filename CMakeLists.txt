@@ -308,7 +308,9 @@ add_library(kf4_map_file STATIC port/map_file/map_file.cpp port/map_file/map_cha
             port/map_file/map_contents.cpp port/map_file/strips.cpp port/map_file/model_write.cpp
             port/map_file/texture_pack.cpp port/map_file/script_text.cpp port/map_file/png_read.cpp
             port/map_file/gltf_read.cpp port/map_file/map_json.cpp port/map_file/asset_import.cpp
-            port/map_file/custom_map.cpp port/map_file/item_model.cpp)
+            port/map_file/custom_map.cpp port/map_file/item_model.cpp
+            port/map_file/creature_file.cpp port/map_file/gltf_file.cpp
+            port/map_file/glb_write.cpp port/map_file/creature_gltf.cpp)
 target_include_directories(kf4_map_file PUBLIC port/map_file
                            PRIVATE port/include third_party/cjson third_party/libchdr)
 target_link_libraries(kf4_map_file PRIVATE kf4_mod_link kf4_gsn_vram kf4_chdr) # (sha256.cpp; textures; miniz's PNGs)
@@ -1202,7 +1204,7 @@ if(KF4_HOOK_FLAGS AND NOT WIN32)
 endif()
 
 # A map's file taken apart and put together, and mods' changes to it, and the map editor's export (port/map_file), on a made-up map
-foreach(name map_file map_changes map_export map_write custom_map script_text item_model)
+foreach(name map_file map_changes map_export map_write custom_map script_text item_model creature_file)
     add_executable(${name}_test tests/${name}_test.cpp third_party/cjson/cJSON.c)
     target_include_directories(${name}_test PRIVATE port/include third_party/cjson)
     target_link_libraries(${name}_test PRIVATE kf4_map_file kf4_mod_link)
