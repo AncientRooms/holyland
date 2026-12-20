@@ -9,6 +9,7 @@ const HolylandMap := preload("res://addons/verdot/holyland_map.gd")
 const MapChanges := preload("res://addons/verdot/map_changes.gd")
 const BehaviourFiles := preload("res://addons/verdot/content/behaviour_files.gd")
 const CreatureFiles := preload("res://addons/verdot/content/creature_files.gd")
+const MagicFiles := preload("res://addons/verdot/content/magic_files.gd")
 const ContentFiles := preload("res://addons/verdot/content/content_files.gd")
 const ModFiles := preload("res://addons/verdot/mod_files.gd")
 const OldScenes := preload("res://addons/verdot/old_scenes.gd")
@@ -35,6 +36,7 @@ func _run() -> void:
 	await _own_maps(dock)
 	await _items(dock)
 	await _creatures(dock)
+	await _magic_and_objects(dock)
 	_old_scene()
 	if OS.get_environment("TEST_PLAY") != "":
 		await _play(dock)
@@ -293,6 +295,60 @@ func _creatures(dock: Dock) -> void:
 	EditorInterface.reload_scene_from_path(map.scene_file_path)
 	await _frames(5)
 	_check("  opened again, still the mod's", _record_named(dock.current_map(), "The Bone Lord").get("mod_creature") == lord)
+
+
+# A magic of the mod's that the sword casts, with a behaviour; an object of a map of the mod's own with one
+func _magic_and_objects(dock: Dock) -> void:
+	var notes := PackedStringArray()
+	var path := MagicFiles.make("Blood Bolt", notes)
+	_check("a magic is made", path == "res://mods/my-mod/magic/blood_bolt.tres" and notes.is_empty())
+	var change := MagicFiles.make_change(1, notes)
+	_check("  and a change to the game's", change == "res://mods/my-mod/magic/change_001.tres")
+	var bolt := load(path) as HolylandMagic
+	bolt.like = 91
+	bolt.mp_cost = 3
+	bolt.attack = PackedInt32Array([0, 0, 0, 0, 0, 0, 0, 0, 120])
+	ResourceSaver.save(bolt)
+	var behaviour := BehaviourFiles.make_for(bolt, notes)
+	_check("  its behaviour is made", behaviour == "res://mods/my-mod/scripts/blood_bolt.gd"
+			and FileAccess.get_file_as_string(behaviour).begins_with("extends HolylandMagicBehavior"))
+	var sword := load("res://mods/my-mod/items/test_sword.tres") as HolylandWeapon
+	sword.magic = bolt
+	ResourceSaver.save(sword)
+	ContentFiles.write(notes)
+	var content: Dictionary = MapChanges.read(ModFiles.folder() + "/content.json")
+	var made: Dictionary = content.get("magic", {}).get("blood_bolt", {})
+	_check("content.json has the magic", made.get("like") == 91.0 and made.get("mp_cost") == 3.0
+			and made.get("name") == "Blood Bolt" and made.get("behaviour") == "scripts/blood_bolt.gd"
+			and made.get("attack", []).size() == 9 and content.get("magic_changes", {}).has("1") and notes.is_empty())
+	_check("  and the sword casts it", content.get("items", {}).get("test_sword", {}).get("magic") == "blood_bolt")
+	if not notes.is_empty():
+		print("\n".join(notes))
+
+	dock.open_map(120)
+	await _frames(5)
+	var map := dock.current_map() as OwnMap
+	var lever: Record = null
+	for record in map.find_children("*", "", true, false):
+		if record is Record and record.list == "objects" and String(record.name) == "Gate":
+			lever = record
+	_check("  the map's gate is there", lever != null)
+	if lever == null:
+		return
+	var script := BehaviourFiles.make_for_object(lever, notes)
+	_check("  an object's behaviour is made", script == "res://mods/my-mod/scripts/object_120_gate.gd"
+			and FileAccess.get_file_as_string(script).begins_with("extends HolylandObjectBehavior") and lever.behaviour != null)
+	EditorInterface.save_scene()
+	await _frames(2)
+	var json := MapChanges.read(OwnMapFiles.folder(120) + "/map.json")
+	_check("  the map's object has it", json.objects.any(func(o: Dictionary) -> bool: return o.get("behaviour") == "scripts/object_120_gate.gd"))
+	var said := Game.check_maps(ModFiles.MODS, 120)
+	_check("  the game makes the map with it", "\n".join(said).contains("made from"))
+	EditorInterface.reload_scene_from_path(map.scene_file_path)
+	await _frames(5)
+	var again := _record_named(dock.current_map(), "Gate")
+	_check("  opened again, it still has it", again != null and again.get("behaviour") != null
+			and again.get("behaviour").resource_path == script)
 
 
 # A sword of two boxes standing up, its hand and edge marked, as a .glb

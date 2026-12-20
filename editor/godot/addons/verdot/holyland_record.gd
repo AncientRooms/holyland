@@ -26,6 +26,7 @@ const SKY := 0x80000000 # a room's flag: the dome the sky is drawn on
 @export_storage var only_by_actions := false ## (there) a door the player cannot open until an action has
 @export_storage var item_of_mod: HolylandItem ## (an item, or an enemy's drop) one of the mod's in place of "item"
 @export_storage var creature_of_mod: HolylandCreature ## (an enemy) a kind of the mod's in place of "kind"
+@export_storage var behaviour: Script ## (an object) its script, in the mod's folder: a HolylandObjectBehavior
 @export_storage var values := {}     ## field -> value as the game has it, those in the transform left out; an added
                                      ## one's only where they were changed, so that no scene holds the disc's
 
@@ -56,6 +57,13 @@ func item_in_files() -> Variant:
 func kind_in_files() -> Variant:
 	const CreatureFiles := preload("content/creature_files.gd")
 	return CreatureFiles.name_of(creature_of_mod) if creature_of_mod != null else all_values().get("kind")
+
+
+## Its behaviour as the mod's files have it: the script's path in the mod's folder, "" none (or one outside it)
+func behaviour_in_files() -> String:
+	const ModFiles := preload("mod_files.gd")
+	var path := behaviour.resource_path if behaviour != null else ""
+	return path.trim_prefix(ModFiles.folder() + "/") if path.begins_with(ModFiles.folder() + "/") else ""
 
 
 ## Every field outside the transform, changed or not
@@ -92,6 +100,9 @@ func take(data: MapData, from: Dictionary) -> void:
 	const ContentFiles := preload("content/content_files.gd")
 	var all := values.duplicate(true)
 	for field: String in from:
+		if field == "behaviour" and from[field] is String and list == "objects":
+			const ModFiles := preload("mod_files.gd")
+			behaviour = load(ModFiles.folder().path_join(from[field])) as Script
 		if not data.fields(list).has(field):
 			continue
 		match field:
@@ -179,6 +190,11 @@ func source() -> MapData:
 	return MapData.of(from_map) if from_map != THIS_MAP or map == null else map.map_data()
 
 
+## The number of the map it is in
+func map_number() -> int:
+	return _map().number if _map() != null else source().number
+
+
 func _in_own_map() -> bool:
 	return _map() != null and _map().has_method("thing_names")
 
@@ -264,6 +280,9 @@ func _get_property_list() -> Array[Dictionary]:
 	if list == "enemies":
 		out.append({"name": "mod_creature", "type": TYPE_OBJECT, "usage": PROPERTY_USAGE_EDITOR,
 				"hint": PROPERTY_HINT_RESOURCE_TYPE, "hint_string": "HolylandCreature"})
+	if list == "objects":
+		out.append({"name": "behaviour", "type": TYPE_OBJECT, "usage": PROPERTY_USAGE_EDITOR,
+				"hint": PROPERTY_HINT_RESOURCE_TYPE, "hint_string": "Script"})
 	if _in_own_map() and list == "objects" and data.type_of(disc_values()) == "Door":
 		out.append({"name": "only_opened_by_actions", "type": TYPE_BOOL, "usage": PROPERTY_USAGE_EDITOR})
 	for field: Dictionary in data.fields(list).values():
@@ -311,6 +330,8 @@ func _get(property: StringName) -> Variant:
 		return item_of_mod
 	if property == &"mod_creature":
 		return creature_of_mod
+	if property == &"behaviour":
+		return behaviour
 	var field := _field(property)
 	return null if field.is_empty() else _to_editor(field, _value(property))
 
@@ -329,6 +350,9 @@ func _set(property: StringName, value: Variant) -> bool:
 		return true
 	if property == &"mod_creature":
 		creature_of_mod = value
+		return true
+	if property == &"behaviour":
+		behaviour = value
 		return true
 	var field := _field(property)
 	if field.is_empty():

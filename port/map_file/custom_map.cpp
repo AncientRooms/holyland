@@ -279,6 +279,9 @@ public:
         must(number_items(root_.get(), game_.item_number, game_.creature_number));
     }
 
+    // The objects' scripts, once built
+    const std::vector<ObjectBehaviour> &behaviours() const { return behaviours_; }
+
     Blob build() {
         take_sounds();
         find_rooms();
@@ -663,7 +666,8 @@ private:
             const cJSON *entry = nullptr;
             index = 0;
             cJSON_ArrayForEach(entry, part(std::string(list_info(list).name).c_str())) {
-                must(set_fields(map, list, index, entry, {"copy_of", "id"}));
+                must(take_behaviour(list, index, entry, behaviours_));
+                must(set_fields(map, list, index, entry, {"copy_of", "id", "behaviour"}));
                 if (get(entry, "id") != nullptr) {
                     set_if_there(map, list, index, "id", whole(entry, "id", 0, 255, 0));
                 }
@@ -737,6 +741,7 @@ private:
     int self_;
     DiscFiles &disc_;
     const MapGame &game_;
+    std::vector<ObjectBehaviour> behaviours_;
     Json root_;
     Geometry geometry_;
     std::vector<Link> links_;
@@ -821,10 +826,20 @@ unsigned char *made_or_said(Make make, std::size_t *out_size, char *problem, std
 unsigned char *custom_map_build(const CustomMap *map, const MapGame *game, size_t *out_size, char *problem,
                                 size_t problem_size) {
     using namespace port::map;
-    return made_or_said([&] {
+    std::vector<ObjectBehaviour> behaviours;
+    unsigned char *made = made_or_said([&] {
         DiscFiles disc(game->read_disc);
-        return Builder(*map, disc, *game).build();
+        Builder builder(*map, disc, *game);
+        Blob file = builder.build();
+        behaviours = builder.behaviours();
+        return file;
     }, out_size, problem, problem_size);
+    for (const ObjectBehaviour &behaviour : made != nullptr && game->object_behaviour != nullptr ? behaviours
+                                                                                                    : std::vector<ObjectBehaviour>{}) {
+        game->object_behaviour(map->mod != nullptr ? map->mod : "", map->map, static_cast<int>(behaviour.object),
+                               behaviour.script.c_str());
+    }
+    return made;
 }
 
 int custom_map_links_back(const CustomMap *map, int maps[CUSTOM_MAP_LINKS]) {

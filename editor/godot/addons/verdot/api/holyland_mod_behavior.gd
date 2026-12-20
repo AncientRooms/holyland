@@ -9,8 +9,13 @@ func on_item_used(_item: String) -> void:
 	pass
 
 
-## The player's weapon hurt an enemy
+## The player's weapon or magic hurt an enemy (hit.by_weapon, hit.magic say which)
 func on_enemy_hit(_hit: HolylandHit) -> void:
+	pass
+
+
+## The player cast magic (any, the game's own too): its name
+func on_magic_cast(_magic: String) -> void:
 	pass
 
 

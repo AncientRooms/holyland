@@ -1,4 +1,4 @@
-// Mods' items and creatures (port/content): numbers, the tables made longer, changes, shops, and what is wrong told and
+// Mods' items, creatures and magic (port/content): numbers, the tables made longer, changes, shops, and what is wrong told and
 // left out.
 #include <cstdio>
 #include <algorithm>
@@ -243,9 +243,81 @@ static void creatures() {
           "kinds past the game's room are told");
 }
 
+// magic.prm: 256 rows; a mod's magic goes in the rows the disc leaves unused, a copy of its like's
+static void magic() {
+    constexpr std::size_t kRecord = 0x110;
+    Bytes prm(Magics::kRows * kRecord);
+    for (std::size_t i = 0; i < prm.size(); i++) {
+        prm[i] = static_cast<std::uint8_t>(i * 7);
+    }
+    const Bytes before = prm;
+
+    Game game;
+    Content content;
+    check(content.add("m", R"({"format": 1, "items": {"staff": {"like": 160, "magic": "bolt", "second_magic": 7}},
+        "magic": {"bolt": {"like": 1, "name": "Blood Bolt", "attack": [0, 0, 0, 0, 0, 0, 0, 0, 120], "mp_cost": 4,
+                           "behaviour": "scripts/bolt.gd"},
+                  "ice": {"like": 2}, "Bad": {"like": 1}, "far": {"like": 256}, "odd": {"like": 1, "wings": 2},
+                  "sly": {"like": 1, "behaviour": "../out.gd"}},
+        "magic_changes": {"1": {"mp_cost": 3, "behaviour": "scripts/one.gd"}, "300": {"mp_cost": 1}}})",
+                      game.tools),
+          "a mod with magic is taken");
+    content.build(game.tables, game.tools);
+    const std::span<const int> free = Magics::free_rows();
+    const Magics &magics = content.magics();
+    check(magics.row("m/bolt") == free[0] && magics.row("m/ice") == free[1] && magics.row("m/odd") == free[2] &&
+              magics.row("m/sly") == -1 && magics.row("12") == 12 && magics.row("m/none") == -1 && magics.row("256") == -1,
+          "the magic has free rows, by name; the game's by number");
+    const std::uint8_t *staff = game.row(ParamTable::weapon, content.number("m/staff"));
+    check(get16(staff + 0x42) == free[0] && get16(staff + 0x52) == 7, "a weapon casts magic by its name or number");
+
+    check(magics.build(prm, content, game.tools.write_name, game.tools.problem), "magic.prm is made");
+    check(prm.size() == before.size(), "  no longer than the disc's");
+    const std::uint8_t *bolt = prm.data() + static_cast<std::size_t>(free[0]) * kRecord;
+    const std::uint8_t *one = prm.data() + kRecord;
+    check(get16(one + 0xFC) == 3, "  a change is made");
+    check(std::memcmp(bolt, "Blood Bolt", 10) == 0 && bolt[10] == 0xFF && get16(bolt + 0xFC) == 4 &&
+              get16(bolt + 0x34 + 16) == 120,
+          "  the magic has its name and fields");
+    check(std::equal(bolt + 0x46, bolt + 0xFC, one + 0x46) && std::equal(bolt + 0xFE, bolt + kRecord, one + 0xFE),
+          "  the rest is the like's");
+    const std::uint8_t *ice = prm.data() + static_cast<std::size_t>(free[1]) * kRecord;
+    check(std::memcmp(ice, "ice", 3) == 0 && std::equal(ice + 0x30, ice + kRecord, before.data() + 2 * kRecord + 0x30),
+          "  one with no name is called by its own");
+    for (int row = 2; row < Magics::kRows; row++) {
+        if (row != free[0] && row != free[1] && row != free[2] &&
+            !std::equal(prm.begin() + row * static_cast<std::ptrdiff_t>(kRecord), prm.begin() + (row + 1) * static_cast<std::ptrdiff_t>(kRecord),
+                        before.begin() + row * static_cast<std::ptrdiff_t>(kRecord))) {
+            check(false, "  no other row changes");
+            break;
+        }
+    }
+    check(std::string(magics.behaviour(free[0])) == "m/scripts/bolt.gd" && std::string(magics.behaviour(1)) == "m/scripts/one.gd" &&
+              magics.behaviour(free[1]) == nullptr && magics.behaviour(2) == nullptr &&
+              std::string(magics.name(free[0])) == "m/bolt" && magics.name(1) == nullptr && magics.name(free[5]) == nullptr,
+          "  behaviours and names");
+    check(game.told("m/Bad") && game.told("m/far") && game.told("wings") && game.told("\"300\"") && game.told("m/sly"),
+          "a bad name, a like not the game's, a field there is not, a row there is not and a script out of the mod are told");
+
+    Bytes short_file(100);
+    check(!magics.build(short_file, content, game.tools.write_name, game.tools.problem) && short_file.size() == 100,
+          "a magic.prm not the disc's is left as it is");
+
+    std::string many = R"({"format": 1, "magic": {)";
+    for (int i = 0; i < 32; i++) {
+        many += (i > 0 ? "," : "") + std::string("\"s") + std::to_string(100 + i) + "\": {\"like\": 1}";
+    }
+    Game crowded;
+    Content full;
+    full.add("n", many + "}}", crowded.tools);
+    check(full.magics().row("n/s130") == free[30] && full.magics().row("n/s131") == -1 && crowded.told("room"),
+          "magic past the game's room is told");
+}
+
 int main() {
     items_are_made();
     creatures();
+    magic();
     changes_and_shops();
     models();
     what_is_wrong();

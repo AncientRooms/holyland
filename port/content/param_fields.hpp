@@ -1,4 +1,4 @@
-// The fields content.json may give an item or a creature (port/content.h): what each is called there and where it lies
+// The fields content.json may give an item, a creature or a magic (port/content.h): what each is called there and where it lies
 // in the game's parameter files. A new field is a new row. No state: any thread.
 #pragma once
 
@@ -12,9 +12,9 @@
 
 namespace port::content {
 
-// The game's parameter files, as the archive has them: the item tables, a record per item, and the creatures', a record
-// per kind of creature
-enum class ParamTable { name, carried, weapon, worn, creature };
+// The game's parameter files, as the archive has them: the item tables, a record per item; the creatures', a record per
+// kind of creature; and the magic's, a row per magic
+enum class ParamTable { name, carried, weapon, worn, creature, magic };
 
 struct TableInfo {
     const char *member;
@@ -31,7 +31,7 @@ struct ParamField {
     const char *name;
     ParamTable table;
     std::size_t offset;
-    enum class Is { byte, number, signed_number, real, bits, item } is;
+    enum class Is { byte, number, signed_number, real, bits, item, magic } is;
     int count = 1;           // numbers in a list, one after the other
     double scale = 1;        // the game's number is this times the file's
     double least = 0, most = 65535;
@@ -40,13 +40,16 @@ struct ParamField {
 std::span<const ParamField> item_fields();
 // A creature's, in ParamTable::creature (content.json's "creatures" and "creature_changes")
 std::span<const ParamField> creature_fields();
+// A magic's, in ParamTable::magic (content.json's "magic" and "magic_changes")
+std::span<const ParamField> magic_fields();
 
-// Finds an item's number by what a file calls it; -1: there is none
-struct ItemNames {
-    virtual int number(std::string_view name) const = 0;
+// Finds what a file names: -1 when there is no such thing
+struct Names {
+    virtual int number(std::string_view item) const = 0;
+    virtual int magic(std::string_view name) const = 0; // its row of param/magic.prm
 
 protected:
-    ~ItemNames() = default;
+    ~Names() = default;
 };
 
 // A name content.json gives a thing of its mod's own: small letters, digits and _, not all digits (a number is the game's)
@@ -55,6 +58,6 @@ bool good_name(std::string_view name);
 bool script_path(std::string_view path);
 
 // Puts `value` into an item's record of the field's table; "" when done, else what is wrong with it
-std::string set_field(const ParamField &field, const cJSON *value, const ItemNames &names, std::span<std::uint8_t> record);
+std::string set_field(const ParamField &field, const cJSON *value, const Names &names, std::span<std::uint8_t> record);
 
 } // namespace port::content

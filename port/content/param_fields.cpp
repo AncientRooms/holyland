@@ -15,6 +15,7 @@ constexpr TableInfo kTables[] = {
     {"param/item_wpn.prm", 0x90, 150, 70},
     {"param/item_pct.prm", 0x40, 220, 160},
     {"param/chr.prm", 0x450, 0, 256}, // (after the records, data they point into: creatures.cpp)
+    {"param/magic.prm", 0x110, 0, 256},
 };
 
 // (decomp: GameDefinition, LevelDef, ItemCommonDef, PlayerItemDef, LevelRecordDef)
@@ -38,11 +39,11 @@ constexpr ParamField kFields[] = {
     {.name = "attack_level_2", .table = ParamTable::weapon, .offset = 0x12, .is = Is::signed_number, .count = 9, .least = -999, .most = 999},
     {.name = "attack_level_3", .table = ParamTable::weapon, .offset = 0x24, .is = Is::signed_number, .count = 9, .least = -999, .most = 999},
     {.name = "ailments", .table = ParamTable::weapon, .offset = 0x36, .is = Is::number, .count = 6, .most = 100},
-    {.name = "magic", .table = ParamTable::weapon, .offset = 0x42, .is = Is::number},
+    {.name = "magic", .table = ParamTable::weapon, .offset = 0x42, .is = Is::magic}, // cast by a swing at full strength
     {.name = "magic_frame", .table = ParamTable::weapon, .offset = 0x44, .is = Is::number},
     {.name = "magic_power", .table = ParamTable::weapon, .offset = 0x8A, .is = Is::number},
     {.name = "magic_magic", .table = ParamTable::weapon, .offset = 0x8C, .is = Is::number},
-    {.name = "second_magic", .table = ParamTable::weapon, .offset = 0x52, .is = Is::number},
+    {.name = "second_magic", .table = ParamTable::weapon, .offset = 0x52, .is = Is::magic}, // a bow's: what it shoots
     {.name = "second_magic_frame", .table = ParamTable::weapon, .offset = 0x54, .is = Is::number},
     {.name = "ammunition", .table = ParamTable::weapon, .offset = 0x62, .is = Is::byte, .most = 149}, // one of the game's items
     {.name = "handling", .table = ParamTable::weapon, .offset = 0x63, .is = Is::byte, .most = 2}, // one hand, two, a bow
@@ -84,6 +85,31 @@ constexpr ParamField kCreatureFields[] = {
     {.name = "size", .table = ParamTable::creature, .offset = 0xD2, .is = Is::byte, .least = 10, .most = 255}, // percent
 };
 
+// (decomp: FxTableEntry, effect/effect.h) what the first of a magic's three hit checks does, then what casting it does
+// to the player
+constexpr std::size_t kHit = 0x34, kStats = 0xAC;
+constexpr ParamField kMagicFields[] = {
+    {.name = "mp_cost", .table = ParamTable::magic, .offset = 0xFC, .is = Is::number, .most = 999},
+    {.name = "charge_divisor", .table = ParamTable::magic, .offset = 0xFE, .is = Is::number, .most = 999}, // more: slower
+    {.name = "refill_delay", .table = ParamTable::magic, .offset = 0x104, .is = Is::number, .most = 999}, // frames
+    {.name = "effect", .table = ParamTable::magic, .offset = 0x100, .is = Is::number, .most = 0x3FF}, // param/sfx.prm's
+    {.name = "on_the_player", .table = ParamTable::magic, .offset = 0x102, .is = Is::byte, .most = 1}, // 1: no effect, the stats
+    // slash, strike, stab, fire, earth, wind, water, light, dark
+    {.name = "attack", .table = ParamTable::magic, .offset = kHit, .is = Is::signed_number, .count = 9, .least = -999, .most = 999},
+    {.name = "radius", .table = ParamTable::magic, .offset = kHit + 0x1E, .is = Is::signed_number, .most = 9999}, // centimetres
+    {.name = "stun_frames", .table = ParamTable::magic, .offset = kHit + 0x25, .is = Is::byte, .most = 255},
+    {.name = "knockback", .table = ParamTable::magic, .offset = kHit + 0x26, .is = Is::byte, .most = 1},
+    {.name = "instant_kill_chance", .table = ParamTable::magic, .offset = kHit + 0x27, .is = Is::byte, .most = 100},
+    // poison, paralysis, darkness, curse, slow, magic seal: 1 cures it
+    {.name = "cures", .table = ParamTable::magic, .offset = kStats, .is = Is::number, .count = 6, .most = 1},
+    {.name = "strength_bonus", .table = ParamTable::magic, .offset = kStats + 0x18, .is = Is::signed_number, .count = 9, .least = -999, .most = 999},
+    {.name = "defence_bonus", .table = ParamTable::magic, .offset = kStats + 0x36, .is = Is::signed_number, .count = 9, .least = -999, .most = 999},
+    {.name = "bonus_frames", .table = ParamTable::magic, .offset = kStats + 0x48, .is = Is::number}, // how long they last
+    {.name = "heal", .table = ParamTable::magic, .offset = kStats + 0x4A, .is = Is::signed_number, .least = -999, .most = 999}, // 999: all
+    {.name = "heal_at_once", .table = ParamTable::magic, .offset = kStats + 0x4C, .is = Is::signed_number, .least = -999, .most = 999},
+    {.name = "heal_step_frames", .table = ParamTable::magic, .offset = kStats + 0x4E, .is = Is::signed_number, .most = 999}, // the rest a point at a time
+};
+
 void put16(std::uint8_t *at, unsigned value) {
     at[0] = static_cast<std::uint8_t>(value);
     at[1] = static_cast<std::uint8_t>(value >> 8);
@@ -98,6 +124,7 @@ void put(const ParamField &field, std::uint8_t *at, double value) {
     case Is::number:
     case Is::signed_number:
     case Is::item:
+    case Is::magic:
         put16(at, static_cast<unsigned>(whole) & 0xFFFF);
         break;
     case Is::real: {
@@ -141,6 +168,10 @@ std::span<const ParamField> creature_fields() {
     return kCreatureFields;
 }
 
+std::span<const ParamField> magic_fields() {
+    return kMagicFields;
+}
+
 bool good_name(std::string_view name) {
     constexpr std::size_t kMostName = 48;
     return !name.empty() && name.size() <= kMostName && std::all_of(name.begin(), name.end(), [](char c) {
@@ -153,12 +184,12 @@ bool script_path(std::string_view path) {
            path.find('\\') == path.npos && path.find(':') == path.npos && path.find("..") == path.npos;
 }
 
-std::string set_field(const ParamField &field, const cJSON *value, const ItemNames &names, std::span<std::uint8_t> record) {
+std::string set_field(const ParamField &field, const cJSON *value, const Names &names, std::span<std::uint8_t> record) {
     const std::size_t size = size_of(field.is);
     if (field.offset + size * static_cast<std::size_t>(field.count) > record.size()) {
         return "the item has no such field";
     }
-    if (field.is == Is::item && cJSON_IsNull(value)) { // (none)
+    if ((field.is == Is::item || field.is == Is::magic) && cJSON_IsNull(value)) { // (none)
         put(field, record.data() + field.offset, 0xFFFF);
         return "";
     }
@@ -169,6 +200,15 @@ std::string set_field(const ParamField &field, const cJSON *value, const ItemNam
             return "there is no such item";
         }
         put(field, record.data() + field.offset, item);
+        return "";
+    }
+    if (field.is == Is::magic) {
+        const int row = cJSON_IsString(value) ? names.magic(value->valuestring)
+                        : cJSON_IsNumber(value) ? names.magic(std::to_string(value->valueint)) : -1;
+        if (row < 0) {
+            return "there is no such magic";
+        }
+        put(field, record.data() + field.offset, row);
         return "";
     }
     if (field.count > 1 && (!cJSON_IsArray(value) || cJSON_GetArraySize(value) != field.count)) {

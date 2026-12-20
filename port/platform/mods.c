@@ -728,6 +728,7 @@ static void gather_own_map(const char *folder, int number, int mod) { /* folder:
     map->source.json_size = json_size;
     map->source.glb = glb;
     map->source.glb_size = glb_size;
+    map->source.mod = mod_id_at(mod);
 }
 
 static void gather_map_changes(const char *folder, int mod) {
@@ -762,8 +763,61 @@ static void gather_map_changes(const char *folder, int mod) {
     free(names);
 }
 
+/* Map objects' scripts, told by the maps as they are made (MapGame.object_behaviour); the last mod's has the word */
+#define OBJECT_MAPS 256
+typedef struct {
+    int number;
+    char *script; /* "<mod>/<path>" */
+} ObjectBehaviour;
+
+static ObjectBehaviour *object_behaviours;
+static int object_behaviour_count;
+
+static void note_object_behaviour(const char *mod, int map, int object, const char *script) {
+    size_t size = strlen(mod) + 1 + strlen(script) + 1;
+    char *named = malloc(size);
+    int number = map * PORT_MODS_OBJECT_ROWS + object, i;
+    ObjectBehaviour *grown;
+
+    if (named == NULL || map < 0 || map >= OBJECT_MAPS || object < 0 || object >= PORT_MODS_OBJECT_ROWS) {
+        free(named);
+        return;
+    }
+    snprintf(named, size, "%s/%s", mod, script);
+    for (i = 0; i < object_behaviour_count && object_behaviours[i].number != number; i++) {
+    }
+    if (i == object_behaviour_count) {
+        grown = realloc(object_behaviours, (size_t)(object_behaviour_count + 1) * sizeof(*grown));
+        if (grown == NULL) {
+            free(named);
+            return;
+        }
+        object_behaviours = grown;
+        object_behaviours[object_behaviour_count++].script = NULL;
+    }
+    free(object_behaviours[i].script);
+    object_behaviours[i].number = number;
+    object_behaviours[i].script = named;
+}
+
+int port_mods_object_limit(void) {
+    return OBJECT_MAPS * PORT_MODS_OBJECT_ROWS;
+}
+
+const char *port_mods_object_behaviour(int number) {
+    int i;
+
+    for (i = 0; i < object_behaviour_count; i++) {
+        if (object_behaviours[i].number == number) {
+            return object_behaviours[i].script;
+        }
+    }
+    return NULL;
+}
+
 static int add_map_message(const char *text);
-static const MapGame map_game = {read_member, port_content_item_number, add_map_message, port_content_creature_number};
+static const MapGame map_game = {read_member, port_content_item_number, add_map_message, port_content_creature_number,
+                                 note_object_behaviour};
 
 /* every mod's changes to `map`, in the mods' order */
 static void apply_map_changes(int map) {
@@ -776,7 +830,7 @@ static void apply_map_changes(int map) {
 
     for (i = 0; i < map_file_count && count < MAP_CHANGES_MAX; i++) {
         if (map_files[i].map == map) {
-            MapChanges one = {mod_id_at(map_files[i].mod), map_files[i].json, map_files[i].size, 0, 0};
+            MapChanges one = {mod_id_at(map_files[i].mod), map_files[i].json, map_files[i].size, 0, 0, map};
 
             mods[count] = map_files[i].mod;
             changes[count++] = one;

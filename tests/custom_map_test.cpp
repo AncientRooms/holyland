@@ -134,7 +134,13 @@ int creature_number(const char *name) {
     return std::string_view(name) == "a-mod/lord" ? 256 : -1;
 }
 
-const MapGame kGame = {read_disc, item_number, add_message, creature_number};
+std::vector<std::string> told_behaviours; // "<mod> <map> <object> <script>", by the last build
+
+void tell_behaviour(const char *mod, int map, int object, const char *script) {
+    told_behaviours.push_back(std::string(mod) + " " + std::to_string(map) + " " + std::to_string(object) + " " + script);
+}
+
+const MapGame kGame = {read_disc, item_number, add_message, creature_number, tell_behaviour};
 
 // ---- A map.glb --------------------------------------------------------------------------------------------------------
 Blob two_rooms() {
@@ -154,9 +160,10 @@ struct Made {
 };
 
 Made build(const std::string &json, const Blob &glb, int number = 50) {
-    const CustomMap source = {number, json.data(), json.size(), glb.data(), glb.size()};
+    const CustomMap source = {number, json.data(), json.size(), glb.data(), glb.size(), "a-mod"};
     std::size_t size = 0;
     std::array<char, 300> problem{};
+    told_behaviours.clear();
     const std::unique_ptr<unsigned char, decltype(&std::free)> file(
         custom_map_build(&source, &kGame, &size, problem.data(), problem.size()), &std::free);
     Made out{std::nullopt, std::nullopt, problem.data()};
@@ -207,7 +214,7 @@ void all_there_is() {
         "fogs": [{"color": [1, 2, 3], "near": 100, "far": 1100}], "lights": [{"ambient": [0.5, 0.25, 0.125]}],
         "rooms": {"Yard": {"link": 1, "waits": true, "id": 12, "light": 3}, "Hall": {"kind": "late"}},
         "links": [{"map": 51, "position": [0, 0, 1500]}, {"map": 99, "position": [0, 10, -500], "their_room": 1}],
-        "objects": [{"copy_of": [99, 0], "position": [5, 6, 7], "id": 2, "use_script": 1}, {"copy_of": [99, 0]}],
+        "objects": [{"copy_of": [99, 0], "position": [5, 6, 7], "id": 2, "use_script": 1}, {"copy_of": [99, 0], "behaviour": "scripts/gate.gd"}],
         "enemies": [{"copy_of": [99, 0], "position": [8, 9, 10]}], "items": [{"item": 3, "position": [11, 12, 13]}],
         "script": "script 1\nwait 1\nend\n"})", two_rooms());
     check("a map with everything: " + made.problem, made.map && made.parts);
@@ -226,6 +233,7 @@ void all_there_is() {
                                                 get(made, ListId::objects, 0, "position", 1) == 6);
     check("its script and id, not the disc's", get(made, ListId::objects, 0, "use_script") == 1 && get(made, ListId::objects, 0, "id") == 2 &&
                                                   get(made, ListId::objects, 1, "use_script") == 0 && get(made, ListId::objects, 1, "id") == 0);
+    check("an object's behaviour is told", told_behaviours == std::vector<std::string>{"a-mod 50 1 scripts/gate.gd"});
     check("an enemy", get(made, ListId::enemies, 0, "kind") == 4 && get(made, ListId::enemies, 0, "talk_script") == 0);
     check("an item, with a model from another map", made.parts->item_models.size() == 1 && get16(made.parts->item_tables, 0) == kHerbModel &&
                                                        get(made, ListId::items, 0, "item") == kHerb);
@@ -255,6 +263,8 @@ void refusals() {
                                               refused(R"({"format": 1, "links": [{"map": 97, "their_room": 0}]})", "map 97"));
     check("an object that is not there", refused(R"({"format": 1, "objects": [{"copy_of": [99, 7]}]})", "objects 7") &&
                                              refused(R"({"format": 1, "objects": [{"copy_of": 7}]})", "copy_of"));
+    check("an object's behaviour out of the mod's folder", refused(R"({"format": 1, "objects": [{"copy_of": [99, 0], "behaviour": "../x.gd"}]})", "behaviour"));
+    check("  told for none", told_behaviours.empty());
     check("an object with its map's textures", refused(R"({"format": 1, "objects": [{"copy_of": [99, 1]}]})", "its map's textures"));
     check("an item of a mod that is not on", refused(R"({"format": 1, "items": [{"item": "b-mod/herb"}]})", "\"b-mod/herb\"") &&
                                                  refused(R"({"format": 1, "script": "script 1\nadd_item b-mod/herb 1\nend"})", "b-mod/herb"));
@@ -271,7 +281,7 @@ void refusals() {
 
 void the_way_back() {
     const std::string json = R"({"format": 1, "links": [{"map": 99, "position": [0, 10, -500], "their_room": 1}]})";
-    const CustomMap source = {50, json.data(), json.size(), nullptr, 0};
+    const CustomMap source = {50, json.data(), json.size(), nullptr, 0, "a-mod"};
     const Blob file = disc_file("099.map");
     std::array<int, CUSTOM_MAP_LINKS> maps{};
     check("which maps lead back", custom_map_links_back(&source, maps.data()) == 1 && maps[0] == 99);
@@ -296,7 +306,7 @@ void the_way_back() {
 std::optional<MapContents> changed(const char *name, const std::string &added, std::size_t *own_objects) {
     const Blob file = disc_file(name);
     const std::string json = R"({"format": 1, "made_from": ")" + map_fingerprint(file) + R"(", "added": )" + added + "}";
-    MapChanges change = {"a-mod", json.data(), json.size(), 0, 0};
+    MapChanges change = {"a-mod", json.data(), json.size(), 0, 0, 0};
     std::size_t size = 0;
     const std::unique_ptr<unsigned char, decltype(&std::free)> made(map_changes_apply(file.data(), file.size(), &change, 1, &kGame, &size), &std::free);
     if (!made) {

@@ -13,6 +13,7 @@
 
 #include "cJSON.h"
 #include "creatures.hpp"
+#include "magics.hpp"
 #include "param_fields.hpp"
 #include "port/content.h"
 
@@ -33,7 +34,7 @@ struct Tools {
     // the number the game will have a text (UTF-8) by, 0: no room
     std::function<int(const char *text)> add_message;
     // an item's name as the game writes it, its end mark and the rest of the room filled: into `room` bytes
-    std::function<void(const char *name, std::uint8_t *to, std::size_t room)> write_name;
+    WriteName write_name;
     // an item's model made into the game's files, under a new number; "" when done, else what is wrong with it
     std::function<std::string(const ModelOfItem &model)> make_model;
     std::function<void(const std::string &line)> problem; // something left out, and why
@@ -41,7 +42,7 @@ struct Tools {
     std::function<void(const std::string &earlier_mod, const std::string &later_mod, const std::string &what)> overlap;
 };
 
-class Content final : public ItemNames {
+class Content final : public Names {
 public:
     // One mod's file, the mods in their order; false, and a problem told, when it is none of ours
     bool add(const std::string &mod, std::string_view json, const Tools &tools);
@@ -58,10 +59,13 @@ public:
     // "<mod>/<path in its folder>" of its script (content.json's "behaviour"), nullptr: none
     const char *behaviour(int item) const;
     int number(std::string_view name) const override;
+    int magic(std::string_view name) const override;
     const std::vector<PortShopLine> &shop_lines() const { return shop_lines_; }
     // The mods' kinds of creature, read as their files were added
     Creatures &creatures() { return creatures_; }
     const Creatures &creatures() const { return creatures_; }
+    // The mods' magic, likewise
+    const Magics &magics() const { return magics_; }
 
 private:
     struct Delete {
@@ -99,6 +103,7 @@ private:
     std::map<int, std::string> behaviours_; // item -> "<mod>/<path>"
     std::map<std::pair<int, std::string>, std::string> changed_by_; // the game's item and field -> the last mod to change it
     Creatures creatures_;
+    Magics magics_;
 };
 
 } // namespace port::content

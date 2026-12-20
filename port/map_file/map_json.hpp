@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "cJSON.h"
 #include "map_file.hpp"
@@ -28,6 +29,14 @@ void set_if_there(MapFile &map, ListId list, std::size_t index, std::string_view
 // Sets the fields an object names, except those in `passed_over`: each has to be one that may be edited
 Problem set_fields(MapFile &map, ListId list, std::size_t index, const cJSON *fields,
                    std::initializer_list<std::string_view> passed_over = {});
+// A map object's script (its "behaviour": a .gd file's path in the mod's folder), port/include/port/verdot.h
+struct ObjectBehaviour {
+    std::size_t object;
+    std::string script;
+};
+// The record's "behaviour", if it has one, put in `into`; only objects may have one
+Problem take_behaviour(ListId list, std::size_t index, const cJSON *fields, std::vector<ObjectBehaviour> &into);
+
 // "objects 12", for a problem's text
 std::string name_of(ListId list, std::size_t index);
 

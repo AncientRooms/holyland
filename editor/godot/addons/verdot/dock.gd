@@ -9,6 +9,7 @@ const MapData := preload("map_data.gd")
 const ContentFiles := preload("content/content_files.gd")
 const BehaviourFiles := preload("content/behaviour_files.gd")
 const CreatureFiles := preload("content/creature_files.gd")
+const MagicFiles := preload("content/magic_files.gd")
 const ModFiles := preload("mod_files.gd")
 const OwnMap := preload("own/own_map.gd")
 const OwnMapFiles := preload("own/own_map_files.gd")
@@ -494,6 +495,11 @@ func _content_tab() -> Control:
 		button.size_flags_horizontal = SIZE_EXPAND_FILL
 		creatures.add_child(button)
 	tab.add_child(creatures)
+	var magic := HBoxContainer.new()
+	for button: Button in [_button("New Magic...", _ask_new_magic), _button("Change a Game's Magic...", _ask_change_magic)]:
+		button.size_flags_horizontal = SIZE_EXPAND_FILL
+		magic.add_child(button)
+	tab.add_child(magic)
 	var more := HBoxContainer.new()
 	for button: Button in [_button("Change a Game's Item...", _ask_change), _button("Try It", _try_item)]:
 		button.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -504,7 +510,7 @@ func _content_tab() -> Control:
 	for button: Button in [_button("Behaviour", _item_behaviour), _button("Mod's Script", _mod_script)]:
 		button.size_flags_horizontal = SIZE_EXPAND_FILL
 		scripts.add_child(button)
-	scripts.get_child(0).tooltip_text = "Opens the chosen item's or creature's script, made first when it has none"
+	scripts.get_child(0).tooltip_text = "Opens the chosen item's, creature's or magic's script, or the selected map object's, made first when it has none"
 	scripts.get_child(1).tooltip_text = "Opens the script that runs for the whole mod, made first when there is none"
 	tab.add_child(scripts)
 	tab.visibility_changed.connect(fill_items)
@@ -523,6 +529,10 @@ func fill_items() -> void:
 				"changes the game's " if creature.changes_the_game_s else "", creature.like]
 		if _item_filter.text == "" or line.containsn(_item_filter.text):
 			_items.set_item_metadata(_items.add_item(line), creature.resource_path)
+	for magic in MagicFiles.all():
+		var line := "%s  (%sMagic, like %d)" % [MagicFiles.id_of(magic), "changes the game's " if magic.changes_the_game_s else "", magic.like]
+		if _item_filter.text == "" or line.containsn(_item_filter.text) or magic.shown_name.containsn(_item_filter.text):
+			_items.set_item_metadata(_items.add_item(line), magic.resource_path)
 
 
 ## Writes content.json and the items' models into the mod, and says what is wrong
@@ -579,8 +589,13 @@ func _ask_change() -> void:
 
 func _item_behaviour() -> void:
 	var chosen := _items.get_selected_items()
+	var selected := EditorInterface.get_selection().get_selected_nodes()
+	if chosen.is_empty() and selected.size() == 1 and selected[0] is Record and selected[0].list == "objects":
+		var object_notes := PackedStringArray()
+		_open_script(BehaviourFiles.make_for_object(selected[0], object_notes), object_notes)
+		return
 	if chosen.is_empty():
-		say("Choose an item first.")
+		say("Choose an item, a creature or a magic first, or a map's object.")
 		return
 	var notes := PackedStringArray()
 	_open_script(BehaviourFiles.make_for(load(_items.get_item_metadata(chosen[0])), notes), notes)
@@ -621,6 +636,25 @@ func _ask_change_creature() -> void:
 		_made_content(path, notes))
 
 
+func _ask_new_magic() -> void:
+	var typed := LineEdit.new()
+	typed.placeholder_text = "Blood Bolt"
+	_ask("New Magic", "Create", {"Name": typed}, func() -> void:
+		var notes := PackedStringArray()
+		var path := MagicFiles.make(typed.text, notes)
+		_made_content(path, notes))
+
+
+func _ask_change_magic() -> void:
+	var which := SpinBox.new()
+	which.max_value = 255
+	which.value = 1
+	_ask("Change a Game's Magic", "Change", {"Row (1 to 90: the spells the player learns)": which}, func() -> void:
+		var notes := PackedStringArray()
+		var path := MagicFiles.make_change(int(which.value), notes)
+		_made_content(path, notes))
+
+
 func _made_content(path: String, notes: PackedStringArray) -> void:
 	for note in notes:
 		say(note)
@@ -637,7 +671,7 @@ func _try_item() -> void:
 		return
 	var item := load(_items.get_item_metadata(chosen[0])) as HolylandItem
 	if item == null:
-		say("Try It is for items: put a creature in a map (an enemy's Mod Creature) and Play Here.")
+		say("Try It is for items: put a creature in a map (an enemy's Mod Creature) and Play Here; give a weapon the magic and try the weapon.")
 		return
 	var word := str(item.like) if item.changes_the_game_s else ContentFiles.name_of(item)
 	_play_here(("+" if item.given_in_use() else "") + word)

@@ -77,6 +77,27 @@ void build_creatures(const ContentGame &game, Content &content) {
     std::fprintf(stderr, "[mods] %d kinds of creature added to the game's\n", creatures.limit() - Creatures::kDiscKinds);
 }
 
+// param/magic.prm with the mods' magic, when they have any
+void build_magic(const ContentGame &game, const Content &content) {
+    const Magics &magics = content.magics();
+    if (magics.empty()) {
+        return;
+    }
+    Bytes magic_prm = read_member(game, "param/magic.prm");
+    if (!magics.build(magic_prm, content, game.write_name, tell)) {
+        return;
+    }
+    if (!game.replace_member("param/magic.prm", magic_prm.data(), static_cast<std::uint32_t>(magic_prm.size()))) {
+        tell("param/magic.prm could not be replaced: the mods' magic is not right");
+        return;
+    }
+    int added = 0;
+    for (const int row : Magics::free_rows()) {
+        added += magics.name(row) != nullptr;
+    }
+    std::fprintf(stderr, "[mods] %d magic added to the game's\n", added);
+}
+
 } // namespace
 
 int content_add(const char *mod, const char *json, size_t size) {
@@ -106,6 +127,7 @@ int content_build(const ContentGame *game) {
     }
     std::fprintf(stderr, "[mods] %d items added to the game's\n", all.content.limit() - PORT_CONTENT_DISC_ITEMS);
     build_creatures(*game, all.content);
+    build_magic(*game, all.content);
     return all.problems;
 }
 
@@ -147,6 +169,22 @@ const char *port_content_creature_behaviour(int kind) {
 
 int port_content_creature_number(const char *name) {
     return open().content.creatures().number(name);
+}
+
+int port_content_magic_row(const char *name) {
+    return open().content.magics().row(name);
+}
+
+const char *port_content_magic_name(int row) {
+    return open().content.magics().name(row);
+}
+
+const char *port_content_magic_behaviour(int row) {
+    return open().content.magics().behaviour(row);
+}
+
+int port_content_magic_limit(void) {
+    return Magics::kRows;
 }
 
 int port_content_shop_lines(const PortShopLine **lines) {

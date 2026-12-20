@@ -130,4 +130,24 @@ Problem set_fields(MapFile &map, ListId list, std::size_t index, const cJSON *fi
     return "";
 }
 
+Problem take_behaviour(ListId list, std::size_t index, const cJSON *fields, std::vector<ObjectBehaviour> &into) {
+    const cJSON *behaviour = cJSON_GetObjectItemCaseSensitive(fields, "behaviour");
+    if (behaviour == nullptr) {
+        return "";
+    }
+    if (list != ListId::objects) {
+        return name_of(list, index) + ": only objects have a \"behaviour\"";
+    }
+    const std::string_view path = cJSON_IsString(behaviour) ? behaviour->valuestring : "";
+    const bool in_folder = !path.empty() && path.front() != '/' && path.find('\\') == std::string_view::npos &&
+                           path.find(':') == std::string_view::npos && path != ".." && !path.starts_with("../") &&
+                           path.find("/../") == std::string_view::npos && !path.ends_with("/..");
+    if (!in_folder || !path.ends_with(".gd")) {
+        return name_of(list, index) + ": \"behaviour\" is not a script's path in the mod's folder";
+    }
+    std::erase_if(into, [&](const ObjectBehaviour &b) { return b.object == index; });
+    into.push_back({index, std::string(path)});
+    return "";
+}
+
 } // namespace port::map

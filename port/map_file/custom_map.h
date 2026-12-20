@@ -69,6 +69,7 @@ typedef struct {
     int map;
     const char *json; size_t json_size;
     const unsigned char *glb; size_t glb_size;
+    const char *mod; /* whose it is: told with its objects' behaviours (MapGame.object_behaviour) */
 } CustomMap;
 
 /* The map's file, malloc'd, of *out_size bytes; NULL when something is wrong with it, with what said in problem. What

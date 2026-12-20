@@ -31,7 +31,7 @@ public:
     // chr.prm as the game will read it: the changes made, the mods' kinds after the disc's (each a copy of the kind it
     // is like, then its fields), and what follows the disc's records moved after them, the records' offsets into it
     // moved too. False, with the file left as it was, when it is not the disc's or will not fit in the game's room.
-    bool build(Bytes &chr_prm, const ItemNames &items, const Problem &problem);
+    bool build(Bytes &chr_prm, const Names &items, const Problem &problem);
 
     int limit() const { return kDiscKinds + static_cast<int>(kinds_.size()); } // one past the last kind
     int number(std::string_view name) const; // "<mod>/<name>"; -1: there is none
@@ -51,7 +51,7 @@ private:
     };
 
     // (`items`' names, or the mod's own without "<mod>/")
-    void set_fields(const std::string &what, const std::string &mod, const cJSON *json, const ItemNames &items,
+    void set_fields(const std::string &what, const std::string &mod, const cJSON *json, const Names &items,
                     std::uint8_t *record, const Problem &problem) const;
 
     std::vector<Kind> kinds_;

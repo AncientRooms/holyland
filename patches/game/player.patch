@@ -1,5 +1,5 @@
 diff --git a/src/game/player/attack.c b/src/game/player/attack.c
-index 257bd32b17c472ff2ec16cb2ee9d0c90dc998b6e..2051f69cfff007fa97553cba88b1ba4b5193d604 100644
+index 257bd32b17c472ff2ec16cb2ee9d0c90dc998b6e..f8da6ad38b603284eb9611de57bcc20cf68e03ac 100644
 --- a/src/game/player/attack.c
 +++ b/src/game/player/attack.c
 @@ -6,6 +6,14 @@
@@ -439,11 +439,21 @@ index 257bd32b17c472ff2ec16cb2ee9d0c90dc998b6e..2051f69cfff007fa97553cba88b1ba4b
      }
      entity->last_hit_damage = damage;
      entity->hit_cooldown_frames = 15;
-+    Verdot_EnemyHurt(entity, damage, by_weapon); /* PC: mods' scripts */
++    Verdot_EnemyHurt(entity, damage, by_weapon, by_magic ? extra->magic_id : -1); /* PC: mods' scripts */
  
      percent = damage * 100.0f / entity->params->hit_points;
      ENTITY_FLAG_HIT_BITS(entity)->hit_strength = percent < 33.3334f ? 1 : 2;
-@@ -1210,12 +1135,12 @@ void Attack_HitMapObject(Unk1B1470Request *request, Unk1B1470Extra *extra, MapOb
+@@ -1115,6 +1040,9 @@ void Attack_HitMapObject(Unk1B1470Request *request, Unk1B1470Extra *extra, MapOb
+     s32 by_weapon;
+     s32 damage;
+ 
++    if (IS_PLAYER(request->owner)) {
++        Verdot_ObjectStruck(object, extra->is_magic_shot == 1 ? extra->magic_id : -1); /* PC: mods' scripts */
++    }
+     if (object->source->def_index == 0x201) {
+         if (!IS_PLAYER(request->owner)) {
+             return;
+@@ -1210,12 +1138,12 @@ void Attack_HitMapObject(Unk1B1470Request *request, Unk1B1470Extra *extra, MapOb
  }
  
  /* An attack struck the map: the player's weapon wears and bounces off. */
@@ -458,7 +468,7 @@ index 257bd32b17c472ff2ec16cb2ee9d0c90dc998b6e..2051f69cfff007fa97553cba88b1ba4b
              }
          }
      }
-@@ -1252,7 +1177,7 @@ void Attack_GetEffectiveStrengths(EntityParamsUnk240PartUnk00 *out, Unk1B1470Req
+@@ -1252,7 +1180,7 @@ void Attack_GetEffectiveStrengths(EntityParamsUnk240PartUnk00 *out, Unk1B1470Req
              STORE_ROUNDED_UP(out->unk00[7], request->unk50.unk00[7] + (f32)extra->player_magic * request->unk50.unk00[7] / 50.0f + extra->worn_magic_bonus[4] / 50.0f);
              STORE_ROUNDED_UP(out->unk00[8], request->unk50.unk00[8] + (f32)extra->player_magic * request->unk50.unk00[8] / 50.0f + extra->worn_magic_bonus[5] / 50.0f);
          }
@@ -467,7 +477,7 @@ index 257bd32b17c472ff2ec16cb2ee9d0c90dc998b6e..2051f69cfff007fa97553cba88b1ba4b
          if (extra->is_magic_shot == 0) {
              *out = request->unk50;
          } else {
-@@ -1459,6 +1384,7 @@ int Attack_LaunchMagicEffect(u16 effect_id, void *shot, void *from, void *angles
+@@ -1459,6 +1387,7 @@ int Attack_LaunchMagicEffect(u16 effect_id, void *shot, void *from, void *angles
      if (entry->item_menu_magic != 0) {
          return 0;
      }
@@ -801,13 +811,14 @@ index 2dd7e3a28c7dcd32e01114557118f2cce488dc67..910c81f35bad67f25a81194ad372a199
  int Script_IsRunning(int);
  int MapItem_StartPickup(ItemNode *);
 diff --git a/src/game/player/magic_ladder.c b/src/game/player/magic_ladder.c
-index 4de22ce7a94b1152afc14ce49dd13566f006b1d8..c066aebaf88d9b35c44ed52faa7708c0df934864 100644
+index 4de22ce7a94b1152afc14ce49dd13566f006b1d8..834b6372a7997147a903e7c9508e2f7c3b7c7e12 100644
 --- a/src/game/player/magic_ladder.c
 +++ b/src/game/player/magic_ladder.c
-@@ -3,10 +3,9 @@
+@@ -3,10 +3,10 @@
  #include "effect/effect.h"
  #include "effect/shot.h"
  #include "entity/entity.h"
++#include "verdot_game.h" /* PC: mods' scripts */
 +#include <math.h>
 +#include <string.h>
  
@@ -817,7 +828,7 @@ index 4de22ce7a94b1152afc14ce49dd13566f006b1d8..c066aebaf88d9b35c44ed52faa7708c0
  
  extern PlayerState player_state;
  extern PlayerState player_previous;
-@@ -17,7 +16,8 @@ extern PlayerShot *channeled_shot;
+@@ -17,7 +17,8 @@ extern PlayerShot *channeled_shot;
  extern u32 frame_counter;
  /* 0x4145C8 the ladder's state handlers, one per LadderState (Ladder_DispatchPad picks one) */
  void (*ladder_state_handlers[6])(u16, u16) = {
@@ -827,7 +838,15 @@ index 4de22ce7a94b1152afc14ce49dd13566f006b1d8..c066aebaf88d9b35c44ed52faa7708c0
  };
  extern u16 forward_button;
  extern u16 back_button;
-@@ -429,8 +429,8 @@ void Ladder_Start(ObjectReference *object, int from_far_end) {
+@@ -93,6 +94,7 @@ int Player_CastMagic(int magic_id) {
+     player_state.magic_gauge_delay = entry->gauge_refill_delay;
+     player_state.charging_magic = magic_id;
+     player_state.magic_gauge = 0;
++    Verdot_MagicCast(magic_id); /* PC: paid for, so cast */
+     if ((u32)(magic_id - 7) < 3) {
+         channeled_magic_warmup_frames = 30;
+         channeled_magic_active = 1;
+@@ -429,8 +431,8 @@ void Ladder_Start(ObjectReference *object, int from_far_end) {
      if ((s32)(player_state.status_bits >> 34) & 1) {
          return;
      }
@@ -838,7 +857,7 @@ index 4de22ce7a94b1152afc14ce49dd13566f006b1d8..c066aebaf88d9b35c44ed52faa7708c0
      Vector_Subtract(&ladder_span, &ladder_top_point, &ladder_bottom_point);
      PLAYER_STATUS_BITS(&player_state)->bit36 = TRUE;
      PLAYER_STATUS_BITS(&player_state)->bit34 = FALSE;
-@@ -470,7 +470,7 @@ void Ladder_Start(ObjectReference *object, int from_far_end) {
+@@ -470,7 +472,7 @@ void Ladder_Start(ObjectReference *object, int from_far_end) {
  /* Clears ladder approach state when the player is knocked off during a climb. */
  void Ladder_CancelApproach(void) {
      ladder_state_index = 0;
@@ -847,7 +866,7 @@ index 4de22ce7a94b1152afc14ce49dd13566f006b1d8..c066aebaf88d9b35c44ed52faa7708c0
  }
  
  /* Dispatches pad input to the ladder state handler when the player is on a ladder. */
-@@ -501,13 +501,13 @@ void Ladder_WalkToFoot(void) {
+@@ -501,13 +503,13 @@ void Ladder_WalkToFoot(void) {
  /* Waits on a rung; up/down input starts climbing or leaves the ladder. */
  void Ladder_WaitOnRung(u16 buttons) {
      if (!(ladder_object->flags & 0x10000)) {
@@ -864,7 +883,7 @@ index 4de22ce7a94b1152afc14ce49dd13566f006b1d8..c066aebaf88d9b35c44ed52faa7708c0
      }
      if (forward_button & buttons) {
          ladder_current_rung++;
-@@ -527,7 +527,7 @@ void Ladder_WaitOnRung(u16 buttons) {
+@@ -527,7 +529,7 @@ void Ladder_WaitOnRung(u16 buttons) {
              return;
          }
      }
@@ -873,7 +892,7 @@ index 4de22ce7a94b1152afc14ce49dd13566f006b1d8..c066aebaf88d9b35c44ed52faa7708c0
  }
  
  /* Moves the player one rung up along a sine ease and plays a step sound. */
-@@ -537,13 +537,13 @@ void Ladder_ClimbRungUp(u16 buttons) {
+@@ -537,13 +539,13 @@ void Ladder_ClimbRungUp(u16 buttons) {
      f32 fraction;
  
      if (!(ladder_object->flags & 0x10000)) {
@@ -890,7 +909,7 @@ index 4de22ce7a94b1152afc14ce49dd13566f006b1d8..c066aebaf88d9b35c44ed52faa7708c0
      }
      ladder_rung_anim_frame++;
      angle = 1.9198622f;
-@@ -567,13 +567,13 @@ void Ladder_ClimbRungDown(u16 buttons) {
+@@ -567,13 +569,13 @@ void Ladder_ClimbRungDown(u16 buttons) {
      f32 fraction;
  
      if (!(ladder_object->flags & 0x10000)) {
@@ -907,7 +926,7 @@ index 4de22ce7a94b1152afc14ce49dd13566f006b1d8..c066aebaf88d9b35c44ed52faa7708c0
      }
      ladder_rung_anim_frame--;
      angle = 1.6580628f;
-@@ -607,4 +607,5 @@ int Ladder_PlayStepSound(void) {
+@@ -607,4 +609,5 @@ int Ladder_PlayStepSound(void) {
              break;
          }
      }
@@ -1573,10 +1592,16 @@ index bf8c6b33fb9766311b354add70cb34a9460d0813..5babe4c2fc8685081bcb29105ce13e1f
      }
  }
 diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
-index 0bb4b0efa70e9591ff4b71939f79236f831481a0..b09181339bea920d49046895e67e68d850ba811e 100644
+index 0bb4b0efa70e9591ff4b71939f79236f831481a0..43107bc6b174526f3384616bc1e930eed4ab4bd3 100644
 --- a/src/game/player/player_update.c
 +++ b/src/game/player/player_update.c
-@@ -8,9 +8,21 @@
+@@ -1,4 +1,5 @@
+ #include "player/player_update.h"
++#include "verdot_game.h" /* PC: mods' scripts */
+ #include "common.h"
+ #include "effect/effect.h"
+ #include "entity/entity.h"
+@@ -8,9 +9,21 @@
  #include "map/map.h"
  #include "model/model.h"
  #include "player/player.h"
@@ -1598,7 +1623,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..b09181339bea920d49046895e67e68d8
  
  static s32 swing_magic_frames;                    /* 0x447114 frames the swing-cast magic still runs */
  static s32 swing_magic_id;                        /* 0x447118 magic id cast from the swing */
-@@ -35,7 +47,8 @@ extern SoundLoadQueue sound_load_queue;
+@@ -35,7 +48,8 @@ extern SoundLoadQueue sound_load_queue;
  extern u16 pad_state[];
  extern u8 item_counts[];
  extern s8 game_options[];
@@ -1608,7 +1633,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..b09181339bea920d49046895e67e68d8
  extern int current_map_slot;
  extern u32 frame_counter;
  extern int sacrificial_mask_cooldown;              /* frames until the item 0x32 may launch its effect again */
-@@ -52,6 +65,29 @@ extern u16 step_right_button;              /* step right */
+@@ -52,6 +66,29 @@ extern u16 step_right_button;              /* step right */
  extern u16 step_left_button;              /* step left */
  extern u16 look_down_button;              /* look down */
  extern u16 look_up_button;              /* look up */
@@ -1638,7 +1663,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..b09181339bea920d49046895e67e68d8
  extern u16 attack_button;
  extern u16 magic_button;
  extern u16 action_button;              /* run; pressed: use what is in front */
-@@ -86,9 +122,6 @@ void (*item_step_handlers[8])(u16, u16) = {
+@@ -86,9 +123,6 @@ void (*item_step_handlers[8])(u16, u16) = {
      (void (*)(u16, u16))Player_HolsterWeapon, 0, 0, 0,
  };
  
@@ -1648,7 +1673,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..b09181339bea920d49046895e67e68d8
  int Sound_PlayFootstep(int);
  int Sound_PlayCommon(int);
  int Attack_LaunchMagicEffect(u16, void *, void *, void *, void *);
-@@ -114,10 +147,9 @@ void Attack_WearWeapon(int, int);
+@@ -114,10 +148,9 @@ void Attack_WearWeapon(int, int);
  void Attack_WearWornItem(int idx, int amount);
  
  extern u8 spell_levels[6][5];
@@ -1662,7 +1687,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..b09181339bea920d49046895e67e68d8
  
  #define STRIDE_LENGTH 0x1400
  
-@@ -253,6 +285,12 @@ void Player_Update(void) {
+@@ -253,6 +286,12 @@ void Player_Update(void) {
      }
      held = pad_state[0];
      pressed = pad_state[1];
@@ -1675,7 +1700,17 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..b09181339bea920d49046895e67e68d8
      player_previous = player_state;
  
      PLAYER_STATUS(&player_state)->bit35 = FALSE;
-@@ -378,8 +416,15 @@ void Player_Update(void) {
+@@ -326,6 +365,9 @@ void Player_Update(void) {
+         if (game_status.bit6 || player_state.death_timer != 0) {
+             game_status.bit1 = FALSE;
+         }
++        if (game_status.bit1) {
++            Verdot_UsePressed(); /* PC: a map object's script */
++        }
+     }
+ 
+     /* running: the run button with forward or back, or with one of the two steps to the side */
+@@ -378,8 +420,15 @@ void Player_Update(void) {
      }
      if (game_status.player_control != 0 && !(game_status.update_hold_flags & 1)) {
          Player_Move(held, pressed);
@@ -1693,7 +1728,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..b09181339bea920d49046895e67e68d8
          Player_UpdateBreath();
          Player_UpdateAilmentImmunity();
          Player_UpdateDying();
-@@ -515,7 +560,7 @@ void Player_Update(void) {
+@@ -515,7 +564,7 @@ void Player_Update(void) {
      game_status.movement_input_enabled = 1;
  }
  
@@ -1702,7 +1737,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..b09181339bea920d49046895e67e68d8
  
  /* Draws the colours that lie over the screen (PlayerScreenTint). */
  void Player_DrawScreenTints(void) {
-@@ -890,11 +935,10 @@ void Player_SwingWeapon(u16 held, u16 pressed) {
+@@ -890,11 +939,10 @@ void Player_SwingWeapon(u16 held, u16 pressed) {
      }
  }
  
@@ -1715,7 +1750,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..b09181339bea920d49046895e67e68d8
  }
  
  /* Handler of an item that shoots: on the button, starts the motion and launches the item's shot. */
-@@ -921,7 +965,7 @@ void Player_FireProjectile(u16 held, u16 pressed) {
+@@ -921,7 +969,7 @@ void Player_FireProjectile(u16 held, u16 pressed) {
      }
  }
  
@@ -1724,7 +1759,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..b09181339bea920d49046895e67e68d8
  static u8 D_0057A348[8] __attribute__((section(".bss")));  /* 0x57A348 the eight bytes before the requests */
  static Unk1B1470Request bow_shot_requests[32];                     /* 0x57A350 the bow's requests, one per shot */
  
-@@ -1019,11 +1063,12 @@ void Player_HolsterWeapon(void) {
+@@ -1019,11 +1067,12 @@ void Player_HolsterWeapon(void) {
      ModelMotion_Step(WEAPON_MODEL);
      if (MODEL_CHANNEL(WEAPON_MODEL)->blend_left == 0) {
          Effect_FreePlayerWeaponKinds();
@@ -1739,7 +1774,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..b09181339bea920d49046895e67e68d8
  
  int Player_CanFireAtAim(void) {
      float vec[4];
-@@ -1039,8 +1084,6 @@ int Player_CanFireAtAim(void) {
+@@ -1039,8 +1088,6 @@ int Player_CanFireAtAim(void) {
      return result;
  }
  
@@ -1748,7 +1783,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..b09181339bea920d49046895e67e68d8
  
  void Player_UpdateWeaponAim(void) {
      float vec[4];
-@@ -1060,11 +1103,6 @@ extern f32 identity_matrix[16];
+@@ -1060,11 +1107,6 @@ extern f32 identity_matrix[16];
  
  /* the pad bits of each control */
  
@@ -1760,7 +1795,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..b09181339bea920d49046895e67e68d8
  float Angle_Wrap(float);
  int Angle_Approach(float *, float, float);
  int Sound_PlayMap(int);
-@@ -1074,8 +1112,8 @@ void Player_FindFloorMaterial(void);
+@@ -1074,8 +1116,8 @@ void Player_FindFloorMaterial(void);
  void Player_CollideWithEntities(int);
  void Player_CollideWithMapObjects(int);
  
@@ -1771,7 +1806,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..b09181339bea920d49046895e67e68d8
  
  #define STEP_LENGTH 25.0f
  
-@@ -1348,6 +1386,30 @@ void Player_Move(u16 buttons, u16 unused_pressed) {
+@@ -1348,6 +1390,30 @@ void Player_Move(u16 buttons, u16 unused_pressed) {
          }
      }
  
@@ -1802,7 +1837,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..b09181339bea920d49046895e67e68d8
      /* falling */
      if (game_status.player_control != 0 && !(game_status.update_hold_flags & 1) && !((s32)(player_state.status_bits >> 36) & 1)) {
          if ((s32)(player_state.status_bits >> 33) & 1) {
-@@ -1365,6 +1427,21 @@ void Player_Move(u16 buttons, u16 unused_pressed) {
+@@ -1365,6 +1431,21 @@ void Player_Move(u16 buttons, u16 unused_pressed) {
          delta.x *= 0.5f;
          delta.y *= 0.5f;
      }
@@ -1824,7 +1859,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..b09181339bea920d49046895e67e68d8
      player_state.rotation.y = Angle_Wrap(player_state.rotation.y + delta.y);
      player_state.rotation.x += delta.x;
      if (player_state.rotation.x > 1.012291f) {
-@@ -1447,7 +1524,7 @@ void Player_Move(u16 buttons, u16 unused_pressed) {
+@@ -1447,7 +1528,7 @@ void Player_Move(u16 buttons, u16 unused_pressed) {
      }
  
      if ((s32)(player_state.status_bits >> 37) & 1) {
@@ -1833,7 +1868,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..b09181339bea920d49046895e67e68d8
          if (player_state.landing_dip_frame++ >= player_state.landing_dip_frames) {
              player_state.status_bits &= ~PLAYER_FLAG_37;
              player_state.landing_dip_offset = 0.0f;
-@@ -1500,7 +1577,7 @@ void Player_Move(u16 buttons, u16 unused_pressed) {
+@@ -1500,7 +1581,7 @@ void Player_Move(u16 buttons, u16 unused_pressed) {
          }
      }
  
@@ -1842,7 +1877,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..b09181339bea920d49046895e67e68d8
          player_state.hp_now = 0;
          player_state.hp_bar_level = 0;
          Player_UpdateDying();
-@@ -1509,7 +1586,7 @@ void Player_Move(u16 buttons, u16 unused_pressed) {
+@@ -1509,7 +1590,7 @@ void Player_Move(u16 buttons, u16 unused_pressed) {
  
  /* What the ground under the player does to him: death, poison (by chance or at once), damage, or experience. */
  void Player_ApplyGroundEffects(void) {
@@ -1851,7 +1886,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..b09181339bea920d49046895e67e68d8
          player_state.hp_now = 0;
          player_state.hp_bar_level = 0;
          if (player_state.death_timer == 0) {
-@@ -1575,7 +1652,7 @@ void Player_TakeFallDamage(float speed) {
+@@ -1575,7 +1656,7 @@ void Player_TakeFallDamage(float speed) {
      if (player_state.stepped_on_entity != 0) {
          amount = amount * 60 / 100;
      } else if ((player_state.status_bits >> 38 & 1) == 1) {
@@ -1860,7 +1895,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..b09181339bea920d49046895e67e68d8
              amount = amount * 80 / 100;
          }
      }
-@@ -1608,7 +1685,7 @@ void Player_StopWalking(void) {
+@@ -1608,7 +1689,7 @@ void Player_StopWalking(void) {
      player_state.look_speed = 0.0f;
      player_state.turn_speed = 0.0f;
      player_state.stride_phase = 0;
@@ -1869,7 +1904,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..b09181339bea920d49046895e67e68d8
  }
  
  /* The breath bar under water (status bit 39, which Player_CollideWithMap sets while the water surface, strip
-@@ -1623,7 +1700,7 @@ void Player_UpdateBreath(void) {
+@@ -1623,7 +1704,7 @@ void Player_UpdateBreath(void) {
      int filled;
  
      player = &player_state;
@@ -1878,7 +1913,7 @@ index 0bb4b0efa70e9591ff4b71939f79236f831481a0..b09181339bea920d49046895e67e68d8
      is_set = (player->status_bits >> 39) & 1;
      if (is_set != was_set) {
          if (is_set != 0) {
-@@ -1962,7 +2039,7 @@ void Player_RecomputeStats(void) {
+@@ -1962,7 +2043,7 @@ void Player_RecomputeStats(void) {
      player_state.magic = player_state.magic_base;
      Player_SumWornBonuses();
      player_state.max_weight = player_state.power * 3 + 80;

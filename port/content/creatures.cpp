@@ -52,13 +52,17 @@ bool offsets_fit(const Bytes &file) {
 }
 
 // The items a mod's file names: any by "<mod>/<name>" or number, its own by name alone too
-struct ItemsOfMod final : ItemNames {
-    ItemsOfMod(const ItemNames &all, const std::string &mod) : all(all), mod(mod) {}
+struct ItemsOfMod final : Names {
+    ItemsOfMod(const Names &all, const std::string &mod) : all(all), mod(mod) {}
     int number(std::string_view name) const override {
         const int found = all.number(name);
         return found >= 0 ? found : all.number(mod + "/" + std::string(name));
     }
-    const ItemNames &all;
+    int magic(std::string_view name) const override {
+        const int found = all.magic(name);
+        return found >= 0 ? found : all.magic(mod + "/" + std::string(name));
+    }
+    const Names &all;
     const std::string &mod;
 };
 
@@ -106,7 +110,7 @@ void Creatures::add(const std::string &mod, const cJSON *root, const Problem &pr
     }
 }
 
-void Creatures::set_fields(const std::string &what, const std::string &mod, const cJSON *json, const ItemNames &items,
+void Creatures::set_fields(const std::string &what, const std::string &mod, const cJSON *json, const Names &items,
                            std::uint8_t *record, const Problem &problem) const {
     const ItemsOfMod names(items, mod);
     for (const cJSON *value = json->child; value != nullptr; value = value->next) {
@@ -126,7 +130,7 @@ void Creatures::set_fields(const std::string &what, const std::string &mod, cons
     }
 }
 
-bool Creatures::build(Bytes &chr_prm, const ItemNames &items, const Problem &problem) {
+bool Creatures::build(Bytes &chr_prm, const Names &items, const Problem &problem) {
     if (empty()) {
         return true;
     }

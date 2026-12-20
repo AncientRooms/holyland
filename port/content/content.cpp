@@ -49,11 +49,15 @@ std::span<std::uint8_t> record_of(std::array<Bytes, 4> &tables, ParamTable table
 
 } // namespace
 
-struct Content::NamesOf final : ItemNames {
+struct Content::NamesOf final : Names {
     NamesOf(const Content &all, const std::string &mod) : all(all), mod(mod) {}
     int number(std::string_view name) const override {
         const int found = all.number(name);
         return found >= 0 ? found : all.number(mod + "/" + std::string(name));
+    }
+    int magic(std::string_view name) const override {
+        const int found = all.magic(name);
+        return found >= 0 ? found : all.magic(mod + "/" + std::string(name));
     }
     const Content &all;
     const std::string &mod;
@@ -72,6 +76,7 @@ bool Content::add(const std::string &mod, std::string_view json, const Tools &to
     }
     mods_.push_back({mod, std::move(root)});
     creatures_.add(mod, mods_.back().root.get(), tools.problem);
+    magics_.add(mod, mods_.back().root.get(), tools.problem);
     return true;
 }
 
@@ -281,6 +286,10 @@ const char *Content::name(int item) const {
     return item >= PORT_CONTENT_DISC_ITEMS && item < limit()
                ? items_[static_cast<std::size_t>(item - PORT_CONTENT_DISC_ITEMS)].name.c_str()
                : nullptr;
+}
+
+int Content::magic(std::string_view name) const {
+    return magics_.row(name);
 }
 
 int Content::number(std::string_view name) const {

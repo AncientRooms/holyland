@@ -12,15 +12,18 @@ const TEMPLATES := {
 	"HolylandWeaponBehavior": "\n## %s hurt an enemy (hit.target)\nfunc on_hit(hit: HolylandHit) -> void:\n\tpass\n",
 	"HolylandWornBehavior": "\n## The player was hurt while wearing %s\nfunc on_player_hit(hit: HolylandHit) -> void:\n\tpass\n",
 	"HolylandCreatureBehavior": "\n## One of the kind %s came into play: `enemy` is it\nfunc on_spawn() -> void:\n\tpass\n\n\nfunc on_hurt(hit: HolylandHit) -> void:\n\tpass\n\n\nfunc on_death() -> void:\n\tpass\n",
+	"HolylandMagicBehavior": "\n## The player cast %s\nfunc on_cast() -> void:\n\tpass\n\n\n## It hurt an enemy (hit.target)\nfunc on_hit(hit: HolylandHit) -> void:\n\tpass\n",
+	"HolylandObjectBehavior": "\n## The player used %s\nfunc on_use() -> void:\n\tpass\n\n\n## The game signalled it: 1 on, 0 off\nfunc on_signal(signal_sent: int) -> void:\n\tpass\n",
 	"HolylandModBehavior": "\n## A game was begun or a save loaded: `save` is that game's%s\nfunc on_loaded() -> void:\n\tpass\n\n\nfunc on_frame(seconds: float) -> void:\n\tpass\n",
 }
 
 
-## An item's or a creature's behaviour: made when it has none, and given to it. Its path, "" with a note when it cannot be.
+## An item's, a creature's or a magic's behaviour: made when it has none, and given to it. Its path, "" with a note when it cannot be.
 static func make_for(thing: Resource, notes: PackedStringArray) -> String:
 	if thing.behaviour != null:
 		return thing.behaviour.resource_path
-	var kind := "HolylandCreatureBehavior" if thing is HolylandCreature else "HolylandWeaponBehavior" if thing is HolylandWeapon \
+	var kind := "HolylandCreatureBehavior" if thing is HolylandCreature else "HolylandMagicBehavior" if thing is HolylandMagic \
+			else "HolylandWeaponBehavior" if thing is HolylandWeapon \
 			else "HolylandWornBehavior" if thing is HolylandWorn else "HolylandItemBehavior"
 	var id := thing.resource_path.get_file().get_basename()
 	var path := ModFiles.folder().path_join("scripts/%s.gd" % id)
@@ -31,6 +34,20 @@ static func make_for(thing: Resource, notes: PackedStringArray) -> String:
 	if error != OK:
 		notes.append("%s cannot be saved: %s" % [thing.resource_path, error_string(error)])
 		return ""
+	return path
+
+
+## A map object's behaviour (an object of Verdot's map): made when it has none, and given to it. Its path, "" with a
+## note when it cannot be. The scene is to be saved for the map's file to have it.
+static func make_for_object(record: Node3D, notes: PackedStringArray) -> String:
+	if record.behaviour != null:
+		return record.behaviour.resource_path
+	var id := "object_%03d_%s" % [record.map_number(), ContentFiles.id_from(String(record.name))]
+	var path := ModFiles.folder().path_join("scripts/%s.gd" % id)
+	if not FileAccess.file_exists(path) and not _write(path, "HolylandObjectBehavior", String(record.name), notes):
+		return ""
+	record.behaviour = load(path)
+	EditorInterface.mark_scene_as_unsaved()
 	return path
 
 

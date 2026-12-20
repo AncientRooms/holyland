@@ -4,11 +4,18 @@
 #define KF_VERDOT_GAME_H
 
 #include "entity/entity.h"
+#include "model/model.h"
 
 void Verdot_Poll(void);                          /* each game frame (Quick_PollGame) */
 void Verdot_ItemUsed(int item);                  /* Player_UseItem: a carried item used */
-void Verdot_EnemyHurt(Entity *enemy, int damage, int by_weapon); /* Attack_HitEntity: an enemy lost HP; by_weapon: to
-                                                                    the player's weapon */
+/* Attack_HitEntity: an enemy lost HP; by_weapon: to the player's weapon; magic: the row of param/magic.prm of the
+   player's magic that hit it, -1: not the player's magic */
+void Verdot_EnemyHurt(Entity *enemy, int damage, int by_weapon, int magic);
+void Verdot_MagicCast(int magic);
+void Verdot_UsePressed(void);                    /* Player_Update: the use button was pressed (GameStatus.bit1) */
+void Verdot_ObjectSignalled(MapObject *object, int signal); /* MapObject_Signal */
+void Verdot_ObjectStruck(MapObject *object, int magic);     /* Attack_HitMapObject: by the player; magic: the row of
+                                                               param/magic.prm that struck, -1: the weapon */                /* Player_CastMagic: the player cast magic (paid for it): its row */
 void Verdot_PlayerHit(int damage);               /* Player_TakeDamage */
 
 #endif

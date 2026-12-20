@@ -124,6 +124,10 @@ static func difference_of(root: Node3D, record: Record) -> Dictionary:
 		out["item"] = record.item_in_files()
 	if record.creature_of_mod != null:
 		out["kind"] = record.kind_in_files()
+	if record.behaviour_in_files() != "":
+		out["behaviour"] = record.behaviour_in_files()
+	elif record.behaviour != null:
+		push_warning("%s: its behaviour %s is not in the mod's folder: it is left out." % [record.name, record.behaviour.resource_path])
 	if record.from_map != Record.THIS_MAP: # (a copy from another map is there from the start unless this is said)
 		for field: String in ["starts_off", "start"]:
 			if disc.has(field):

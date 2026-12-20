@@ -14,10 +14,16 @@ var _player := HolylandPlayer.new()
 var _mods := {} # mod id -> its script's path, "" none
 var _item_scripts := {} # item number -> [its name, its mod, its script's path]
 var _creature_scripts := {} # kind -> [its name, its mod, its script's path]
+var _magic_scripts := {} # row of the magic table -> [its name, its mod, its script's path]
+var _object_scripts := {} # map object's number -> [its name, its mod, its script's path]
 var _creatures := {} # enemy handle -> its behaviour, for each creature in play of a kind with one
 var _kinds := {} # enemy handle -> its kind, to make its behaviour again on a reload
 var _behaviours: Array[HolylandBehavior] = []
 var _of_item := {} # item number -> its behaviour
+var _of_magic := {} # row -> its behaviour
+var _of_object := {} # map object's number -> its behaviour
+var _map := -1 # the map the player is in
+var _magic_hit := [] # [enemy handle, the magic's name] of the magic hit told last, for the enemy's hurt after it
 var _saves := {} # mod id -> its save
 var _kept := {} # saves of mods that are not here now, written again as they were
 var _waits: Array[Wait] = []
@@ -63,6 +69,16 @@ func add_creature(kind: int, name: String, mod: String, script: String) -> void:
 	_creature_scripts[kind] = [name, mod, script]
 
 
+## A magic with a behaviour
+func add_magic(row: int, name: String, mod: String, script: String) -> void:
+	_magic_scripts[row] = [name, mod, script]
+
+
+## A map object with a behaviour
+func add_object(number: int, name: String, mod: String, script: String) -> void:
+	_object_scripts[number] = [name, mod, script]
+
+
 func start() -> void:
 	_errors_logger = Errors.new()
 	_errors_logger.scripts = self
@@ -77,6 +93,8 @@ func stop() -> void:
 	_waits.clear()
 	_behaviours.clear()
 	_of_item.clear()
+	_of_magic.clear()
+	_of_object.clear()
 	_creatures.clear()
 	_errors.clear()
 
@@ -89,6 +107,7 @@ func event(what: int, a := 0, b := 0, c := 0, d := 0) -> void:
 		1: _loaded()
 		2:
 			_waits.clear()
+			_map = a
 			_tell(_behaviours, "on_map_entered", [a])
 		3: _item_used(a)
 		4: _weapon_hit(a, b, c, d != 0)
@@ -98,6 +117,11 @@ func event(what: int, a := 0, b := 0, c := 0, d := 0) -> void:
 			_creatures.erase(a)
 			_kinds.erase(a)
 		8: _enemy_hurt(a, b, c != 0, d != 0)
+		9: _magic_cast(a)
+		10: _magic_hit_enemy(a, b, c, d != 0)
+		11: _tell(_object(a), "on_use", [])
+		12: _tell(_object(a), "on_signal", [b])
+		13: _tell(_object(a), "on_struck", ["" if b < 0 else _magic_name(b)])
 	_count_failures()
 	_say_if_slow(Time.get_ticks_usec() - started)
 
@@ -131,6 +155,8 @@ func reload() -> void:
 	_errors.clear()
 	_behaviours.clear()
 	_of_item.clear()
+	_of_magic.clear()
+	_of_object.clear()
 	_creatures.clear()
 	for path in _scripts_in_use():
 		var script := ResourceLoader.load(path) as GDScript
@@ -154,6 +180,8 @@ func wait(seconds: float) -> Signal:
 func _make_behaviours() -> void:
 	_behaviours.clear()
 	_of_item.clear()
+	_of_magic.clear()
+	_of_object.clear()
 	for id: String in _mods:
 		if not _saves.has(id):
 			_saves[id] = {}
@@ -167,6 +195,18 @@ func _make_behaviours() -> void:
 			made.item = _item_scripts[number][0]
 			_behaviours.append(made)
 			_of_item[number] = made
+	for row: int in _magic_scripts:
+		var made := _made(_magic_scripts[row][2], _magic_scripts[row][1], HolylandMagicBehavior) as HolylandMagicBehavior
+		if made != null:
+			made.magic = _magic_scripts[row][0]
+			_behaviours.append(made)
+			_of_magic[row] = made
+	for number: int in _object_scripts:
+		var made := _made(_object_scripts[number][2], _object_scripts[number][1], HolylandObjectBehavior) as HolylandObjectBehavior
+		if made != null:
+			made.object = HolylandObject.new(number)
+			_behaviours.append(made)
+			_of_object[number] = made
 
 
 func _made(path: String, mod: String, kind: Variant) -> HolylandBehavior:
@@ -191,6 +231,10 @@ func _scripts_in_use() -> PackedStringArray:
 		paths.append(_item_scripts[number][2])
 	for kind in _creature_scripts:
 		paths.append(_creature_scripts[kind][2])
+	for row in _magic_scripts:
+		paths.append(_magic_scripts[row][2])
+	for number in _object_scripts:
+		paths.append(_object_scripts[number][2])
 	return paths
 
 
@@ -200,7 +244,7 @@ func _frame(seconds: float) -> void:
 		if waiting.seconds <= 0.0:
 			_waits.erase(waiting)
 			waiting.done.emit()
-	_tell(_behaviours, "on_frame", [seconds])
+	_tell(_behaviours.filter(_in_play), "on_frame", [seconds])
 	_tell(_creatures.values(), "on_frame", [seconds])
 
 
@@ -228,6 +272,25 @@ func _weapon_hit(number: int, enemy: int, damage: int, killed: bool) -> void:
 	_tell(_mod_behaviours(), "on_enemy_hit", [hit])
 
 
+func _magic_cast(row: int) -> void:
+	if _of_magic.has(row):
+		_tell([_of_magic[row]], "on_cast", [])
+	_tell(_mod_behaviours(), "on_magic_cast", [_magic_name(row)])
+
+
+func _magic_hit_enemy(row: int, enemy: int, damage: int, killed: bool) -> void:
+	var hit := HolylandHit.new()
+	hit.attacker = _player
+	hit.target = HolylandEnemy.new(enemy)
+	hit.damage = damage
+	hit.killed = killed
+	hit.magic = _magic_name(row)
+	_magic_hit = [enemy, hit.magic]
+	if _of_magic.has(row):
+		_tell([_of_magic[row]], "on_hit", [hit])
+	_tell(_mod_behaviours(), "on_enemy_hit", [hit])
+
+
 func _creature_came(kind: int, handle: int) -> void:
 	_kinds[handle] = kind
 	if not _creature_scripts.has(kind):
@@ -242,6 +305,8 @@ func _creature_came(kind: int, handle: int) -> void:
 
 
 func _enemy_hurt(handle: int, damage: int, killed: bool, by_weapon: bool) -> void:
+	var magic: String = _magic_hit[1] if not _magic_hit.is_empty() and _magic_hit[0] == handle else ""
+	_magic_hit = []
 	if not _creatures.has(handle):
 		return
 	var creature: HolylandCreatureBehavior = _creatures[handle]
@@ -253,6 +318,7 @@ func _enemy_hurt(handle: int, damage: int, killed: bool, by_weapon: bool) -> voi
 	hit.by_weapon = by_weapon
 	if by_weapon:
 		hit.item = _player.weapon()
+	hit.magic = magic
 	_tell([creature], "on_hurt", [hit])
 	if killed:
 		_tell([creature], "on_death", [])
@@ -272,6 +338,11 @@ func _player_hit(damage: int) -> void:
 	_tell(_mod_behaviours(), "on_player_hit", [hit])
 
 
+# Whether a behaviour is told of frames now: a map object's only while the player is in its map
+func _in_play(behaviour: HolylandBehavior) -> bool:
+	return not (behaviour is HolylandObjectBehavior) or (behaviour as HolylandObjectBehavior).object.map == _map
+
+
 func _mod_behaviours() -> Array[HolylandBehavior]:
 	return _behaviours.filter(func(b: HolylandBehavior) -> bool: return b is HolylandModBehavior)
 
@@ -279,6 +350,15 @@ func _mod_behaviours() -> Array[HolylandBehavior]:
 func _name_of(number: int) -> String:
 	var name: Variant = host.call("item_name", number)
 	return name if name is String else str(number)
+
+
+# A map object's behaviour, as a list of none or one
+func _object(number: int) -> Array:
+	return [_of_object[number]] if _of_object.has(number) else []
+
+
+func _magic_name(row: int) -> String:
+	return _magic_scripts[row][0] if _magic_scripts.has(row) else str(row)
 
 
 # Each behaviour's `method`, one at a time; one turned off is skipped
@@ -313,6 +393,9 @@ func _failed(where: String, running: HolylandBehavior) -> void:
 	if count == ERRORS_OFF:
 		var what := (behaviour as HolylandItemBehavior).item if behaviour is HolylandItemBehavior \
 				else (behaviour as HolylandCreatureBehavior).creature if behaviour is HolylandCreatureBehavior \
+				else (behaviour as HolylandMagicBehavior).magic if behaviour is HolylandMagicBehavior \
+				else "map %d's object %d" % [(behaviour as HolylandObjectBehavior).object.map, (behaviour as HolylandObjectBehavior).object.row] \
+						if behaviour is HolylandObjectBehavior \
 				else "its main script"
 		host.call("log", "%s: %s is turned off after %d errors, until the game starts again" % [behaviour.mod_id, what, count])
 		host.call("turned_off", behaviour.mod_id)

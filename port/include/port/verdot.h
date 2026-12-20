@@ -15,7 +15,10 @@
    What runs a mod's scripts:
      mod.json "script": "main.gd"          one for the whole mod (HolylandModBehavior), started with the game
      content.json "behaviour": "x.gd"      an item's (HolylandItemBehavior, HolylandWeaponBehavior, HolylandWornBehavior),
-                                           a file in the mod's folder
+                                           a creature kind's (HolylandCreatureBehavior) or a magic's
+                                           (HolylandMagicBehavior): a file in the mod's folder
+     a map's object "behaviour": "x.gd"    a map object's (HolylandObjectBehavior), in maps/NNN.json or
+                                           maps/NNN/map.json (port/map_file/map_changes.h)
    (port/content.h has content.json.)
 
    Threads: everything here is the game's thread, and so is every script: Godot runs on a fiber of its own (8 MB, in
@@ -49,10 +52,16 @@ typedef enum {
     PORT_VERDOT_CREATURE_APPEARED, /* one of a kind with a behaviour came into play: (kind, enemy) */
     PORT_VERDOT_CREATURE_GONE,     /* and left it, dead and cleared or its map left: (enemy) */
     PORT_VERDOT_ENEMY_HURT,        /* an enemy lost HP to anything: (enemy, damage, killed, by the player's weapon) */
+    PORT_VERDOT_MAGIC_CAST,        /* the player cast magic, a spell or a weapon's: (its row of param/magic.prm) */
+    PORT_VERDOT_MAGIC_HIT,         /* the player's magic hurt an enemy: (row, enemy, damage, killed); before ENEMY_HURT */
+    PORT_VERDOT_OBJECT_USED,       /* the player used a map object with a behaviour (the use button at it): (object) */
+    PORT_VERDOT_OBJECT_SIGNALLED,  /* the game signalled it (a switch, a trigger, a map script): (object, signal) */
+    PORT_VERDOT_OBJECT_STRUCK,     /* the player's weapon or magic struck it: (object, the magic's row, -1: the weapon) */
     PORT_VERDOT_EVENT_COUNT
 } PortVerdotEvent;
 
-/* Tells the scripts; nothing when none run. args as the event's line above says (enemy: port_verdot_enemy_handle's). */
+/* Tells the scripts; nothing when none run. args as the event's line above says (enemy: port_verdot_enemy_handle's;
+   object: its map * PORT_MODS_OBJECT_ROWS + its row, port/mods.h). */
 void port_verdot_event(PortVerdotEvent event, const int64_t *args, int count);
 
 /* ---- The game's side: what the scripts may ask of it --------------------------------------------------------- */

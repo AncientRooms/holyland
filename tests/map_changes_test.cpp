@@ -38,6 +38,13 @@ std::string changes(const std::string &parts) {
     return R"({"format": 1, "map": 99, "made_from": ")" + made_from() + "\"" + (parts.empty() ? "" : ", ") + parts + "}";
 }
 
+// The objects' behaviours told by the last apply: "<mod> <map> <object> <script>"
+std::vector<std::string> told_behaviours;
+
+void tell_behaviour(const char *mod, int map, int object, const char *script) {
+    told_behaviours.push_back(std::string(mod) + " " + std::to_string(map) + " " + std::to_string(object) + " " + script);
+}
+
 struct Applied {
     std::optional<MapFile> map;
     Bytes file;
@@ -48,12 +55,13 @@ Applied apply(const std::vector<std::string> &texts) {
     const Bytes file = made_up::map();
     Applied out;
     for (const std::string &text : texts) {
-        out.changes.push_back({"a-mod", text.data(), text.size(), 0, 0});
+        out.changes.push_back({"a-mod", text.data(), text.size(), 0, 0, 99});
     }
     std::size_t size = 0;
     const MapGame game = {[](const char *, std::uint32_t *) -> unsigned char * { return nullptr; },
                           [](const char *name) { return std::string_view(name) == "a-mod/key" ? 381 : -1; }, nullptr,
-                          [](const char *name) { return std::string_view(name) == "a-mod/lord" ? 256 : -1; }};
+                          [](const char *name) { return std::string_view(name) == "a-mod/lord" ? 256 : -1; }, tell_behaviour};
+    told_behaviours.clear();
     unsigned char *made = map_changes_apply(file.data(), file.size(), out.changes.data(), static_cast<int>(texts.size()), &game, &size);
     if (made != nullptr) {
         out.file.assign(made, made + size);
@@ -168,9 +176,27 @@ void wrong() {
                                             !refused(changes(R"("changed": 5)")));
 }
 
+// An object's "behaviour" is no field of the map's: it is told, with the object's number, when the file is applied
+void behaviours() {
+    const Applied given = apply({changes(R"("changed": {"objects": {"1": {"behaviour": "scripts/lever.gd", "use_script": 3}}},
+                                            "added": {"objects": [{"copy_of": 2, "behaviour": "door.gd"}]})")});
+    check("a changed and an added object's behaviours are told",
+          given.map && told_behaviours == std::vector<std::string>{"a-mod 99 1 scripts/lever.gd", "a-mod 99 4 door.gd"});
+    check("  the rest of the change is made", given.map && get(given, ListId::objects, 1, "use_script") == 3);
+    check("a behaviour not a script in the mod's folder is refused",
+          refused(changes(R"("changed": {"objects": {"1": {"behaviour": "../other/x.gd"}}})")) &&
+              refused(changes(R"("changed": {"objects": {"1": {"behaviour": "/x.gd"}}})")) &&
+              refused(changes(R"("changed": {"objects": {"1": {"behaviour": "x.txt"}}})")) &&
+              refused(changes(R"("changed": {"objects": {"1": {"behaviour": 3}}})")));
+    check("only objects have one", refused(changes(R"("changed": {"items": {"0": {"behaviour": "x.gd"}}})")));
+    apply({changes(R"("changed": {"objects": {"1": {"behaviour": "x.gd", "size": 1}}})")});
+    check("a file left out tells none", told_behaviours.empty());
+}
+
 } // namespace
 
 int main() {
+    behaviours();
     changing();
     shown();
     removing();

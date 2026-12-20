@@ -22,6 +22,15 @@ extends HolylandItem
 ## The game's item a bow shoots; -1: as the bow it is like
 @export_range(-1, 149) var ammunition := -1
 
+@export_group("Magic")
+## The magic a swing at full strength casts: one of the mod's (magic/)
+@export var magic: HolylandMagic
+## One of the game's magic, when `magic` is none; -1: as the weapon it is like
+@export_range(-1, 255) var magic_the_game_s := -1
+## A bow's: the magic it shoots
+@export var second_magic: HolylandMagic
+@export_range(-1, 255) var second_magic_the_game_s := -1
+
 
 func _init() -> void:
 	like = 160
@@ -44,3 +53,9 @@ func _more_fields(out: Dictionary) -> void:
 	for field: String in ["reach", "arc_up_down", "arc_sideways"]:
 		if get(field) >= 0:
 			out[field] = get(field)
+	for field: String in ["magic", "second_magic"]:
+		var own: HolylandMagic = get(field)
+		if own != null:
+			out[field] = own.resource_path.get_file().get_basename() # (the mod's own, by name: magic_files.gd's id_of)
+		elif get(field + "_the_game_s") >= 0:
+			out[field] = get(field + "_the_game_s")

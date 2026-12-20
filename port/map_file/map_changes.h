@@ -13,7 +13,9 @@
    saves know them by number. So one that is removed stays, put where and how the game never shows it, and those added
    go at the end. An added record starts as a copy of one of the map's, with no scripts and an id of its own; with
    "copy_of": [0, 12], of object 12 of the disc's map 0, whose models are then put in this map too
-   (port/map_file/asset_import.hpp), as is the model of an item the map had none of.
+   (port/map_file/asset_import.hpp), as is the model of an item the map had none of. An object changed or added may
+   have a "behaviour": a GDScript file in the mod's folder (port/verdot.h), which the map file does not hold: it is
+   told to MapGame.object_behaviour.
    Where a field is an item ("item", and one of "params") it may be a mod's, by its name: "my-mod/iron_key"
    (port/content.h).
 
@@ -39,6 +41,9 @@ typedef struct {
     int (*item_number)(const char *name); /* a mod's item by "<mod>/<name>", -1: there is none */
     int (*add_message)(const char *text); /* the number the game will have a script's text (UTF-8) by, 0: no room */
     int (*creature_number)(const char *name); /* a mod's kind of creature by "<mod>/<name>", -1: none; may be NULL */
+    /* a map object's script ("behaviour", a path in the mod's folder), for each that has one in a file that was
+       applied; may be NULL */
+    void (*object_behaviour)(const char *mod, int map, int object, const char *script);
 } MapGame;
 
 typedef struct {
@@ -47,6 +52,7 @@ typedef struct {
     size_t size;
     int applied;       /* (out) 0: left out, and the log says why */
     uint64_t replaces; /* (out) bit n: it changes a record that changes[n] changed too, and its own is used */
+    int map;           /* the map's number: told with its objects' behaviours */
 } MapChanges;
 
 /* The map with every mod's changes, in order: a malloc'd file of *out_size bytes, or NULL when none was applied. A

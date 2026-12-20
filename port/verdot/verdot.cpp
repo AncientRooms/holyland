@@ -510,16 +510,21 @@ struct WithBehaviours {
     const char *(*behaviour)(int number); // "<mod>/<path>", NULL: none
     const char *(*name)(int number);      // a mod's own's, NULL: the game's (then its number)
 };
+const char *by_number(int) { // (a map object has only its number)
+    return nullptr;
+}
 constexpr WithBehaviours kWithBehaviours[] = {
     {"add_item", port_content_item_limit, port_content_item_behaviour, port_content_item_name},
     {"add_creature", port_content_creature_limit, port_content_creature_behaviour, port_content_creature_name},
+    {"add_magic", port_content_magic_limit, port_content_magic_behaviour, port_content_magic_name},
+    {"add_object", port_mods_object_limit, port_mods_object_behaviour, by_number},
 };
 
 bool scripts_run_for(std::string_view mod) {
     return std::any_of(script_mods.begin(), script_mods.end(), [&](const port::verdot::ModFolder &m) { return m.id == mod; });
 }
 
-// (the Godot fiber) the mods, their items' and creatures' behaviours, then start
+// (the Godot fiber) the mods, their items', creatures', magic's and map objects' behaviours, then start
 void give_scripts() {
     for (const port::verdot::ModFolder &mod : script_mods) {
         const PortMod *m = port_mods_by_id(mod.id.c_str());

@@ -131,6 +131,13 @@ const char *port_mods_map_mod(int map);
 /* The title a mod gave a map it made or replaced whole (maps/NNN/map.json), NULL: none */
 const char *port_mods_map_title(int map);
 
+/* Map objects' scripts: an object's "behaviour" in a mod's maps/NNN.json or maps/NNN/map.json (port/verdot.h). An
+   object's number is its map's times PORT_MODS_OBJECT_ROWS, and its row in the map's objects. After port_mods_open
+   they do not change, and any thread may ask. */
+#define PORT_MODS_OBJECT_ROWS 512 /* (the game's room for a map's objects) */
+int port_mods_object_limit(void);                   /* the numbers are below it */
+const char *port_mods_object_behaviour(int number); /* "<mod>/<path in its folder>", NULL: none */
+
 /* The path of `file` in the last applied mod that has it ("journal.json"), NULL when none has: for a mod's own
    data that is not a game file. The path is good until the next call. */
 const char *port_mods_find(const char *file);

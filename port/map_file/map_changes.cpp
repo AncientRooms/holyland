@@ -64,6 +64,7 @@ struct Change {
     DiscFiles &disc;
     Touched &touched;
     std::uint64_t mod; // its bit
+    std::vector<ObjectBehaviour> behaviours = {};
 };
 
 // `put` done with the map's parts, where models and collision can be added
@@ -122,7 +123,10 @@ Problem add(Change &change, ListId list, const cJSON *entry) {
             field_set(map.record(list, index), field, 0, 0);
         }
     }
-    return set_fields(map, list, index, entry, {"copy_of"});
+    if (const Problem problem = take_behaviour(list, index, entry, change.behaviours); !problem.empty()) {
+        return problem;
+    }
+    return set_fields(map, list, index, entry, {"copy_of", "behaviour"});
 }
 
 using EachList = Problem (*)(Change &, ListId, const cJSON *);
@@ -151,7 +155,10 @@ Problem change_all(Change &change, ListId list, const cJSON *entries) {
                    (fields->string != nullptr ? fields->string : "") + "\"";
         }
         change.touched[{list, *index}] |= change.mod;
-        if (const Problem problem = set_fields(change.map, list, *index, fields); !problem.empty()) {
+        if (const Problem problem = take_behaviour(list, *index, fields, change.behaviours); !problem.empty()) {
+            return problem;
+        }
+        if (const Problem problem = set_fields(change.map, list, *index, fields, {"behaviour"}); !problem.empty()) {
             return problem;
         }
     }
@@ -312,6 +319,11 @@ unsigned char *map_changes_apply(const unsigned char *map, size_t size, MapChang
             continue;
         }
         changes[i].replaces = replaced_by(touched, touched_with, mod);
+        for (const ObjectBehaviour &behaviour : change.behaviours) {
+            if (game->object_behaviour != nullptr) {
+                game->object_behaviour(changes[i].mod, changes[i].map, static_cast<int>(behaviour.object), behaviour.script.c_str());
+            }
+        }
         changed = std::move(with);
         touched = std::move(touched_with);
         any = true;

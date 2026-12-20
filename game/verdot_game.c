@@ -12,6 +12,7 @@
 #include "map/map.h"
 #include "player/player.h"
 #include "port/content.h"
+#include "port/mods.h"
 #include "port/platform.h"
 #include "port/verdot.h"
 #include "verdot_game.h"
@@ -26,6 +27,10 @@ extern int current_map_slot;
 extern PlayerState player_state;
 extern MapSlot map_slots[2];
 extern u8 item_counts[];
+extern MapObject map_slot_objects[2][0x200];
+extern s32 map_object_counts[2];
+extern EventRunner view_ray_status;
+void MapObject_Signal(MapObject *object, int signal);
 const char *Quick_WhyNotInPlay(void);
 
 /* ---- Enemies' handles: (its life << 16) | its place in entity_pool ----------------------------------------------- */
@@ -78,6 +83,41 @@ static Entity *enemy_of(int64_t handle) {
     }
     count_lives();
     return present[place] && lives[place] == (u16)(handle >> 16) ? &entity_pool[0][0] + place : NULL;
+}
+
+/* ---- Map objects' numbers: map * PORT_MODS_OBJECT_ROWS + row (port/mods.h) --------------------------------------- */
+static int64_t object_number(const MapObject *object) {
+    ptrdiff_t at = object - &map_slot_objects[0][0];
+    int slot = (int)(at / 0x200);
+
+    if (at < 0 || at >= 2 * 0x200 || !map_slots[slot].loaded) {
+        return -1;
+    }
+    return (int64_t)map_slots[slot].tag * PORT_MODS_OBJECT_ROWS + at % 0x200;
+}
+
+/* The object of a number when its map is loaded, NULL when not */
+static MapObject *object_of(int64_t number) {
+    int slot;
+
+    if (number < 0 || number >= port_mods_object_limit()) {
+        return NULL;
+    }
+    for (slot = 0; slot < 2; slot++) {
+        int row = (int)(number % PORT_MODS_OBJECT_ROWS);
+
+        if (map_slots[slot].loaded && map_slots[slot].tag == number / PORT_MODS_OBJECT_ROWS && row < map_object_counts[slot]) {
+            return &map_slot_objects[slot][row];
+        }
+    }
+    return NULL;
+}
+
+/* An object's number, told only when it has a behaviour: -1 when not */
+static int64_t told_object(const MapObject *object) {
+    int64_t number = object != NULL ? object_number(object) : -1;
+
+    return number >= 0 && port_mods_object_behaviour((int)number) != NULL ? number : -1;
 }
 
 /* ---- The functions ----------------------------------------------------------------------------------------------- */
@@ -325,6 +365,48 @@ static const char *enemy_position(const PortVerdotValue *args, int count, PortVe
     return problem;
 }
 
+static const char *object_here(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    if (!takes_ints(args, count, 1)) {
+        return "object_here takes an object";
+    }
+    put_bool(result, object_of(args[0].number) != NULL);
+    return NULL;
+}
+
+/* The object of a number in args[0], or NULL with the problem */
+static MapObject *object_asked(const PortVerdotValue *args, int count, int wanted, const char **problem) {
+    MapObject *object;
+
+    if (!takes_ints(args, count, wanted)) {
+        *problem = "an object's function takes the object (and a number)";
+        return NULL;
+    }
+    object = object_of(args[0].number);
+    *problem = object == NULL ? "the object's map is not loaded (HolylandObject.here says so)" : NULL;
+    return object;
+}
+
+static const char *object_position(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    const char *problem;
+    const MapObject *object = object_asked(args, count, 1, &problem);
+
+    if (object != NULL) {
+        put_place(result, object->model->position.x, object->model->position.y, object->model->position.z);
+    }
+    return problem;
+}
+
+static const char *object_signal(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    const char *problem;
+    MapObject *object = object_asked(args, count, 2, &problem);
+
+    (void)result;
+    if (object != NULL) {
+        MapObject_Signal(object, clamp_int(args[1].number, 0, 1));
+    }
+    return problem;
+}
+
 const PortVerdotFunction port_verdot_game_functions[] = {
     {"player_hp", player_hp},
     {"player_max_hp", player_max_hp},
@@ -345,6 +427,9 @@ const PortVerdotFunction port_verdot_game_functions[] = {
     {"enemy_max_hp", enemy_max_hp},
     {"enemy_kind", enemy_kind},
     {"enemy_position", enemy_position},
+    {"object_here", object_here},
+    {"object_position", object_position},
+    {"object_signal", object_signal},
     {NULL, NULL},
 };
 
@@ -423,7 +508,7 @@ void Verdot_ItemUsed(int item) {
     port_verdot_event(PORT_VERDOT_ITEM_USED, &arg, 1);
 }
 
-void Verdot_EnemyHurt(Entity *enemy, int damage, int by_weapon) {
+void Verdot_EnemyHurt(Entity *enemy, int damage, int by_weapon, int magic) {
     int64_t handle = Verdot_EnemyHandle(enemy);
     int64_t hurt[4];
 
@@ -440,7 +525,55 @@ void Verdot_EnemyHurt(Entity *enemy, int damage, int by_weapon) {
         hit[3] = enemy->hit_points == 0;
         port_verdot_event(PORT_VERDOT_WEAPON_HIT, hit, 4);
     }
+    if (magic >= 0) {
+        int64_t hit[4];
+
+        hit[0] = magic;
+        hit[1] = handle;
+        hit[2] = damage;
+        hit[3] = enemy->hit_points == 0;
+        port_verdot_event(PORT_VERDOT_MAGIC_HIT, hit, 4);
+    }
     port_verdot_event(PORT_VERDOT_ENEMY_HURT, hurt, 4);
+}
+
+void Verdot_UsePressed(void) {
+    const void *current = view_ray_status.current;
+    int64_t number;
+
+    if (current < (const void *)map_slot_objects || current >= (const void *)(map_slot_objects + 2)) {
+        return; /* (not a map object: an event, an entity) */
+    }
+    number = told_object((const MapObject *)current);
+    if (number >= 0) {
+        port_verdot_event(PORT_VERDOT_OBJECT_USED, &number, 1);
+    }
+}
+
+void Verdot_ObjectSignalled(MapObject *object, int signal) {
+    int64_t args[2];
+
+    args[0] = told_object(object);
+    args[1] = signal;
+    if (args[0] >= 0) {
+        port_verdot_event(PORT_VERDOT_OBJECT_SIGNALLED, args, 2);
+    }
+}
+
+void Verdot_ObjectStruck(MapObject *object, int magic) {
+    int64_t args[2];
+
+    args[0] = told_object(object);
+    args[1] = magic;
+    if (args[0] >= 0) {
+        port_verdot_event(PORT_VERDOT_OBJECT_STRUCK, args, 2);
+    }
+}
+
+void Verdot_MagicCast(int magic) {
+    int64_t arg = magic;
+
+    port_verdot_event(PORT_VERDOT_MAGIC_CAST, &arg, 1);
 }
 
 void Verdot_PlayerHit(int damage) {

@@ -11,12 +11,15 @@
        "shops": { "0": { "iron_key": { "stock": 1, "price": 300, "pays": 20 }, "6": { "stock": "endless" } } },
        "creatures": { "bone_lord": { "like": 12, "hit_points": 400, "experience": 120, "size": 150, "drop": "iron_key",
                                      "drop_chance": 50, "behaviour": "scripts/bone_lord.gd" } },
-       "creature_changes": { "56": { "hit_points": 300 } }
+       "creature_changes": { "56": { "hit_points": 300 } },
+       "magic": { "blood_bolt": { "like": 1, "name": "Blood Bolt", "attack": [0, 0, 0, 0, 0, 0, 0, 0, 120], "mp_cost": 0,
+                                  "behaviour": "scripts/blood_bolt.gd" } },
+       "magic_changes": { "1": { "mp_cost": 3 } }
      }
 
    items    the mod's own, each by a name of small letters, digits and _: "<mod>/<name>" everywhere outside the mod. An
             item is first a copy of the game's item `like` (0 to 379; what kind of thing it is, the model and the sounds
-            come from there), then has the fields given here. The fields are the table in port/content/item_fields.cpp.
+            come from there), then has the fields given here. The fields are the table in port/content/param_fields.cpp.
             "model" is a glTF file in the mod's folder, made into the models the game has of an item: on the ground, in
             the menus, a weapon's in the hand and a weapon's or shield's on the doll (port/map_file/item_model.hpp says
             how it is to be). What it cannot give, such as armour on the doll, stays that of the item it is like.
@@ -34,9 +37,17 @@
                      each one of the kind in play. A map's enemy is one by "kind": "<mod>/<name>" (port/map_changes.h).
    creature_changes  the game's own kinds by number, as "changes" are for items; a "behaviour" too.
 
+   magic          magic of the mod's own, named as items are: a copy of the game's row `like` of param/magic.prm (0 to
+                  255; what it looks like and how it flies come from its "effect"), then its "name" and the fields in
+                  port/content/param_fields.cpp. The game has no room for more rows: a mod's goes in one of 31 the disc
+                  leaves unused. A weapon casts one by its "magic" (a swing at full strength) or "second_magic" (a bow's
+                  shot): its name, as an item's, or a number. A "behaviour" is told each cast and each hit
+                  (port/verdot.h). The spells the player learns are rows 1 to 90: they may be changed, not added to.
+   magic_changes  the game's own rows by number, as "changes" are for items; a "behaviour" too.
+
    The mods' items get the numbers after the game's, afresh at each start: mods in their order, a mod's items by name;
-   the mods' kinds of creature likewise after the game's 256. A number is never in a file; saves have the names
-   (port/mod_save.h), and no save holds a kind.
+   the mods' kinds of creature likewise after the game's 256, and their magic the free rows. A number is never in a
+   file; saves have the names (port/mod_save.h), and no save holds a kind or a mod's magic.
 
    port_mods_open reads and applies them (port/platform/mods.c), before the game starts; after that the answers do not
    change, and any thread may ask. */
@@ -77,6 +88,15 @@ const char *port_content_creature_name(int kind);
 const char *port_content_creature_behaviour(int kind);
 /* The kind of "<mod>/<name>"; -1: there is none now */
 int port_content_creature_number(const char *name);
+
+/* The magic: its rows of param/magic.prm. 256, always (the game has no room for more) */
+int port_content_magic_limit(void);
+/* The row of "<mod>/<name>", or of "12" for one of the game's own; -1: there is none now */
+int port_content_magic_row(const char *name);
+/* "<mod>/<name>" of a mod's magic, NULL: not one */
+const char *port_content_magic_name(int row);
+/* "<mod>/<path in its folder>" of the script that is its behaviour, NULL: none */
+const char *port_content_magic_behaviour(int row);
 
 /* The model the items of a kind (LevelDef.file_number) lie on the ground with, a mod's or the disc's, as a map's file has
    it: malloc'd, NULL: there is none. Reads the disc: not for every frame. */
