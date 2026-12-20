@@ -59,13 +59,24 @@ std::optional<std::size_t> whole_number(const cJSON *item) {
     return static_cast<std::size_t>(item->valuedouble);
 }
 
-Problem number_items(cJSON *json, ItemNumber item_number) {
+Problem number_items(cJSON *json, ItemNumber item_number, ItemNumber creature_number) {
     constexpr int kMostDepth = 8; // (a record's params are four deep)
-    const std::function<Problem(cJSON *, bool, int)> walk = [&](cJSON *parent, bool are_items, int depth) -> Problem {
+    // what a part of the JSON holds: anything, a record's params (each one an item), or enemies (their "kind" a creature)
+    enum class Under { any, params, enemies };
+    const auto key_is = [](const cJSON *item, const char *key) { return item->string != nullptr && std::strcmp(item->string, key) == 0; };
+    const std::function<Problem(cJSON *, Under, int)> walk = [&](cJSON *parent, Under under, int depth) -> Problem {
         for (cJSON *item = parent->child; item != nullptr;) {
             cJSON *const next = item->next;
-            const bool is_item = are_items || (item->string != nullptr && std::strcmp(item->string, "item") == 0);
-            if (is_item && cJSON_IsString(item)) {
+            const bool is_item = under == Under::params || key_is(item, "item");
+            const bool is_kind = under == Under::enemies && key_is(item, "kind");
+            if (is_kind && cJSON_IsString(item)) {
+                const std::string name = item->valuestring;
+                const int number = creature_number != nullptr ? creature_number(name.c_str()) : -1;
+                if (number < 0) {
+                    return "there is no kind of creature \"" + name + "\": the mod that has it is not on";
+                }
+                cJSON_ReplaceItemViaPointer(parent, item, named_number(item, number));
+            } else if (is_item && cJSON_IsString(item)) {
                 const std::string name = item->valuestring;
                 const int number = item_number(name.c_str());
                 if (number < 0) {
@@ -73,8 +84,11 @@ Problem number_items(cJSON *json, ItemNumber item_number) {
                 }
                 cJSON_ReplaceItemViaPointer(parent, item, named_number(item, number));
             } else if (item->child != nullptr && depth < kMostDepth) {
-                const bool params = item->string != nullptr && std::strcmp(item->string, "params") == 0;
-                if (Problem problem = walk(item, params, depth + 1); !problem.empty()) {
+                const Under inside = key_is(item, "params")    ? Under::params
+                                     : key_is(item, "enemies") ? Under::enemies
+                                     : under == Under::params  ? Under::any
+                                                               : under;
+                if (Problem problem = walk(item, inside, depth + 1); !problem.empty()) {
                     return problem;
                 }
             }
@@ -82,7 +96,7 @@ Problem number_items(cJSON *json, ItemNumber item_number) {
         }
         return "";
     };
-    return json != nullptr ? walk(json, false, 0) : "";
+    return json != nullptr ? walk(json, Under::any, 0) : "";
 }
 
 void set_if_there(MapFile &map, ListId list, std::size_t index, std::string_view name, double value) {

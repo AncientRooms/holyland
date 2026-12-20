@@ -130,7 +130,11 @@ int item_number(const char *name) {
     return std::string_view(name) == "a-mod/herb" ? kHerb : -1;
 }
 
-const MapGame kGame = {read_disc, item_number, add_message};
+int creature_number(const char *name) {
+    return std::string_view(name) == "a-mod/lord" ? 256 : -1;
+}
+
+const MapGame kGame = {read_disc, item_number, add_message, creature_number};
 
 // ---- A map.glb --------------------------------------------------------------------------------------------------------
 Blob two_rooms() {
@@ -232,13 +236,14 @@ void all_there_is() {
 
 void items_by_name() {
     const Made made = build(R"({"format": 1, "items": [{"item": "a-mod/herb", "position": [1, 2, 3]}],
-        "enemies": [{"copy_of": [99, 0], "item": "a-mod/herb"}], "script": "script 1\nadd_item a-mod/herb 1\nend\n"})", two_rooms());
+        "enemies": [{"copy_of": [99, 0], "item": "a-mod/herb"}, {"copy_of": [99, 0], "kind": "a-mod/lord"}], "script": "script 1\nadd_item a-mod/herb 1\nend\n"})", two_rooms());
     check("items by name: " + made.problem, made.map && made.parts);
     if (!made.map) {
         return;
     }
     check("one lying about is the number the name has", get(made, ListId::items, 0, "item") == kHerb && made.parts->item_models.size() == 1);
     check("and one an enemy drops", get(made, ListId::enemies, 0, "item") == kHerb);
+    check("an enemy of a mod's kind is that kind's number", get(made, ListId::enemies, 1, "kind") == 256);
 }
 
 void refusals() {
@@ -253,6 +258,8 @@ void refusals() {
     check("an object with its map's textures", refused(R"({"format": 1, "objects": [{"copy_of": [99, 1]}]})", "its map's textures"));
     check("an item of a mod that is not on", refused(R"({"format": 1, "items": [{"item": "b-mod/herb"}]})", "\"b-mod/herb\"") &&
                                                  refused(R"({"format": 1, "script": "script 1\nadd_item b-mod/herb 1\nend"})", "b-mod/herb"));
+    check("a kind of a mod that is not on",
+          refused(R"({"format": 1, "enemies": [{"copy_of": [99, 0], "kind": "b-mod/lord"}]})", "\"b-mod/lord\""));
     check("an item no map has", refused(R"({"format": 1, "items": [{"item": 5}]})", "no map of the disc"));
     check("a script with a mistake", refused(R"({"format": 1, "script": "script 1\nfly\nend"})", "line 2"));
     check("a fog inside out", refused(R"({"format": 1, "fogs": [{"near": 5, "far": 5}]})", "fog"));

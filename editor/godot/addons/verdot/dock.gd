@@ -8,6 +8,7 @@ const MapChanges := preload("map_changes.gd")
 const MapData := preload("map_data.gd")
 const ContentFiles := preload("content/content_files.gd")
 const BehaviourFiles := preload("content/behaviour_files.gd")
+const CreatureFiles := preload("content/creature_files.gd")
 const ModFiles := preload("mod_files.gd")
 const OwnMap := preload("own/own_map.gd")
 const OwnMapFiles := preload("own/own_map_files.gd")
@@ -488,6 +489,11 @@ func _content_tab() -> Control:
 		button.size_flags_horizontal = SIZE_EXPAND_FILL
 		kinds.add_child(button)
 	tab.add_child(kinds)
+	var creatures := HBoxContainer.new()
+	for button: Button in [_button("New Creature...", _ask_new_creature), _button("Change a Game's Creature...", _ask_change_creature)]:
+		button.size_flags_horizontal = SIZE_EXPAND_FILL
+		creatures.add_child(button)
+	tab.add_child(creatures)
 	var more := HBoxContainer.new()
 	for button: Button in [_button("Change a Game's Item...", _ask_change), _button("Try It", _try_item)]:
 		button.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -495,10 +501,10 @@ func _content_tab() -> Control:
 	more.get_child(1).tooltip_text = "Starts Holyland where the view is, with the chosen item in hand, worn or carried"
 	tab.add_child(more)
 	var scripts := HBoxContainer.new()
-	for button: Button in [_button("Item's Behaviour", _item_behaviour), _button("Mod's Script", _mod_script)]:
+	for button: Button in [_button("Behaviour", _item_behaviour), _button("Mod's Script", _mod_script)]:
 		button.size_flags_horizontal = SIZE_EXPAND_FILL
 		scripts.add_child(button)
-	scripts.get_child(0).tooltip_text = "Opens the chosen item's script, made first when it has none"
+	scripts.get_child(0).tooltip_text = "Opens the chosen item's or creature's script, made first when it has none"
 	scripts.get_child(1).tooltip_text = "Opens the script that runs for the whole mod, made first when there is none"
 	tab.add_child(scripts)
 	tab.visibility_changed.connect(fill_items)
@@ -512,6 +518,11 @@ func fill_items() -> void:
 		var line := "%s  (%s%s)" % [ContentFiles.id_of(item), "changes the game's " if item.changes_the_game_s else "", kind]
 		if _item_filter.text == "" or line.containsn(_item_filter.text) or item.shown_name.containsn(_item_filter.text):
 			_items.set_item_metadata(_items.add_item(line), item.resource_path)
+	for creature in CreatureFiles.all():
+		var line := "%s  (%sCreature, like %d)" % [CreatureFiles.id_of(creature),
+				"changes the game's " if creature.changes_the_game_s else "", creature.like]
+		if _item_filter.text == "" or line.containsn(_item_filter.text):
+			_items.set_item_metadata(_items.add_item(line), creature.resource_path)
 
 
 ## Writes content.json and the items' models into the mod, and says what is wrong
@@ -572,7 +583,7 @@ func _item_behaviour() -> void:
 		say("Choose an item first.")
 		return
 	var notes := PackedStringArray()
-	_open_script(BehaviourFiles.make_for(load(_items.get_item_metadata(chosen[0])) as HolylandItem, notes), notes)
+	_open_script(BehaviourFiles.make_for(load(_items.get_item_metadata(chosen[0])), notes), notes)
 
 
 func _mod_script() -> void:
@@ -591,12 +602,43 @@ func _open_script(path: String, notes: PackedStringArray) -> void:
 	EditorInterface.set_main_screen_editor("Script")
 
 
+func _ask_new_creature() -> void:
+	var typed := LineEdit.new()
+	typed.placeholder_text = "Bone Lord"
+	_ask("New Creature", "Create", {"Name": typed}, func() -> void:
+		var notes := PackedStringArray()
+		var path := CreatureFiles.make(typed.text, notes)
+		_made_content(path, notes))
+
+
+func _ask_change_creature() -> void:
+	var which := SpinBox.new()
+	which.max_value = 255
+	which.value = 56
+	_ask("Change a Game's Creature", "Change", {"Kind (a map's enemies' kind)": which}, func() -> void:
+		var notes := PackedStringArray()
+		var path := CreatureFiles.make_change(int(which.value), notes)
+		_made_content(path, notes))
+
+
+func _made_content(path: String, notes: PackedStringArray) -> void:
+	for note in notes:
+		say(note)
+	if path != "":
+		EditorInterface.get_resource_filesystem().update_file(path)
+		fill_items()
+		EditorInterface.edit_resource(load(path))
+
+
 func _try_item() -> void:
 	var chosen := _items.get_selected_items()
 	if chosen.is_empty():
 		say("Choose an item to try.")
 		return
 	var item := load(_items.get_item_metadata(chosen[0])) as HolylandItem
+	if item == null:
+		say("Try It is for items: put a creature in a map (an enemy's Mod Creature) and Play Here.")
+		return
 	var word := str(item.like) if item.changes_the_game_s else ContentFiles.name_of(item)
 	_play_here(("+" if item.given_in_use() else "") + word)
 

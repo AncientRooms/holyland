@@ -38,6 +38,7 @@ typedef struct {
     MapReadDisc read_disc;
     int (*item_number)(const char *name); /* a mod's item by "<mod>/<name>", -1: there is none */
     int (*add_message)(const char *text); /* the number the game will have a script's text (UTF-8) by, 0: no room */
+    int (*creature_number)(const char *name); /* a mod's kind of creature by "<mod>/<name>", -1: none; may be NULL */
 } MapGame;
 
 typedef struct {

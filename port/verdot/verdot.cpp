@@ -503,28 +503,40 @@ bool start_godot() {
     return true;
 }
 
-// (the Godot fiber) the mods and their items' behaviours, then start
+// What content.json gives behaviours to: scripts_main.gd's function that takes one, and content.h's answers
+struct WithBehaviours {
+    const char *add; // (number, name, mod, script's path)
+    int (*limit)(void);
+    const char *(*behaviour)(int number); // "<mod>/<path>", NULL: none
+    const char *(*name)(int number);      // a mod's own's, NULL: the game's (then its number)
+};
+constexpr WithBehaviours kWithBehaviours[] = {
+    {"add_item", port_content_item_limit, port_content_item_behaviour, port_content_item_name},
+    {"add_creature", port_content_creature_limit, port_content_creature_behaviour, port_content_creature_name},
+};
+
+bool scripts_run_for(std::string_view mod) {
+    return std::any_of(script_mods.begin(), script_mods.end(), [&](const port::verdot::ModFolder &m) { return m.id == mod; });
+}
+
+// (the Godot fiber) the mods, their items' and creatures' behaviours, then start
 void give_scripts() {
     for (const port::verdot::ModFolder &mod : script_mods) {
         const PortMod *m = port_mods_by_id(mod.id.c_str());
         std::string main = m != nullptr && m->script[0] ? "res://mods/" + mod.id + "/" + m->script : "";
         call_loop_only("add_mod", {from_text(mod.id), from_text(main)});
     }
-    for (int item = 0; item < port_content_item_limit(); item++) {
-        const char *behaviour = port_content_item_behaviour(item); // "<mod>/<path>"
-        const char *slash = behaviour != nullptr ? std::strchr(behaviour, '/') : nullptr;
-        if (slash == nullptr) {
-            continue;
-        }
-        std::string mod(behaviour, slash);
-        bool running = false;
-        for (const port::verdot::ModFolder &m : script_mods) {
-            running = running || m.id == mod;
-        }
-        if (running) {
-            const char *name = port_content_item_name(item);
-            call_loop_only("add_item", {from_int(item), from_text(name != nullptr ? name : std::to_string(item)),
-                                        from_text(mod), from_text("res://mods/" + std::string(behaviour))});
+    for (const WithBehaviours &with : kWithBehaviours) {
+        for (int number = 0; number < with.limit(); number++) {
+            const char *behaviour = with.behaviour(number);
+            const char *slash = behaviour != nullptr ? std::strchr(behaviour, '/') : nullptr;
+            if (slash == nullptr || !scripts_run_for(std::string_view(behaviour, slash))) {
+                continue;
+            }
+            const char *name = with.name(number);
+            call_loop_only(with.add, {from_int(number), from_text(name != nullptr ? name : std::to_string(number)),
+                                      from_text(std::string(behaviour, slash)),
+                                      from_text("res://mods/" + std::string(behaviour))});
         }
     }
     call_loop_only("start", {});

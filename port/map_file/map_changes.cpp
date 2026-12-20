@@ -231,7 +231,7 @@ bool fits_beside_neighbours(Change &change) {
     return true;
 }
 
-Problem apply(Change &change, const std::string &fingerprint, const MapChanges &changes, ItemNumber item_number) {
+Problem apply(Change &change, const std::string &fingerprint, const MapChanges &changes, const MapGame &game) {
     const Json root(cJSON_ParseWithLength(changes.json, changes.size), &cJSON_Delete);
     const cJSON *made_from = cJSON_GetObjectItemCaseSensitive(root.get(), "made_from");
     const auto format = whole_number(cJSON_GetObjectItemCaseSensitive(root.get(), "format"));
@@ -245,7 +245,7 @@ Problem apply(Change &change, const std::string &fingerprint, const MapChanges &
     if (!cJSON_IsString(made_from) || fingerprint != made_from->valuestring) {
         return "made from another copy of this map";
     }
-    if (const Problem problem = number_items(root.get(), item_number); !problem.empty()) {
+    if (const Problem problem = number_items(root.get(), game.item_number, game.creature_number); !problem.empty()) {
         return problem;
     }
     constexpr std::array<std::pair<const char *, EachList>, 3> kParts = {
@@ -304,7 +304,7 @@ unsigned char *map_changes_apply(const unsigned char *map, size_t size, MapChang
         Touched touched_with = touched;
         const std::uint64_t mod = std::uint64_t{1} << i;
         Change change{with, *original, disc, touched_with, mod};
-        const Problem problem = apply(change, fingerprint, changes[i], game->item_number);
+        const Problem problem = apply(change, fingerprint, changes[i], *game);
         changes[i].applied = problem.empty();
         changes[i].replaces = 0;
         if (!problem.empty()) {

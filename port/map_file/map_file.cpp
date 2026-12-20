@@ -96,7 +96,7 @@ constexpr Field kEnemyFields[] = {
     {"position", f32, 0x00, 3},
     {"rotation", f32, 0x10, 3},
     {"scale", f32, 0x20, 3},
-    {"kind", u16, 0x30, 1, false}, // param/chr.prm's record
+    {"kind", u16, 0x30}, // param/chr.prm's record: the creature's model is its own file, so a mod may change it
     {"mode", u8, 0x40, 1, false},
     {"variant", u8, 0x41, 1, false},
     {"id", u8, 0x3C, 1, false},

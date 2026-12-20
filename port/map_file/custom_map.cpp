@@ -276,7 +276,7 @@ public:
         }
         geometry_ = std::move(*geometry);
         links_ = read_links(root_.get(), self_);
-        must(number_items(root_.get(), game_.item_number));
+        must(number_items(root_.get(), game_.item_number, game_.creature_number));
     }
 
     Blob build() {

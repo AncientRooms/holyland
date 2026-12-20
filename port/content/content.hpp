@@ -12,7 +12,8 @@
 #include <vector>
 
 #include "cJSON.h"
-#include "item_fields.hpp"
+#include "creatures.hpp"
+#include "param_fields.hpp"
 #include "port/content.h"
 
 namespace port::content {
@@ -47,7 +48,7 @@ public:
 
     bool empty() const { return mods_.empty(); }
 
-    // Once all are in: gives the items their numbers and makes the tables, in ItemTable's order, longer
+    // Once all are in: gives the items their numbers and makes the tables, in ParamTable's order, longer
     void build(std::array<Bytes, 4> &tables, const Tools &tools);
 
     int limit() const { return PORT_CONTENT_DISC_ITEMS + static_cast<int>(items_.size()); }
@@ -58,6 +59,9 @@ public:
     const char *behaviour(int item) const;
     int number(std::string_view name) const override;
     const std::vector<PortShopLine> &shop_lines() const { return shop_lines_; }
+    // The mods' kinds of creature, read as their files were added
+    Creatures &creatures() { return creatures_; }
+    const Creatures &creatures() const { return creatures_; }
 
 private:
     struct Delete {
@@ -94,6 +98,7 @@ private:
     int models_ = 0; // made so far
     std::map<int, std::string> behaviours_; // item -> "<mod>/<path>"
     std::map<std::pair<int, std::string>, std::string> changed_by_; // the game's item and field -> the last mod to change it
+    Creatures creatures_;
 };
 
 } // namespace port::content

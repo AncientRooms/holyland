@@ -1327,6 +1327,9 @@ int main(int argc, char **argv) {
     if (map_export != NULL) {
         exit(port_map_export(map_export) ? 0 : 1);
     }
+    if (check_maps) {
+        port_mods_turn_all_on(port_options.mods);
+    }
     port_mods_open(port_options.mods); /* replacement files and text, read in place of the disc's */
     if (check_maps) {
         exit(port_mods_map_problems() != 0);

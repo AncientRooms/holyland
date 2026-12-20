@@ -113,6 +113,10 @@ void port_mods_settings_write(void *mod_list);
    port_disc_open. (Scans first if port_mods_scan was not called.) */
 void port_mods_open(const char *folder);
 
+/* Every mod in folder on, whatever the settings say: for --check-maps, which makes what the mods' files make and runs
+   none of their code (a mod with scripts or a plugin starts off). Before port_mods_open. */
+void port_mods_turn_all_on(const char *folder);
+
 /* The map a new game starts on, at that map's own start place, when a mod says so ("start" in its mod.json; the last
    mod's is used), -1: the game's own */
 int port_mods_start_map(void);

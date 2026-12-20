@@ -52,7 +52,8 @@ Applied apply(const std::vector<std::string> &texts) {
     }
     std::size_t size = 0;
     const MapGame game = {[](const char *, std::uint32_t *) -> unsigned char * { return nullptr; },
-                          [](const char *name) { return std::string_view(name) == "a-mod/key" ? 381 : -1; }, nullptr};
+                          [](const char *name) { return std::string_view(name) == "a-mod/key" ? 381 : -1; }, nullptr,
+                          [](const char *name) { return std::string_view(name) == "a-mod/lord" ? 256 : -1; }};
     unsigned char *made = map_changes_apply(file.data(), file.size(), out.changes.data(), static_cast<int>(texts.size()), &game, &size);
     if (made != nullptr) {
         out.file.assign(made, made + size);
@@ -115,6 +116,10 @@ void adding() {
     check("a copy has none of the scripts", more.map && get(more, ListId::objects, 4, "use_script") == 0 &&
                                                 get(more, ListId::enemies, 2, "death_script") == 0);
     check("but those given", more.map && get(more, ListId::enemies, 3, "talk_script") == 44);
+    const Applied lord = apply({changes(R"("added": {"enemies": [{"copy_of": 0, "kind": "a-mod/lord"}]},
+                                           "changed": {"enemies": {"1": {"kind": 12}}})")});
+    check("an enemy of a mod's kind, and one made another kind", lord.map && get(lord, ListId::enemies, 2, "kind") == 256 &&
+                                                                   get(lord, ListId::enemies, 1, "kind") == 12);
     check("ids of their own", more.map && get(more, ListId::objects, 4, "id") == 0 &&
                                   get(more, ListId::enemies, 2, "id") == 255 && get(more, ListId::enemies, 3, "id") == 254);
 

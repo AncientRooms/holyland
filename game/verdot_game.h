@@ -7,7 +7,8 @@
 
 void Verdot_Poll(void);                          /* each game frame (Quick_PollGame) */
 void Verdot_ItemUsed(int item);                  /* Player_UseItem: a carried item used */
-void Verdot_WeaponHit(Entity *enemy, int damage); /* Attack_HitEntity: the player's weapon took HP from an enemy */
+void Verdot_EnemyHurt(Entity *enemy, int damage, int by_weapon); /* Attack_HitEntity: an enemy lost HP; by_weapon: to
+                                                                    the player's weapon */
 void Verdot_PlayerHit(int damage);               /* Player_TakeDamage */
 
 #endif

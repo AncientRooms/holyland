@@ -18,9 +18,9 @@ std::string file_name(const char *format, int number) {
 
 map::ItemShape shape_of(int like) {
     constexpr int kFirstHelm = 250; // (the shields are the first of what is worn: item/item.h)
-    const ItemTable table = table_of(like);
-    return table == ItemTable::weapon                       ? map::ItemShape::weapon
-           : table == ItemTable::worn && like < kFirstHelm ? map::ItemShape::shield
+    const ParamTable table = table_of(like);
+    return table == ParamTable::weapon                       ? map::ItemShape::weapon
+           : table == ParamTable::worn && like < kFirstHelm ? map::ItemShape::shield
                                                            : map::ItemShape::thing;
 }
 
@@ -48,7 +48,7 @@ std::string make_item_model_files(std::span<const std::uint8_t> glb, const Model
             all = all && archive.add(file_name(format, model.number), own ? *own : like);
         }
     };
-    if (table_of(model.like) != ItemTable::carried) {
+    if (table_of(model.like) != ParamTable::carried) {
         add_or_copy("menu/equip/i%04d.mod", [&](auto like) { return made->on_doll(like); });
         add_or_copy("item_arm/i%04d.arm", [&](auto like) { return made->held(like); });
     }

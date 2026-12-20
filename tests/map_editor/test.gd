@@ -8,6 +8,7 @@ const Game := preload("res://addons/verdot/game.gd")
 const HolylandMap := preload("res://addons/verdot/holyland_map.gd")
 const MapChanges := preload("res://addons/verdot/map_changes.gd")
 const BehaviourFiles := preload("res://addons/verdot/content/behaviour_files.gd")
+const CreatureFiles := preload("res://addons/verdot/content/creature_files.gd")
 const ContentFiles := preload("res://addons/verdot/content/content_files.gd")
 const ModFiles := preload("res://addons/verdot/mod_files.gd")
 const OldScenes := preload("res://addons/verdot/old_scenes.gd")
@@ -33,6 +34,7 @@ func _run() -> void:
 		await _map(dock, int(number))
 	await _own_maps(dock)
 	await _items(dock)
+	await _creatures(dock)
 	_old_scene()
 	if OS.get_environment("TEST_PLAY") != "":
 		await _play(dock)
@@ -236,6 +238,61 @@ func _scripts(sword: HolylandWeapon, key: HolylandItem) -> void:
 	_check("  the game takes the mod with them", wrong.is_empty())
 	if not wrong.is_empty():
 		print("\n".join(wrong))
+
+
+# A kind of creature of the mod's with a behaviour, an enemy of that kind in a map of the mod's own
+func _creatures(dock: Dock) -> void:
+	var notes := PackedStringArray()
+	var path := CreatureFiles.make("Bone Lord", notes)
+	_check("a creature is made", path == "res://mods/my-mod/creatures/bone_lord.tres" and notes.is_empty())
+	var change := CreatureFiles.make_change(56, notes)
+	_check("  and a change to the game's", change == "res://mods/my-mod/creatures/change_056.tres")
+	dock.open_map(120)
+	await _frames(5)
+	var map := dock.current_map() as OwnMap
+	dock._choose_from_map(9)
+	var enemy: Record = null
+	for i in dock._what.item_count:
+		if dock._what.get_item_text(i).begins_with("Enemy:"):
+			enemy = dock.add_record(map, dock._what.get_item_metadata(i), Vector3(2, 0, 6))
+			break
+	_check("  an enemy from a map of the disc is put in the map", enemy != null)
+	if enemy == null:
+		return
+	enemy.name = "The Bone Lord"
+	var lord := load(path) as HolylandCreature
+	lord.like = int(enemy.all_values().get("kind", 56))
+	lord.hit_points = 900
+	lord.size = 150
+	lord.resistances = PackedInt32Array([10, 10, 10, 0, 0, 0, 0, 0, -50])
+	lord.drop = load("res://mods/my-mod/items/bone_key.tres")
+	ResourceSaver.save(lord)
+	var behaviour := BehaviourFiles.make_for(lord, notes)
+	_check("  its behaviour is made", behaviour == "res://mods/my-mod/scripts/bone_lord.gd"
+			and FileAccess.get_file_as_string(behaviour).begins_with("extends HolylandCreatureBehavior"))
+	FileAccess.open(behaviour, FileAccess.WRITE).store_string("extends HolylandCreatureBehavior\n\n\nfunc on_spawn() -> void:\n\tprint(\"[bone-lord] %s came with %d HP\" % [creature, enemy.hp])\n")
+	enemy.set("mod_creature", load(path))
+	EditorInterface.save_scene()
+	await _frames(2)
+	notes.clear()
+	ContentFiles.write(notes)
+	var content: Dictionary = MapChanges.read(ModFiles.folder() + "/content.json")
+	var made: Dictionary = content.get("creatures", {}).get("bone_lord", {})
+	_check("content.json has the creature", made.get("like") == float(lord.like) and made.get("hit_points") == 900.0
+			and made.get("drop") == "my-mod/bone_key" and made.get("behaviour") == "scripts/bone_lord.gd"
+			and made.get("resistances", []).size() == 9 and content.get("creature_changes", {}).has("56") and notes.is_empty())
+	if not notes.is_empty():
+		print("\n".join(notes))
+	var json := MapChanges.read(OwnMapFiles.folder(120) + "/map.json")
+	_check("  and the map's enemy is of its kind, by name", json.enemies.any(func(e: Dictionary) -> bool: return str(e.get("kind")) == "my-mod/bone_lord"))
+	var said := Game.check_maps(ModFiles.MODS, 120)
+	var game_made := "\n".join(said).contains("made from")
+	_check("  the game makes the map with it", game_made)
+	if not game_made:
+		print("\n".join(said))
+	EditorInterface.reload_scene_from_path(map.scene_file_path)
+	await _frames(5)
+	_check("  opened again, still the mod's", _record_named(dock.current_map(), "The Bone Lord").get("mod_creature") == lord)
 
 
 # A sword of two boxes standing up, its hand and edge marked, as a .glb

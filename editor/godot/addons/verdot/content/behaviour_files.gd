@@ -11,22 +11,25 @@ const TEMPLATES := {
 	"HolylandItemBehavior": "\n## What %s does when used\nfunc on_use() -> void:\n\tgame.notice(\"Used.\")\n",
 	"HolylandWeaponBehavior": "\n## %s hurt an enemy (hit.target)\nfunc on_hit(hit: HolylandHit) -> void:\n\tpass\n",
 	"HolylandWornBehavior": "\n## The player was hurt while wearing %s\nfunc on_player_hit(hit: HolylandHit) -> void:\n\tpass\n",
+	"HolylandCreatureBehavior": "\n## One of the kind %s came into play: `enemy` is it\nfunc on_spawn() -> void:\n\tpass\n\n\nfunc on_hurt(hit: HolylandHit) -> void:\n\tpass\n\n\nfunc on_death() -> void:\n\tpass\n",
 	"HolylandModBehavior": "\n## A game was begun or a save loaded: `save` is that game's%s\nfunc on_loaded() -> void:\n\tpass\n\n\nfunc on_frame(seconds: float) -> void:\n\tpass\n",
 }
 
 
-## The item's behaviour: made when it has none, and given to it. Its path, "" with a note when it cannot be.
-static func make_for(item: HolylandItem, notes: PackedStringArray) -> String:
-	if item.behaviour != null:
-		return item.behaviour.resource_path
-	var kind := "HolylandWeaponBehavior" if item is HolylandWeapon else "HolylandWornBehavior" if item is HolylandWorn else "HolylandItemBehavior"
-	var path := ModFiles.folder().path_join("scripts/%s.gd" % ContentFiles.id_of(item))
-	if not _write(path, kind, ContentFiles.id_of(item), notes):
+## An item's or a creature's behaviour: made when it has none, and given to it. Its path, "" with a note when it cannot be.
+static func make_for(thing: Resource, notes: PackedStringArray) -> String:
+	if thing.behaviour != null:
+		return thing.behaviour.resource_path
+	var kind := "HolylandCreatureBehavior" if thing is HolylandCreature else "HolylandWeaponBehavior" if thing is HolylandWeapon \
+			else "HolylandWornBehavior" if thing is HolylandWorn else "HolylandItemBehavior"
+	var id := thing.resource_path.get_file().get_basename()
+	var path := ModFiles.folder().path_join("scripts/%s.gd" % id)
+	if not _write(path, kind, id, notes):
 		return ""
-	item.behaviour = load(path)
-	var error := ResourceSaver.save(item)
+	thing.behaviour = load(path)
+	var error := ResourceSaver.save(thing)
 	if error != OK:
-		notes.append("%s cannot be saved: %s" % [item.resource_path, error_string(error)])
+		notes.append("%s cannot be saved: %s" % [thing.resource_path, error_string(error)])
 		return ""
 	return path
 

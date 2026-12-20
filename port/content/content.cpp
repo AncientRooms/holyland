@@ -12,16 +12,9 @@ constexpr std::size_t kNameRoom = 0x2E;    // of a record of item_nam.prm: the n
 constexpr std::size_t kFileNumberAt = 0x30; // the number in the names of its models' files
 constexpr std::size_t kStateAt = 0x32;     // bits 2 and 3: 1, an item that is there
 constexpr int kMostInShop = 99;
-constexpr std::size_t kMostName = 48;
 
 const cJSON *get(const cJSON *object, const char *name) {
     return cJSON_GetObjectItemCaseSensitive(object, name);
-}
-
-bool good_name(std::string_view name) {
-    return !name.empty() && name.size() <= kMostName && std::all_of(name.begin(), name.end(), [](char c) {
-        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
-    }) && !std::all_of(name.begin(), name.end(), [](char c) { return c >= '0' && c <= '9'; }); // (a number is the game's)
 }
 
 int disc_number(std::string_view text) {
@@ -44,7 +37,7 @@ int amount(const cJSON *object, const char *name, int most, bool &ok) {
     return value->valueint;
 }
 
-std::span<std::uint8_t> record_of(std::array<Bytes, 4> &tables, ItemTable table, int item) {
+std::span<std::uint8_t> record_of(std::array<Bytes, 4> &tables, ParamTable table, int item) {
     const TableInfo &info = table_info(table);
     Bytes &bytes = tables[static_cast<std::size_t>(table)];
     const std::size_t at = static_cast<std::size_t>(item - info.first_item) * info.record_size;
@@ -78,6 +71,7 @@ bool Content::add(const std::string &mod, std::string_view json, const Tools &to
         return false;
     }
     mods_.push_back({mod, std::move(root)});
+    creatures_.add(mod, mods_.back().root.get(), tools.problem);
     return true;
 }
 
@@ -118,10 +112,10 @@ void Content::set_fields(const Mod &mod, const std::string &what, const cJSON *j
             continue;
         }
         const auto fields = item_fields();
-        const auto field = std::find_if(fields.begin(), fields.end(), [&](const ItemField &f) { return name == f.name; });
+        const auto field = std::find_if(fields.begin(), fields.end(), [&](const ParamField &f) { return name == f.name; });
         std::string wrong = "there is no such field";
         if (field != fields.end()) {
-            wrong = field->table != ItemTable::name && field->table != table_of(like)
+            wrong = field->table != ParamTable::name && field->table != table_of(like)
                         ? "that kind of item has no such field"
                         : set_field(*field, value, names, record_of(tables, field->table, item));
         }
@@ -141,7 +135,7 @@ void Content::set_model(const Mod &mod, const std::string &what, const cJSON *js
         tools.problem(what + ": its model is left out: \"model\" is not a file's name");
         return;
     }
-    const auto record = record_of(tables, ItemTable::name, item);
+    const auto record = record_of(tables, ParamTable::name, item);
     const ModelOfItem model = {mod.id, path->valuestring, like, record[kFileNumberAt] | record[kFileNumberAt + 1] << 8,
                                PORT_CONTENT_FIRST_MODEL + models_};
     const std::string wrong = tools.make_model(model);
@@ -156,11 +150,11 @@ void Content::set_model(const Mod &mod, const std::string &what, const cJSON *js
 
 void Content::make_item(int number, std::array<Bytes, 4> &tables, const Tools &tools) {
     Item &item = items_[static_cast<std::size_t>(number - PORT_CONTENT_DISC_ITEMS)];
-    for (const ItemTable table : {ItemTable::name, table_of(item.like)}) {
+    for (const ParamTable table : {ParamTable::name, table_of(item.like)}) {
         const auto from = record_of(tables, table, item.like), to = record_of(tables, table, number);
         std::copy(from.begin(), from.end(), to.begin());
     }
-    const auto record = record_of(tables, ItemTable::name, number);
+    const auto record = record_of(tables, ParamTable::name, number);
     record[kStateAt] = static_cast<std::uint8_t>((record[kStateAt] & ~0x0C) | 0x04);
     const cJSON *name = get(item.json, "name"), *text = get(item.json, "text");
     tools.write_name(cJSON_IsString(name) ? name->valuestring : item.name.c_str() + item.name.find('/') + 1, record.data(), kNameRoom);
@@ -176,10 +170,6 @@ void Content::make_item(int number, std::array<Bytes, 4> &tables, const Tools &t
 }
 
 // A path in the mod's folder of the files a script is, with no way out of it
-static bool script_path(std::string_view path) {
-    return path.size() > 3 && path.size() < 200 && path.ends_with(".gd") && path.front() != '/' &&
-           path.find('\\') == path.npos && path.find(':') == path.npos && path.find("..") == path.npos;
-}
 
 void Content::set_behaviour(const Mod &mod, const std::string &what, const cJSON *json, int item, const Tools &tools) {
     const cJSON *path = get(json, "behaviour");
@@ -216,7 +206,7 @@ void Content::change_items(const Mod &mod, std::array<Bytes, 4> &tables, const T
         }
         const cJSON *name = get(json, "name"), *text = get(json, "text");
         if (cJSON_IsString(name)) {
-            tools.write_name(name->valuestring, record_of(tables, ItemTable::name, item).data(), kNameRoom);
+            tools.write_name(name->valuestring, record_of(tables, ParamTable::name, item).data(), kNameRoom);
         }
         if (text != nullptr) {
             tools.problem(what + ": \"text\" belongs in text.json's messages, " + std::to_string(500 + item));
@@ -258,7 +248,7 @@ void Content::read_shops(const Mod &mod, const Tools &tools) {
 
 void Content::build(std::array<Bytes, 4> &tables, const Tools &tools) {
     number_items(tools);
-    for (const ItemTable table : {ItemTable::name, ItemTable::carried, ItemTable::weapon, ItemTable::worn}) {
+    for (const ParamTable table : {ParamTable::name, ParamTable::carried, ParamTable::weapon, ParamTable::worn}) {
         const TableInfo &info = table_info(table);
         const int records = items_.empty() ? info.disc_rows : limit() - info.first_item;
         Bytes &bytes = tables[static_cast<std::size_t>(table)];

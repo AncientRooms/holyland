@@ -26,7 +26,7 @@ void tell(const std::string &line) {
     open().problems++;
 }
 
-constexpr ItemTable kTables[] = {ItemTable::name, ItemTable::carried, ItemTable::weapon, ItemTable::worn};
+constexpr ParamTable kTables[] = {ParamTable::name, ParamTable::carried, ParamTable::weapon, ParamTable::worn};
 
 Bytes read_member(const ContentGame &game, const char *name) {
     std::uint32_t size = 0;
@@ -50,7 +50,7 @@ std::string make_model(const ContentGame &game, const ModelOfItem &model) {
 }
 
 bool read_tables(const ContentGame &game, std::array<Bytes, 4> &tables) {
-    for (const ItemTable table : kTables) {
+    for (const ParamTable table : kTables) {
         Bytes bytes = read_member(game, table_info(table).member);
         if (bytes.empty()) {
             return false;
@@ -58,6 +58,23 @@ bool read_tables(const ContentGame &game, std::array<Bytes, 4> &tables) {
         tables[static_cast<std::size_t>(table)] = std::move(bytes);
     }
     return true;
+}
+
+// param/chr.prm with the mods' kinds of creature, when they have any
+void build_creatures(const ContentGame &game, Content &content) {
+    Creatures &creatures = content.creatures();
+    if (creatures.empty()) {
+        return;
+    }
+    Bytes chr_prm = read_member(game, "param/chr.prm");
+    if (!creatures.build(chr_prm, content, tell)) {
+        return;
+    }
+    if (!game.replace_member("param/chr.prm", chr_prm.data(), static_cast<std::uint32_t>(chr_prm.size()))) {
+        tell("param/chr.prm could not be replaced: the mods' creatures are not right");
+        return;
+    }
+    std::fprintf(stderr, "[mods] %d kinds of creature added to the game's\n", creatures.limit() - Creatures::kDiscKinds);
 }
 
 } // namespace
@@ -81,13 +98,14 @@ int content_build(const ContentGame *game) {
     };
     all.content.build(tables, Tools{game->add_message, game->write_name,
                                     [game](const ModelOfItem &model) { return make_model(*game, model); }, tell, overlap});
-    for (const ItemTable table : kTables) {
+    for (const ParamTable table : kTables) {
         const Bytes &bytes = tables[static_cast<std::size_t>(table)];
         if (!game->replace_member(table_info(table).member, bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {
             tell(std::string(table_info(table).member) + " could not be replaced: the mods' items are not right");
         }
     }
     std::fprintf(stderr, "[mods] %d items added to the game's\n", all.content.limit() - PORT_CONTENT_DISC_ITEMS);
+    build_creatures(*game, all.content);
     return all.problems;
 }
 
@@ -113,6 +131,22 @@ const char *port_content_item_behaviour(int item) {
 
 int port_content_item_number(const char *name) {
     return open().content.number(name);
+}
+
+int port_content_creature_limit(void) {
+    return open().content.creatures().limit();
+}
+
+const char *port_content_creature_name(int kind) {
+    return open().content.creatures().name(kind);
+}
+
+const char *port_content_creature_behaviour(int kind) {
+    return open().content.creatures().behaviour(kind);
+}
+
+int port_content_creature_number(const char *name) {
+    return open().content.creatures().number(name);
 }
 
 int port_content_shop_lines(const PortShopLine **lines) {

@@ -46,6 +46,9 @@ typedef enum {
     PORT_VERDOT_ITEM_USED,    /* the player used a carried item: (item) */
     PORT_VERDOT_WEAPON_HIT,   /* the player's weapon hurt an enemy: (item, enemy, damage, killed) */
     PORT_VERDOT_PLAYER_HIT,   /* the player was hurt: (damage); each worn item's behaviour and the mods' */
+    PORT_VERDOT_CREATURE_APPEARED, /* one of a kind with a behaviour came into play: (kind, enemy) */
+    PORT_VERDOT_CREATURE_GONE,     /* and left it, dead and cleared or its map left: (enemy) */
+    PORT_VERDOT_ENEMY_HURT,        /* an enemy lost HP to anything: (enemy, damage, killed, by the player's weapon) */
     PORT_VERDOT_EVENT_COUNT
 } PortVerdotEvent;
 

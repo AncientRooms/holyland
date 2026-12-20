@@ -5,6 +5,7 @@
 extends RefCounted
 
 const ModFiles := preload("../mod_files.gd")
+const CreatureFiles := preload("creature_files.gd")
 const MOST_NAME := 48 # (port/content/content.cpp: an item's name)
 
 
@@ -108,14 +109,15 @@ static func write(notes: PackedStringArray) -> bool:
 			items[id_of(item)] = fields
 	_remove_old_models(models)
 	var file := ModFiles.folder().path_join("content.json")
-	if items.is_empty() and changes.is_empty():
-		DirAccess.remove_absolute(file)
-		return true
 	var content := {"format": 1}
 	if not items.is_empty():
 		content["items"] = items
 	if not changes.is_empty():
 		content["changes"] = changes
+	CreatureFiles.put_in(content, notes)
+	if content.size() == 1:
+		DirAccess.remove_absolute(file)
+		return true
 	DirAccess.make_dir_recursive_absolute(ModFiles.folder())
 	var out := FileAccess.open(file, FileAccess.WRITE)
 	return out != null and out.store_string(JSON.stringify(content, "  ", false) + "\n")

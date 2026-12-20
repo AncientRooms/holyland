@@ -53,7 +53,7 @@ static void count_lives(void) {
     }
     for (i = 0; i < ENTITIES; i++) {
         if (now[i] && !present[i]) {
-            lives[i]++;
+            lives[i] = (u16)(lives[i] == 0xFFFF ? 1 : lives[i] + 1); /* (0 is no life: tell_creatures) */
         }
         present[i] = now[i];
     }
@@ -348,6 +348,51 @@ const PortVerdotFunction port_verdot_game_functions[] = {
     {NULL, NULL},
 };
 
+/* ---- Creatures of kinds with behaviours: told when they come into play and leave it ------------------------------ */
+static u16 told_life[ENTITIES]; /* the life of each place last told as having come, 0: none told */
+
+static int has_behaviour(const Entity *entity) {
+    return entity->spawn_info != NULL && port_content_creature_behaviour(entity->spawn_info->type_id) != NULL;
+}
+
+static int any_behaviours(void) {
+    static int any = -1; /* (the mods' content does not change once the game starts) */
+    int kind;
+
+    for (kind = 0; any < 0 && kind < port_content_creature_limit(); kind++) {
+        if (port_content_creature_behaviour(kind) != NULL) {
+            any = 1;
+        }
+    }
+    any = any < 0 ? 0 : any;
+    return any;
+}
+
+static void tell_creatures(void) {
+    int place;
+
+    count_lives();
+    for (place = 0; place < ENTITIES; place++) {
+        const Entity *entity = &entity_pool[0][0] + place;
+        int now = present[place] && entity->hit_points > 0 && has_behaviour(entity);
+
+        if (told_life[place] != 0 && (!now || told_life[place] != lives[place])) {
+            int64_t gone = ((int64_t)told_life[place] << 16) | place;
+
+            told_life[place] = 0;
+            port_verdot_event(PORT_VERDOT_CREATURE_GONE, &gone, 1);
+        }
+        if (now && told_life[place] == 0) {
+            int64_t came[2];
+
+            came[0] = entity->spawn_info->type_id;
+            came[1] = ((int64_t)lives[place] << 16) | place;
+            told_life[place] = lives[place];
+            port_verdot_event(PORT_VERDOT_CREATURE_APPEARED, came, 2);
+        }
+    }
+}
+
 /* ---- What happens ------------------------------------------------------------------------------------------------ */
 void Verdot_Poll(void) {
     static uint64_t last_vblank;
@@ -365,6 +410,9 @@ void Verdot_Poll(void) {
         last_map = (int)map_now;
         port_verdot_event(PORT_VERDOT_MAP_ENTERED, &map_now, 1);
     }
+    if (any_behaviours()) {
+        tell_creatures();
+    }
     frames = frames > 30 ? 30 : frames; /* (after a pause or a load, a frame's worth, not the time away) */
     port_verdot_event(PORT_VERDOT_FRAME, &frames, 1);
 }
@@ -375,14 +423,24 @@ void Verdot_ItemUsed(int item) {
     port_verdot_event(PORT_VERDOT_ITEM_USED, &arg, 1);
 }
 
-void Verdot_WeaponHit(Entity *enemy, int damage) {
-    int64_t args[4];
+void Verdot_EnemyHurt(Entity *enemy, int damage, int by_weapon) {
+    int64_t handle = Verdot_EnemyHandle(enemy);
+    int64_t hurt[4];
 
-    args[0] = player_state.weapon + ITEM_WEAPON_FIRST;
-    args[1] = Verdot_EnemyHandle(enemy);
-    args[2] = damage;
-    args[3] = enemy->hit_points == 0;
-    port_verdot_event(PORT_VERDOT_WEAPON_HIT, args, 4);
+    hurt[0] = handle;
+    hurt[1] = damage;
+    hurt[2] = enemy->hit_points == 0;
+    hurt[3] = by_weapon != 0;
+    if (by_weapon) {
+        int64_t hit[4];
+
+        hit[0] = player_state.weapon + ITEM_WEAPON_FIRST;
+        hit[1] = handle;
+        hit[2] = damage;
+        hit[3] = enemy->hit_points == 0;
+        port_verdot_event(PORT_VERDOT_WEAPON_HIT, hit, 4);
+    }
+    port_verdot_event(PORT_VERDOT_ENEMY_HURT, hurt, 4);
 }
 
 void Verdot_PlayerHit(int damage) {

@@ -763,7 +763,7 @@ static void gather_map_changes(const char *folder, int mod) {
 }
 
 static int add_map_message(const char *text);
-static const MapGame map_game = {read_member, port_content_item_number, add_map_message};
+static const MapGame map_game = {read_member, port_content_item_number, add_map_message, port_content_creature_number};
 
 /* every mod's changes to `map`, in the mods' order */
 static void apply_map_changes(int map) {
@@ -1497,6 +1497,17 @@ void port_mods_settings_write(void *json) {
         cJSON_AddItemToObject(entry, "settings", values);
         cJSON_DeleteItemFromObjectCaseSensitive(list, m->id);
         cJSON_AddItemToObject(list, m->id, entry);
+    }
+}
+
+void port_mods_turn_all_on(const char *folder) {
+    int i;
+
+    if (mod_count < 0) {
+        port_mods_scan(folder);
+    }
+    for (i = 0; i < port_mods_count(); i++) {
+        mod_list[i].on = 1;
     }
 }
 

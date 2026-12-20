@@ -12,3 +12,5 @@ var damage := 0
 var killed := false
 ## The weapon's name, when a weapon struck ("my-mod/blood_katana", "160")
 var item := ""
+## Whether the player's weapon struck it (else magic, a trap or anything else of the game's)
+var by_weapon := false

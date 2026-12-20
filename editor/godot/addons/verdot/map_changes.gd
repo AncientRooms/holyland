@@ -122,6 +122,8 @@ static func difference_of(root: Node3D, record: Record) -> Dictionary:
 			out[field.name] = record.values[field.name]
 	if record.item_of_mod != null:
 		out["item"] = record.item_in_files()
+	if record.creature_of_mod != null:
+		out["kind"] = record.kind_in_files()
 	if record.from_map != Record.THIS_MAP: # (a copy from another map is there from the start unless this is said)
 		for field: String in ["starts_off", "start"]:
 			if disc.has(field):

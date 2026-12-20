@@ -1,5 +1,5 @@
 diff --git a/src/game/player/attack.c b/src/game/player/attack.c
-index 257bd32b17c472ff2ec16cb2ee9d0c90dc998b6e..e802eaae2962030d379fc0a4e82c0baaa64d0a18 100644
+index 257bd32b17c472ff2ec16cb2ee9d0c90dc998b6e..2051f69cfff007fa97553cba88b1ba4b5193d604 100644
 --- a/src/game/player/attack.c
 +++ b/src/game/player/attack.c
 @@ -6,6 +6,14 @@
@@ -435,17 +435,15 @@ index 257bd32b17c472ff2ec16cb2ee9d0c90dc998b6e..e802eaae2962030d379fc0a4e82c0baa
          entity->flags |= ENTITY_FLAG_HIT_BY_PLAYER;
      }
      if (extra->is_magic_shot == 1) {
-@@ -1035,6 +959,9 @@ void Attack_HitEntity(Unk1B1470Request *request, Unk1B1470Extra *extra, Entity *
+@@ -1035,6 +959,7 @@ void Attack_HitEntity(Unk1B1470Request *request, Unk1B1470Extra *extra, Entity *
      }
      entity->last_hit_damage = damage;
      entity->hit_cooldown_frames = 15;
-+    if (by_weapon) {
-+        Verdot_WeaponHit(entity, damage); /* PC: mods' scripts */
-+    }
++    Verdot_EnemyHurt(entity, damage, by_weapon); /* PC: mods' scripts */
  
      percent = damage * 100.0f / entity->params->hit_points;
      ENTITY_FLAG_HIT_BITS(entity)->hit_strength = percent < 33.3334f ? 1 : 2;
-@@ -1210,12 +1137,12 @@ void Attack_HitMapObject(Unk1B1470Request *request, Unk1B1470Extra *extra, MapOb
+@@ -1210,12 +1135,12 @@ void Attack_HitMapObject(Unk1B1470Request *request, Unk1B1470Extra *extra, MapOb
  }
  
  /* An attack struck the map: the player's weapon wears and bounces off. */
@@ -460,7 +458,7 @@ index 257bd32b17c472ff2ec16cb2ee9d0c90dc998b6e..e802eaae2962030d379fc0a4e82c0baa
              }
          }
      }
-@@ -1252,7 +1179,7 @@ void Attack_GetEffectiveStrengths(EntityParamsUnk240PartUnk00 *out, Unk1B1470Req
+@@ -1252,7 +1177,7 @@ void Attack_GetEffectiveStrengths(EntityParamsUnk240PartUnk00 *out, Unk1B1470Req
              STORE_ROUNDED_UP(out->unk00[7], request->unk50.unk00[7] + (f32)extra->player_magic * request->unk50.unk00[7] / 50.0f + extra->worn_magic_bonus[4] / 50.0f);
              STORE_ROUNDED_UP(out->unk00[8], request->unk50.unk00[8] + (f32)extra->player_magic * request->unk50.unk00[8] / 50.0f + extra->worn_magic_bonus[5] / 50.0f);
          }
@@ -469,7 +467,7 @@ index 257bd32b17c472ff2ec16cb2ee9d0c90dc998b6e..e802eaae2962030d379fc0a4e82c0baa
          if (extra->is_magic_shot == 0) {
              *out = request->unk50;
          } else {
-@@ -1459,6 +1386,7 @@ int Attack_LaunchMagicEffect(u16 effect_id, void *shot, void *from, void *angles
+@@ -1459,6 +1384,7 @@ int Attack_LaunchMagicEffect(u16 effect_id, void *shot, void *from, void *angles
      if (entry->item_menu_magic != 0) {
          return 0;
      }

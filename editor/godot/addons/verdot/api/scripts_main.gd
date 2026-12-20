@@ -13,6 +13,9 @@ var _game := HolylandGame.new()
 var _player := HolylandPlayer.new()
 var _mods := {} # mod id -> its script's path, "" none
 var _item_scripts := {} # item number -> [its name, its mod, its script's path]
+var _creature_scripts := {} # kind -> [its name, its mod, its script's path]
+var _creatures := {} # enemy handle -> its behaviour, for each creature in play of a kind with one
+var _kinds := {} # enemy handle -> its kind, to make its behaviour again on a reload
 var _behaviours: Array[HolylandBehavior] = []
 var _of_item := {} # item number -> its behaviour
 var _saves := {} # mod id -> its save
@@ -55,6 +58,11 @@ func add_item(number: int, name: String, mod: String, script: String) -> void:
 	_item_scripts[number] = [name, mod, script]
 
 
+## A kind of creature with a behaviour
+func add_creature(kind: int, name: String, mod: String, script: String) -> void:
+	_creature_scripts[kind] = [name, mod, script]
+
+
 func start() -> void:
 	_errors_logger = Errors.new()
 	_errors_logger.scripts = self
@@ -69,6 +77,7 @@ func stop() -> void:
 	_waits.clear()
 	_behaviours.clear()
 	_of_item.clear()
+	_creatures.clear()
 	_errors.clear()
 
 
@@ -84,6 +93,11 @@ func event(what: int, a := 0, b := 0, c := 0, d := 0) -> void:
 		3: _item_used(a)
 		4: _weapon_hit(a, b, c, d != 0)
 		5: _player_hit(a)
+		6: _creature_came(a, b)
+		7:
+			_creatures.erase(a)
+			_kinds.erase(a)
+		8: _enemy_hurt(a, b, c != 0, d != 0)
 	_count_failures()
 	_say_if_slow(Time.get_ticks_usec() - started)
 
@@ -117,6 +131,7 @@ func reload() -> void:
 	_errors.clear()
 	_behaviours.clear()
 	_of_item.clear()
+	_creatures.clear()
 	for path in _scripts_in_use():
 		var script := ResourceLoader.load(path) as GDScript
 		if script != null:
@@ -124,6 +139,8 @@ func reload() -> void:
 			if script.reload() != OK:
 				host.call("log", "%s could not be reloaded: the one before stays" % path)
 	_make_behaviours()
+	for handle: int in _kinds:
+		_creature_came(_kinds[handle], handle)
 	_loaded()
 
 
@@ -172,6 +189,8 @@ func _scripts_in_use() -> PackedStringArray:
 			paths.append(_mods[id])
 	for number in _item_scripts:
 		paths.append(_item_scripts[number][2])
+	for kind in _creature_scripts:
+		paths.append(_creature_scripts[kind][2])
 	return paths
 
 
@@ -182,6 +201,7 @@ func _frame(seconds: float) -> void:
 			_waits.erase(waiting)
 			waiting.done.emit()
 	_tell(_behaviours, "on_frame", [seconds])
+	_tell(_creatures.values(), "on_frame", [seconds])
 
 
 func _loaded() -> void:
@@ -201,10 +221,41 @@ func _weapon_hit(number: int, enemy: int, damage: int, killed: bool) -> void:
 	hit.target = HolylandEnemy.new(enemy)
 	hit.damage = damage
 	hit.killed = killed
+	hit.by_weapon = true
 	hit.item = _name_of(number)
 	if _of_item.has(number):
 		_tell([_of_item[number]], "on_hit", [hit])
 	_tell(_mod_behaviours(), "on_enemy_hit", [hit])
+
+
+func _creature_came(kind: int, handle: int) -> void:
+	_kinds[handle] = kind
+	if not _creature_scripts.has(kind):
+		return
+	var made := _made(_creature_scripts[kind][2], _creature_scripts[kind][1], HolylandCreatureBehavior) as HolylandCreatureBehavior
+	if made == null:
+		return
+	made.creature = _creature_scripts[kind][0]
+	made.enemy = HolylandEnemy.new(handle)
+	_creatures[handle] = made
+	_tell([made], "on_spawn", [])
+
+
+func _enemy_hurt(handle: int, damage: int, killed: bool, by_weapon: bool) -> void:
+	if not _creatures.has(handle):
+		return
+	var creature: HolylandCreatureBehavior = _creatures[handle]
+	var hit := HolylandHit.new()
+	hit.attacker = _player if by_weapon else null
+	hit.target = creature.enemy
+	hit.damage = damage
+	hit.killed = killed
+	hit.by_weapon = by_weapon
+	if by_weapon:
+		hit.item = _player.weapon()
+	_tell([creature], "on_hurt", [hit])
+	if killed:
+		_tell([creature], "on_death", [])
 
 
 func _player_hit(damage: int) -> void:
@@ -233,7 +284,7 @@ func _name_of(number: int) -> String:
 # Each behaviour's `method`, one at a time; one turned off is skipped
 func _tell(behaviours: Array, method: String, args: Array) -> void:
 	for behaviour: HolylandBehavior in behaviours:
-		if _errors.get(behaviour, 0) >= ERRORS_OFF:
+		if _errors.get(_errors_of(behaviour), 0) >= ERRORS_OFF:
 			continue
 		_running = behaviour
 		behaviour.callv(method, args)
@@ -256,17 +307,26 @@ func _failed(where: String, running: HolylandBehavior) -> void:
 	if behaviour == null:
 		host.call("log", where)
 		return
-	var count: int = _errors.get(behaviour, 0) + 1
-	_errors[behaviour] = count
+	var count: int = _errors.get(_errors_of(behaviour), 0) + 1
+	_errors[_errors_of(behaviour)] = count
 	host.call("log", "%s: %s" % [behaviour.mod_id, where])
 	if count == ERRORS_OFF:
-		var what := (behaviour as HolylandItemBehavior).item if behaviour is HolylandItemBehavior else "its main script"
+		var what := (behaviour as HolylandItemBehavior).item if behaviour is HolylandItemBehavior \
+				else (behaviour as HolylandCreatureBehavior).creature if behaviour is HolylandCreatureBehavior \
+				else "its main script"
 		host.call("log", "%s: %s is turned off after %d errors, until the game starts again" % [behaviour.mod_id, what, count])
 		host.call("turned_off", behaviour.mod_id)
 
 
+# What errors are counted for: a behaviour, or for a kind of creature's, its script (one for all of the kind)
+func _errors_of(behaviour: HolylandBehavior) -> Object:
+	return behaviour.get_script() if behaviour is HolylandCreatureBehavior else behaviour
+
+
 func _last_failed_behaviour(where: String) -> HolylandBehavior:
-	for behaviour in _behaviours:
+	var all: Array = _behaviours.duplicate()
+	all.append_array(_creatures.values())
+	for behaviour: HolylandBehavior in all:
 		if where.begins_with(behaviour.get_script().resource_path + ":"):
 			return behaviour
 	return null

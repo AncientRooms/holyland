@@ -1,4 +1,5 @@
-// Mods' items (port/content): numbers, the tables made longer, changes, shops, and what is wrong told and left out.
+// Mods' items and creatures (port/content): numbers, the tables made longer, changes, shops, and what is wrong told and
+// left out.
 #include <cstdio>
 #include <algorithm>
 #include <cstring>
@@ -25,7 +26,7 @@ struct Game {
 
     Game() {
         for (int t = 0; t < 4; t++) {
-            const TableInfo &info = table_info(static_cast<ItemTable>(t));
+            const TableInfo &info = table_info(static_cast<ParamTable>(t));
             tables[t].resize(static_cast<std::size_t>(info.disc_rows) * info.record_size);
             for (std::size_t i = 0; i < tables[t].size(); i++) {
                 tables[t][i] = static_cast<std::uint8_t>(i / info.record_size * 7 + i % info.record_size + t);
@@ -38,7 +39,7 @@ struct Game {
         };
         tools.problem = [this](const std::string &line) { problems.push_back(line); };
     }
-    const std::uint8_t *row(ItemTable table, int item) const {
+    const std::uint8_t *row(ParamTable table, int item) const {
         const TableInfo &info = table_info(table);
         return tables[static_cast<std::size_t>(table)].data() + static_cast<std::size_t>(item - info.first_item) * info.record_size;
     }
@@ -74,17 +75,17 @@ static void items_are_made() {
     check(content.like(383) == 183 && content.like(23) == 23 && content.like(384) == -1 && content.like(-1) == -1, "what each is like");
     check(content.text(380) == 7999 && content.text(381) == 0 && game.texts[0] == "Cold.", "the text is the game's message");
 
-    const std::uint8_t *sword = game.row(ItemTable::weapon, 383), *like = before.row(ItemTable::weapon, 183);
+    const std::uint8_t *sword = game.row(ParamTable::weapon, 383), *like = before.row(ParamTable::weapon, 183);
     check(get16(sword) == 40 && get16(sword + 4) == -5 && get16(sword + 16) == 1, "its attack");
     float reach = 0;
     std::memcpy(&reach, sword + 0x74, 4);
     check(reach == 320.5f, "its reach");
     check(std::memcmp(sword + 0x12, like + 0x12, 0x74 - 0x12) == 0, "the rest of the weapon as the one it is like");
-    check(game.row(ItemTable::name, 383)[0x33] == 12, "1.2 kg in tenths");
-    check(std::memcmp(game.row(ItemTable::name, 383), "Thirst\xFF", 7) == 0, "its name");
-    check((game.row(ItemTable::name, 383)[0x32] & 0x0C) == 0x04, "it is there to be had");
-    check(get16(game.row(ItemTable::worn, 381) + 16) == 9, "the helmet's defence");
-    const std::uint8_t *herb = game.row(ItemTable::carried, 382);
+    check(game.row(ParamTable::name, 383)[0x33] == 12, "1.2 kg in tenths");
+    check(std::memcmp(game.row(ParamTable::name, 383), "Thirst\xFF", 7) == 0, "its name");
+    check((game.row(ParamTable::name, 383)[0x32] & 0x0C) == 0x04, "it is there to be had");
+    check(get16(game.row(ParamTable::worn, 381) + 16) == 9, "the helmet's defence");
+    const std::uint8_t *herb = game.row(ParamTable::carried, 382);
     check(get16(herb + 4) == 300 && (herb[0x0E] & 2) != 0 && herb[1] >> 4 == 2 && get16(herb + 2) == 380, "the herb's fields, and another mod's item");
     for (int t = 0; t < 4; t++) {
         check(std::memcmp(game.tables[t].data(), before.tables[t].data(), before.tables[t].size()) == 0, "the game's own rows are as they were");
@@ -105,9 +106,9 @@ static void changes_and_shops() {
     content.build(game.tables, game.tools);
     check(overlaps == std::vector<std::string>{"one two item 6's hp_heal"}, "the one field both change is told of");
     check(game.problems.empty(), "nothing is wrong with them");
-    const std::uint8_t *herb = game.row(ItemTable::carried, 6);
+    const std::uint8_t *herb = game.row(ParamTable::carried, 6);
     check(get16(herb + 4) == 90 && get16(herb + 6) == 5, "two mods' changes to one item, field by field");
-    check(get16(game.row(ItemTable::carried, 380) + 4) == 90, "an item like it is like it as changed");
+    check(get16(game.row(ParamTable::carried, 380) + 4) == 90, "an item like it is like it as changed");
     const auto &lines = content.shop_lines();
     check(lines.size() == 3, "three lines");
     check(lines.size() == 3 && lines[0].shop == 0 && lines[0].item == 380 && lines[0].stock == 3 && lines[0].price == 40 && lines[0].pays == 4, "a mod's own item in a shop");
@@ -126,7 +127,7 @@ static void models() {
     content.add("m", R"({"format": 1, "items": {"sword": {"like": 183, "model": "sword.glb"}, "lamp": {"like": 6, "model": "bad.glb"},
         "odd": {"like": 6, "model": 3}}, "changes": {"6": {"model": "herb.glb"}}})", game.tools);
     content.build(game.tables, game.tools);
-    const auto file_number = [&game](int item) { return get16(game.row(ItemTable::name, item) + 0x30); };
+    const auto file_number = [&game](int item) { return get16(game.row(ParamTable::name, item) + 0x30); };
     const auto made = [&asked](const char *path) {
         const auto found = std::find_if(asked.begin(), asked.end(), [&](const ModelOfItem &m) { return m.path == path; });
         return found != asked.end() ? *found : ModelOfItem{"", "", -1, -1, -1};
@@ -181,8 +182,70 @@ static void thousands() {
     check(game.problems.size() == 4000 - (PORT_CONTENT_ITEM_ROOM - 380), "the rest told of");
 }
 
+static std::int32_t get32(const std::uint8_t *p) {
+    std::int32_t v;
+    std::memcpy(&v, p, 4);
+    return v;
+}
+
+// chr.prm: 256 records, then data they point into; the mods' kinds go between, the offsets follow the data
+static void creatures() {
+    constexpr std::size_t kRecord = 0x450, kRecords = 256 * kRecord;
+    Bytes chr(kRecords + 64);
+    for (std::size_t i = 0; i < chr.size(); i++) {
+        chr[i] = static_cast<std::uint8_t>(i * 13);
+    }
+    for (std::size_t r = 0; r < kRecords; r += kRecord) { // no offsets, but kind 5's sound list
+        std::memset(chr.data() + r + 0x130, 0, 0x100);
+    }
+    const std::int32_t sound = static_cast<std::int32_t>(kRecords + 8);
+    std::memcpy(chr.data() + 5 * kRecord + 0x1B0 + 4, &sound, 4);
+    const Bytes before = chr;
+
+    Game game;
+    Content content;
+    check(content.add("m", R"({"format": 1, "items": {"gem": {"like": 6}},
+        "creatures": {"lord": {"like": 5, "hit_points": 400, "drop": "gem", "drop_chance": 50, "size": 150,
+                               "resistances": [100, 0, 0, 0, 0, 0, 0, 0, -20], "behaviour": "scripts/lord.gd"},
+                      "Bad": {"like": 5}, "far": {"like": 256}, "odd": {"like": 5, "wings": 2}},
+        "creature_changes": {"5": {"experience": 77, "behaviour": "scripts/five.gd"}, "300": {"experience": 1}}})",
+                      game.tools),
+          "a mod with creatures is taken");
+    content.build(game.tables, game.tools);
+    check(content.creatures().build(chr, content, game.tools.problem), "chr.prm is made");
+    const int lord = content.creatures().number("m/lord");
+    check(lord == 256 && content.creatures().number("m/odd") == 257 && content.creatures().limit() == 258,
+          "the kinds have numbers after the disc's, by name");
+    check(chr.size() == before.size() + 2 * kRecord, "  chr.prm is two records longer");
+    check(std::equal(before.begin() + kRecords, before.end(), chr.begin() + kRecords + 2 * kRecord),
+          "  what followed the disc's records is after them");
+    const std::uint8_t *made = chr.data() + 256 * kRecord;
+    check(get16(made + 0x0A) == 400 && made[0xD2] == 150 && made[0x236] == 50 && get16(made + 0x232) == 380 &&
+              get16(made + 0xD4) == 100 && get16(made + 0xD4 + 16) == -20,
+          "  the kind has its fields, its drop by the item's name");
+    check(get16(made + 0x0E) == 77, "  and is like the kind as it was changed");
+    check(std::equal(made + 0x240, made + kRecord, chr.data() + 5 * kRecord + 0x240), "  the rest is the like's");
+    check(get32(chr.data() + 5 * kRecord + 0x1B4) == sound + static_cast<std::int32_t>(2 * kRecord) &&
+              get32(made + 0x1B4) == sound + static_cast<std::int32_t>(2 * kRecord),
+          "  offsets into the moved data are moved, the copy's too");
+    check(std::string(content.creatures().behaviour(lord)) == "m/scripts/lord.gd" &&
+              std::string(content.creatures().behaviour(5)) == "m/scripts/five.gd" &&
+              content.creatures().behaviour(6) == nullptr && std::string(content.creatures().name(lord)) == "m/lord",
+          "  behaviours and names");
+    check(game.told("m/Bad") && game.told("m/far") && game.told("wings") && game.told("\"300\""),
+          "a bad name, a like not the game's, a field there is not and a kind there is not are told");
+
+    Bytes short_file(100);
+    check(!content.creatures().build(short_file, content, game.tools.problem) && short_file.size() == 100,
+          "a chr.prm not the disc's is left as it is");
+    Bytes full(Creatures::kRoom - kRecord);
+    check(!content.creatures().build(full, content, game.tools.problem) && game.told("room"),
+          "kinds past the game's room are told");
+}
+
 int main() {
     items_are_made();
+    creatures();
     changes_and_shops();
     models();
     what_is_wrong();

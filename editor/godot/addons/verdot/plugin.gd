@@ -33,7 +33,7 @@ func _scene_changed(root: Node) -> void:
 
 
 func _resource_saved(resource: Resource) -> void:
-	if resource is HolylandItem:
+	if resource is HolylandItem or resource is HolylandCreature:
 		_dock.item_saved()
 
 
