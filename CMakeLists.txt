@@ -302,7 +302,7 @@ if(NOT MSVC)
     target_compile_options(kf4_mod_link PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wshadow>)
 endif()
 # a map of the game taken apart and put together, mods' changes to maps and the map editor's export
-# (docs/port/MAP_EDITOR.md): C++20
+# (editor/godot): C++20
 add_library(kf4_map_file STATIC port/map_file/map_file.cpp port/map_file/map_changes.cpp
             port/map_file/map_textures.cpp port/map_file/map_models.cpp port/map_file/map_export.cpp)
 target_include_directories(kf4_map_file PUBLIC port/map_file

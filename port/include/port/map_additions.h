@@ -1,4 +1,4 @@
-/* Map objects added by mods (docs/port/MAP_EDITOR.md) and the game's saves. The game keeps four bits for each object of
+/* Map objects added by mods (port/map_file/map_changes.h) and the game's saves. The game keeps four bits for each object of
    a map it has been in (map_entry_flags), by the object's number. For an object added since, they were never written:
    read as they are, it would be switched off for good. So the port keeps, in the last of the map's entries (no map has
    that many objects), how many added objects the map had when its bits were last written.

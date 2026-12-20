@@ -1,4 +1,4 @@
-/* The map editor's files from the disc played (kf4 --map-export, docs/port/MAP_EDITOR.md): port/map_file/map_export.hpp
+/* The map editor's files from the disc played (kf4 --map-export): port/map_file/map_export.hpp
    with what the disc's tables say of the map. */
 #ifndef PORT_MAP_EXPORT_H
 #define PORT_MAP_EXPORT_H

@@ -12,7 +12,7 @@
                             Text is UTF-8 in the US font: printable ASCII, "\n" for a new line, and
                             {num3} (a number argument, 3 digits) as in the game's own messages.
 
-     <mod>/maps/NNN.json    changes to a map (port/map_file/map_changes.h, docs/port/MAP_EDITOR.md)
+     <mod>/maps/NNN.json    changes to a map (port/map_file/map_changes.h)
 
    The new files are kept in memory and the disc reads them in place of the disc's (port_disc_replace_member).
    A mod folder whose name starts with "." or "_" is skipped (a quick way to turn one off). */

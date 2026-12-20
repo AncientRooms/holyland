@@ -9,6 +9,7 @@ extends Node3D
 const Space := preload("map_space.gd")
 const MapData := preload("map_data.gd")
 const ADDED := -1
+const SKY := 0x80000000 # a room's flag: the dome the sky is drawn on
 
 @export_storage var list := ""
 @export_storage var index := ADDED   ## its number in the map's list; ADDED: not on the disc
@@ -86,6 +87,8 @@ func refresh() -> void:
 		return
 	set_meta("_edit_group_", true) # (a click on what is drawn picks this node)
 	var disc := disc_values()
+	if list == "rooms" and int(disc.flags) & SKY != 0:
+		return # (it would be a white dome over the map)
 	if data.model(disc.get("model_node", "")) != null:
 		_visual = _mesh_node(data.model(disc.model_node))
 	elif list != "rooms" and list != "lights":

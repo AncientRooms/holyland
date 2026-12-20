@@ -5,7 +5,7 @@ extends Node3D
 
 const MapData := preload("map_data.gd")
 const Record := preload("holyland_record.gd")
-const FOLDERS := {"map": "Map", "rooms": "Rooms", "objects": "Objects", "enemies": "Enemies", "items": "Items",
+const FOLDERS := {"map": "Map", "objects": "Objects", "enemies": "Enemies", "items": "Items", "rooms": "Rooms",
 		"lights": "Lights"}
 
 @export_storage var number := -1

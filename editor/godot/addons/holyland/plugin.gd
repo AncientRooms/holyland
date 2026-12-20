@@ -1,4 +1,4 @@
-## The Holyland map editor: docs/port/MAP_EDITOR.md
+## The Holyland map editor: the dock, and the mod's changes written when a map's scene is saved
 @tool
 extends EditorPlugin
 

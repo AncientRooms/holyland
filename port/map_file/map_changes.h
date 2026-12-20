@@ -1,4 +1,4 @@
-/* A mod's changes to a map (<mod>/maps/NNN.json, docs/port/MAP_EDITOR.md): only what differs from the disc's map, so
+/* A mod's changes to a map (<mod>/maps/NNN.json): only what differs from the disc's map, so
    a mod holds none of the game's data.
 
      {

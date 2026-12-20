@@ -1,4 +1,4 @@
-## The mod's side of a map: <mod>/maps/NNN.json, only what differs from the disc's (docs/port/MAP_EDITOR.md,
+## The mod's side of a map: <mod>/maps/NNN.json, only what differs from the disc's (its format:
 ## port/map_file/map_changes.h). Made from a scene, and a scene made from it.
 @tool
 extends RefCounted

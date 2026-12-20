@@ -194,7 +194,7 @@
                          --headless or --input has none unless --mods names a folder (or KF4_READ_SETTINGS=1)
        --map-export MAP:DIR
                          write the map editor's files of a map (99:DIR) or of which maps there are (list:DIR)
-                         into the folder, and exit (docs/port/MAP_EDITOR.md): the game's data, not to be shared
+                         into the folder, and exit: the game's data, not to be shared
        --record-input F  write what the pad and keyboard send as a pad script, to replay with --input
                          with the turns mouse look, the run key and twin-stick give the game (the
                          sound follows the game's clock); replay from the same start: --clock,

@@ -1,6 +1,6 @@
 // A map of the game (KF4.DAT's NNN.map) taken apart and put together again: its lists of rooms, objects, enemies and
 // items, its lights and its header's settings. For the map editor's export (map_export.hpp) and the mods' map changes
-// (map_changes.hpp): docs/port/MAP_EDITOR.md.
+// (map_changes.h).
 //
 // Every list is fixed-size records, kept as the file has them; what a record's bytes mean is the list's table of
 // fields (decomp: map/map.h, model/model.h, entity/entity.h), so a newly understood field is one more row there.
