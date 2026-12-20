@@ -63,6 +63,7 @@ public:
         cJSON *used = cJSON_AddArrayToObject(root_.get(), "extensionsUsed");
         add_to(used, cJSON_CreateString("KHR_materials_unlit"));
         cJSON *scene = add_to(cJSON_AddArrayToObject(root_.get(), "scenes"), cJSON_CreateObject());
+        add_number(root_.get(), "scene", 0);
         scene_nodes_ = cJSON_AddArrayToObject(scene, "nodes");
         for (auto &[array, name] : {std::pair{&nodes_, "nodes"}, std::pair{&meshes_, "meshes"},
                                     std::pair{&materials_, "materials"}, std::pair{&textures_, "textures"},

@@ -1,0 +1,9 @@
+.godot/
+# the game's data, from your own disc: never to be shared
+.holyland/
+maps/
+# your mod
+mods/*
+!mods/.gdignore
+*.hlmod
+*.uid

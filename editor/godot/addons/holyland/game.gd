@@ -1,0 +1,144 @@
+## Holyland itself (kf4): where it and the disc are, taking maps from the disc, and starting it on a map.
+@tool
+extends RefCounted
+
+const MapData := preload("map_data.gd")
+const PROGRAM := "holyland/program"
+const DISC := "holyland/disc"
+
+## A line of the running game's log about mods (from another thread: connect deferred)
+signal told(line: String)
+signal stopped
+
+var _thread: Thread
+var _process := 0
+
+
+## The paths are the person's, not the project's: in the editor's settings
+static func path(setting: String) -> String:
+	var settings := EditorInterface.get_editor_settings()
+	if settings.has_setting(setting) and settings.get_setting(setting) != "":
+		return settings.get_setting(setting)
+	return _installed_program() if setting == PROGRAM else _launcher_disc()
+
+
+static func choose_path(setting: String, to: String) -> void:
+	EditorInterface.get_editor_settings().set_setting(setting, to)
+
+
+## What is missing before anything can run, "" when nothing is
+static func missing() -> String:
+	if not FileAccess.file_exists(path(PROGRAM)):
+		return "Choose the Holyland program (kf4)."
+	if path(DISC) == "" or not (FileAccess.file_exists(path(DISC)) or DirAccess.dir_exists_absolute(path(DISC))):
+		return "Choose your King's Field IV disc image."
+	return ""
+
+
+## [{map, title}], every map there is; [] with the problem in `problems`
+static func maps(problems: PackedStringArray) -> Array:
+	if not FileAccess.file_exists(MapData.CACHE + "/maps.json") and not _export("list", MapData.CACHE, problems):
+		return []
+	var read: Variant = JSON.parse_string(FileAccess.get_file_as_string(MapData.CACHE + "/maps.json"))
+	return read if read is Array else []
+
+
+## Takes a map from the disc, unless it was before
+static func export_map(map: int, problems: PackedStringArray) -> bool:
+	return MapData.is_exported(map) or _export(str(map), MapData.folder_of(map), problems)
+
+
+## Forgets what was taken from the disc (another disc or program was chosen)
+static func forget_exports() -> void:
+	for name in DirAccess.get_directories_at(MapData.CACHE):
+		for file in ["map.json", "map.glb"]:
+			DirAccess.remove_absolute("%s/%s/%s" % [MapData.CACHE, name, file])
+	DirAccess.remove_absolute(MapData.CACHE + "/maps.json")
+
+
+## Starts the game in a map at a place (the game's space), with the mods in a folder
+func play(map: int, position: Array, heading: float, mods: String) -> bool:
+	if is_running():
+		return false
+	if _thread != null:
+		_thread.wait_to_finish()
+	var place := "%d@%s,%s,%s,%s" % [map, position[0], position[1], position[2], heading]
+	var pipes := OS.execute_with_pipe(path(PROGRAM), ["--disc", path(DISC), "--mods",
+			ProjectSettings.globalize_path(mods), "--teleport", place, "--invincible", "--saves", "none"])
+	if pipes.is_empty():
+		return false
+	_process = pipes.pid
+	_thread = Thread.new()
+	_thread.start(_listen.bind(pipes.stderr, pipes.stdio))
+	return true
+
+
+func is_running() -> bool:
+	return _process != 0 and OS.is_process_running(_process)
+
+
+## (the editor closes) the game was this one's: it stops too
+func stop() -> void:
+	if is_running():
+		OS.kill(_process)
+	if _thread != null:
+		_thread.wait_to_finish()
+		_thread = null
+
+
+# (its own thread) reads the game's log until it ends: a full pipe would hold the game up
+func _listen(log_pipe: FileAccess, _stdio: FileAccess) -> void:
+	while log_pipe.is_open() and log_pipe.get_error() == OK:
+		var line := log_pipe.get_line()
+		if line.begins_with("[mods]") or line.contains("cannot") or line.contains("error"):
+			told.emit(line)
+	stopped.emit()
+
+
+static func _export(what: String, to: String, problems: PackedStringArray) -> bool:
+	var need := missing()
+	if need != "":
+		problems.append(need)
+		return false
+	DirAccess.make_dir_recursive_absolute(to)
+	_write_note()
+	var output := []
+	if OS.execute(path(PROGRAM), ["--disc", path(DISC), "--map-export", "%s:%s" % [what,
+			ProjectSettings.globalize_path(to)]], output, true) == 0:
+		return true
+	var lines := "\n".join(output).strip_edges().split("\n")
+	problems.append("Holyland could not read the map: %s" % lines[-1])
+	return false
+
+
+static func _write_note() -> void:
+	var file := FileAccess.open(MapData.CACHE + "/DO NOT SHARE.txt", FileAccess.WRITE)
+	if file != null:
+		file.store_string("These files are King's Field IV's own data, made from your disc for the map editor.\n"
+				+ "Do not share them. Share the mod the editor makes: it holds only your changes.\n"
+				+ "The editor makes them again when they are missing.\n")
+
+
+# ---- What the launcher set up, so most people need to choose nothing -------------------------------------------------
+
+static func _data_folder() -> String:
+	var given := OS.get_environment("KF4_DATA_DIR")
+	return given if given != "" else OS.get_data_dir().path_join("Holyland" if OS.get_name() == "macOS" else "holyland")
+
+
+static func _installed_program() -> String:
+	var builds := _data_folder().path_join("builds")
+	var program := "kf4.exe" if OS.get_name() == "Windows" else "kf4"
+	var newest := ""
+	for build in DirAccess.get_directories_at(builds) if DirAccess.dir_exists_absolute(builds) else PackedStringArray():
+		var found := builds.path_join(build).path_join(program)
+		if FileAccess.file_exists(found) and (newest == ""
+				or FileAccess.get_modified_time(found) > FileAccess.get_modified_time(newest)):
+			newest = found
+	return newest
+
+
+static func _launcher_disc() -> String:
+	var file := _data_folder().path_join("launcher.json")
+	var read: Variant = JSON.parse_string(FileAccess.get_file_as_string(file)) if FileAccess.file_exists(file) else null
+	return str(read.get("disc", "")) if read is Dictionary else ""
