@@ -88,6 +88,7 @@ constexpr Field kObjectFields[] = {
     {"use_script", u16, 0x40},
     {"break_script", u16, 0x42},
     {"item_use_script", u16, 0x58},
+    {"shown_from", u8, 0x5A, 1, false}, // the rooms it is drawn from (a flag block's bit), 0: those its own is
     {"params", s16, 0x44, 8}, // what they are depends on the kind
 };
 constexpr Field kEnemyFields[] = {

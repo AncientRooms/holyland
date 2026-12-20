@@ -70,6 +70,19 @@ bool refused(const std::string &text) {
     return !applied.map && !applied.changes[0].applied;
 }
 
+// The rooms an object is drawn from are its old place's: one moved or added is drawn with the room it is in
+void shown() {
+    const double before = port::map::field_get(MapFile::read(made_up::map(), nullptr)->record(ListId::objects, 2),
+                                               *port::map::field_named(ListId::objects, "shown_from"));
+    const Applied moved = apply({changes(R"("changed": {"objects": {"2": {"position": [1, 2, 3]}}},
+                                           "added": {"objects": [{"copy_of": 2, "position": [4, 5, 6]}]})")});
+    check("moved and added: drawn with their own room", before != 0 && moved.map &&
+                                                            get(moved, ListId::objects, 2, "shown_from") == 0 &&
+                                                            get(moved, ListId::objects, 4, "shown_from") == 0);
+    const Applied turned = apply({changes(R"("changed": {"objects": {"2": {"rotation": [0, 1, 0]}}})")});
+    check("only turned: from the same rooms", turned.map && get(turned, ListId::objects, 2, "shown_from") == before);
+}
+
 void changing() {
     check("no changes: the same file", apply({changes("")}).file == made_up::map());
     const Applied moved = apply({changes(R"("changed": {"objects": {"2": {"position": [1.5, -2, 3], "use_script": 12}},
@@ -153,6 +166,7 @@ void wrong() {
 
 int main() {
     changing();
+    shown();
     removing();
     adding();
     several();

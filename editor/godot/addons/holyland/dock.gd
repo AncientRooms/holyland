@@ -142,7 +142,7 @@ func _maps_tab() -> Control:
 	_map_part.add_child(add)
 	_map_part.add_child(_counts)
 	_play = _button("Play Here", _play_here)
-	_play.tooltip_text = "Saves the map and starts Holyland where the view is"
+	_play.tooltip_text = "Saves the map and starts Holyland where the view is, again if it is running"
 	_map_part.add_child(_play)
 	return tab
 
@@ -259,9 +259,6 @@ func _play_here() -> void:
 	var map := current_map()
 	if map == null:
 		return
-	if game.is_running():
-		say("Holyland is running already: close it first.")
-		return
 	EditorInterface.save_scene()
 	var camera := EditorInterface.get_editor_viewport_3d().get_camera_3d().global_transform
 	var missing := Game.missing()
@@ -269,15 +266,14 @@ func _play_here() -> void:
 		say(missing)
 	elif game.play(map.number, Space.position_to_game(camera.origin),
 			Space.heading_to_game(camera.basis.get_euler().y), ModFiles.MODS):
-		_play.disabled = true
 		say("Starting Holyland in map %03d." % map.number)
 	else:
 		say("%s did not start." % Game.path(Game.PROGRAM))
 
 
 func _game_stopped() -> void:
-	_play.disabled = false
-	say("Holyland was closed.")
+	if not game.is_running(): # (not the one before, closed for a new start)
+		say("Holyland was closed.")
 
 
 # ---- The mod ---------------------------------------------------------------------------------------------------------

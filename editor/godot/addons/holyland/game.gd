@@ -56,12 +56,9 @@ static func forget_exports() -> void:
 	DirAccess.remove_absolute(MapData.CACHE + "/maps.json")
 
 
-## Starts the game in a map at a place (the game's space), with the mods in a folder
+## Starts the game in a map at a place (the game's space), with the mods in a folder; the one it started before is closed
 func play(map: int, position: Array, heading: float, mods: String) -> bool:
-	if is_running():
-		return false
-	if _thread != null:
-		_thread.wait_to_finish()
+	stop()
 	var place := "%d@%s,%s,%s,%s" % [map, position[0], position[1], position[2], heading]
 	# settings like the person's own, but quick saves, explored maps and the rest kept apart from theirs
 	var before := OS.get_environment("KF4_DATA_DIR")
@@ -84,10 +81,11 @@ func is_running() -> bool:
 	return _process != 0 and OS.is_process_running(_process)
 
 
-## (the editor closes) the game was this one's: it stops too
+## Closes the game, if this started one that still runs
 func stop() -> void:
 	if is_running():
 		OS.kill(_process)
+	_process = 0
 	if _thread != null:
 		_thread.wait_to_finish()
 		_thread = null

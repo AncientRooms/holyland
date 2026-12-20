@@ -52,6 +52,11 @@ func _play(dock: Dock) -> void:
 	_check("  with the changes", "\n".join(lines).contains("changed by my-mod"))
 	await get_tree().create_timer(2.0).timeout
 	_check("  and goes on running", dock.game.is_running())
+	var first := dock.game._process
+	dock.game.play(dock.current_map().number, start.start_position, start.start_heading, ModFiles.MODS)
+	await get_tree().create_timer(2.0).timeout
+	_check("  started again, the first is closed", dock.game.is_running() and dock.game._process != first
+			and not OS.is_process_running(first))
 	dock.game.stop()
 
 

@@ -86,6 +86,9 @@ Problem set_fields(MapFile &map, ListId list, std::size_t index, const cJSON *fi
         if (const Problem problem = set_field(map.record(list, index), *field, value); !problem.empty()) {
             return name_of(list, index) + ", " + std::string(name) + ": " + problem;
         }
+        if (name == "position") {
+            set_if_there(map, list, index, "shown_from", 0); // (the rooms that saw it where it was)
+        }
     }
     return "";
 }
