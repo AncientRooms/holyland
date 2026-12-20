@@ -268,7 +268,7 @@ std::optional<Posed> first_pose(const MapFile &map, std::size_t motion_file, std
     const auto data = map.bytes_at(motion, 0x10);
     const std::size_t parts = data ? (*data)[0x0E] : 0;
     const auto levels = map.bytes_at(motion + 0x10, parts * 0x10);
-    if (!levels || parts != part_count) {
+    if (!data || !levels || parts != part_count) {
         return std::nullopt;
     }
     const std::size_t vectors = motion + get32(*data, 4);

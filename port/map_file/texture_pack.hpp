@@ -29,7 +29,7 @@ struct TexturePack {
 };
 
 // The most pixels all the pictures may have together, and the most pictures
-inline constexpr std::size_t kTexturePixels = 0xE00 * 256, kTexturePictures = 80;
+inline constexpr std::size_t kTexturePixels = std::size_t{0xE00} * 256, kTexturePictures = 80;
 
 // Sides that are not powers of two from 16 to 512 are scaled to the next one; the largest are halved until all fit.
 // nullopt with *error: more than kTexturePictures.

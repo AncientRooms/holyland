@@ -101,6 +101,9 @@ int make_fit(std::vector<Sized> &sizes, TextureUse use, std::uint32_t room) {
                 largest = &size;
             }
         }
+        if (largest == nullptr) {
+            break;
+        }
         (largest->width >= largest->height ? largest->width : largest->height) /= 2;
         halvings++;
     }
@@ -247,7 +250,7 @@ std::uint64_t tex0_word(std::uint32_t at, const Sized &size, bool clear, std::ui
 // size before it; the packet starts with the quadword the DIRECT ends.
 Blob upload_packet(const std::vector<std::uint8_t> &vram, const PacketPlace &place) {
     constexpr std::uint32_t kDirect = 0x51000000, kUpload = 0; // (DIRECTHL)
-    constexpr std::size_t kHead = 7 * 16, kRow = 16;
+    constexpr std::size_t kHead = 0x70, kRow = 16;
     const std::uint32_t pixels = (place.end - place.at) * 64, height = pixels / place.width;
     const std::uint32_t image = pixels * 4 / 16;
     Blob out(kHead + std::size_t{image} * 16);

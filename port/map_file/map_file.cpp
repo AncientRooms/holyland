@@ -381,10 +381,12 @@ std::size_t MapFile::work_bytes() const {
         total += work_of(room_models, model);
         if ((get32(room, 0x3C) & 0x100) && model < room_models.size()) { // water: a wave for each vertex
             std::size_t at = part_offset(Part::room_models);
-            for (std::size_t k = 0; k < model; k++) {
-                at += get32(*bytes_at(at, 4), 0);
+            auto size = bytes_at(at, 4); // (each model begins with its size)
+            for (std::size_t k = 0; k < model && size; k++) {
+                at += get32(*size, 0);
+                size = bytes_at(at, 4);
             }
-            total += get32(*bytes_at(at, 4), 0) / kVertex * kWave + 16;
+            total += (size ? get32(*size, 0) : 0) / kVertex * kWave + 16;
         }
     }
     const std::vector<std::size_t> plain = model_work(Part::plain_models), jointed = model_work(Part::jointed_models);

@@ -149,7 +149,7 @@ std::vector<Link> read_links(const cJSON *root, int self) {
 
 constexpr std::size_t kLinkSize = 16, kRoomSize = 0x80, kFlagBlockSize = 0x40;
 // in a flag block: the other map's number and one of its bits, 16 pairs (decomp: MapFlagBlock)
-constexpr std::size_t kPairs = 16, kPairMapsAt = 0x20, kPairBitsAt = 0x30, kBlockBits = 0x20 * 8;
+constexpr std::size_t kPairs = 16, kPairMapsAt = 0x20, kPairBitsAt = 0x30, kBlockBits = 0x100;
 constexpr std::size_t kRoomBitAt = 0x38, kRoomWaitsAt = 0x39, kRoomLinkAt = 0x3A, kRoomFlagsAt = 0x3C;
 
 // The game holds where this map begins in the other one: the other way round
@@ -421,7 +421,7 @@ private:
     }
 
     void pack_pictures() {
-        const Picture white{16, 16, std::vector<std::uint8_t>(16 * 16 * 4, 255)};
+        const Picture white{16, 16, std::vector<std::uint8_t>(std::size_t{16} * 16 * 4, 255)};
         for (const Room &room : rooms_) {
             for (const Surface &surface : room.model->surfaces) {
                 tex0_.emplace(PictureKey{surface.picture, read_material(part("materials"), surface).draw, use_of(room)}, 0);
