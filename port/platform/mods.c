@@ -886,6 +886,34 @@ const char *port_mods_map_title(int map) {
     return map >= 0 && map < CUSTOM_MAP_NUMBERS && own_maps[map].title[0] != 0 ? own_maps[map].title : NULL;
 }
 
+static int start_map = -1;
+
+/* the last mod's that is on and names a map there is */
+static void choose_start_map(void) {
+    int i;
+
+    for (i = port_mods_count() - 1; i >= 0 && start_map < 0; i--) {
+        const PortMod *mod = port_mods_get(i);
+        uint32_t lsn, size;
+        char member[16];
+
+        if (!mod->applied || mod->start_map < 0) {
+            continue;
+        }
+        snprintf(member, sizeof(member), "%03d.map", mod->start_map);
+        if (mod->start_map >= CUSTOM_MAP_NUMBERS || !port_disc_find_member(member, &lsn, &size)) {
+            fprintf(stderr, "[mods] %s: a new game cannot start on map %d: there is none\n", mod->id, mod->start_map);
+            continue;
+        }
+        start_map = mod->start_map;
+        fprintf(stderr, "[mods] a new game starts on map %03d (%s)\n", start_map, mod->id);
+    }
+}
+
+int port_mods_start_map(void) {
+    return start_map;
+}
+
 static char *mod_folders[64]; /* the mods applied, in order (port_mods_find) */
 static int mod_folder_count;
 
@@ -1076,6 +1104,7 @@ static void read_manifest(PortMod *mod) {
     const cJSON *item, *plugin;
 
     snprintf(mod->name, sizeof(mod->name), "%s", mod->id);
+    mod->start_map = -1;
     snprintf(path, sizeof(path), "%s/mod.json", mod->folder);
     text = read_whole(path, &size, JSON_MAX_BYTES);
     if (text == NULL) {
@@ -1092,6 +1121,7 @@ static void read_manifest(PortMod *mod) {
     copy_string(mod->author, sizeof(mod->author), root, "author");
     copy_string(mod->description, sizeof(mod->description), root, "description");
     mod->api = json_int(root, "api", 0);
+    mod->start_map = json_int(cJSON_GetObjectItemCaseSensitive(root, "start"), "map", -1);
     plugin = cJSON_GetObjectItemCaseSensitive(root, "plugin");
     if (cJSON_IsObject(plugin) && plugin->child != NULL) {
         const char *mine = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(plugin, PLUGIN_SYSTEM));
@@ -1302,6 +1332,7 @@ void port_mods_open(const char *folder) {
     apply_all_map_changes();
     link_own_maps_back();
     forget_own_maps();
+    choose_start_map();
     if (text_found && port_disc_info()->language != DISC_LANGUAGE_ENGLISH) {
         /* (text.json's letters are written in the English font's codes: another language's font has others there) */
         fprintf(stderr, "[mods] text.json left out: the disc plays %s, and mods' text is English\n",

@@ -336,7 +336,8 @@ private:
                 room.light = static_cast<std::uint8_t>(whole(entry, "light", 0, 31, 0));
                 room.id = static_cast<std::uint8_t>(whole(entry, "id", 1, 255, 0));
                 room.link = static_cast<std::uint8_t>(whole(entry, "link", 0, static_cast<int>(links_.size()) - 1, kNoLink));
-                room.waits = cJSON_IsTrue(get(entry, "waits"));
+                const cJSON *waits = get(entry, "waits");
+                room.waits = waits != nullptr ? cJSON_IsTrue(waits) : room.link != kNoLink;
             } catch (const Wrong &wrong) {
                 throw Wrong("room \"" + room.name + "\": " + wrong.what());
             }

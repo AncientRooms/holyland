@@ -25,7 +25,9 @@
      kind     "room"; "sky": drawn round the player wherever they are; "late": drawn after everything (glass, water)
      fog, light   which of "fogs" and "lights" it is drawn with
      link     which of "links" begins in it: that map is loaded once the player is in this room
-     waits    true: the game waits here until the linked map is there. For the last room before it.
+     waits    the game waits here until the linked map is there, or the player could walk off this one's end. true for a
+              room with a link unless it is set; with a room before it that has the link and "waits": false, the wait is
+              seldom seen
      id       1 to 255: what the script knows it by (move_prop_to...)
    "materials", by the materials' names:
      draw       "solid", "cutout" (what is clear is left out), "mixed" (see-through), "added" (light). Without it,

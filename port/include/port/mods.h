@@ -69,6 +69,7 @@ typedef struct {
     int has_plugin;           /* it names a plugin for some system */
     int on;                   /* the player's choice (or the default) */
     int applied;              /* on at this start: its files and text applied, its plugin loaded if any */
+    int start_map;            /* mod.json's "start": { "map": NNN }, -1 none */
     int removed;              /* marked to be deleted at the next start (port_mods_set_removed) */
     int update_waiting;       /* a newer one installed this run takes its place at the next start */
     int setting_count;
@@ -101,6 +102,10 @@ void port_mods_settings_write(void *mod_list);
 /* Applies the mods in folder (NULL: <data folder>/mods; "none": none) that are on: their files and text. After
    port_disc_open. (Scans first if port_mods_scan was not called.) */
 void port_mods_open(const char *folder);
+
+/* The map a new game starts on, at that map's own start place, when a mod says so ("start" in its mod.json; the last
+   mod's is used), -1: the game's own */
+int port_mods_start_map(void);
 
 /* The title a mod gave a map it made or replaced whole (maps/NNN/map.json), NULL: none */
 const char *port_mods_map_title(int map);
