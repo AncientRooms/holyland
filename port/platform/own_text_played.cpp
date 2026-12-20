@@ -36,6 +36,10 @@ extern "C" int port_own_glyphs(const char *english, unsigned short *out, int roo
     return own_glyphs_in(english, port_own_language(), font_played(), out, room);
 }
 
+extern "C" size_t port_game_text(const unsigned short *codes, int count, char *out, size_t size) {
+    return game_text_in(codes, count, font_played(), out, size);
+}
+
 std::string port_own_format(const char *english_format, ...) {
     va_list args;
     va_start(args, english_format);

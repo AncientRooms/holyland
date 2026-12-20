@@ -63,7 +63,7 @@ void port_stats_overlay_draw(int x, int y, int width, int height);
 void port_stats_overlay_fonts(void);             /* adds its font to the overlay's, once at start */
 
 /* ---- The game's side (game/stats.c) ---------------------------------------------------------- */
-#define PORT_STATS_NAME 48
+#define PORT_STATS_NAME 80     /* UTF-8: a spell's 26 codes of the game's text, 3 bytes each, and the end */
 #define PORT_STATS_SLOTS 9     /* the weapon, then the eight worn slots (shield ... amulet) */
 #define PORT_STATS_SPELLS 30   /* six schools of five */
 #define PORT_STATS_EFFECTS 24

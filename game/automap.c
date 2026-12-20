@@ -145,26 +145,13 @@ static int polls_since_build;
 static uint32_t built_object_key, pending_object_key; /* object_floors_key as built, and at the last look */
 
 /* ---- Text ---------------------------------------------------------------------------------------- */
-/* The game's text codes (font.txc, item_nam.prm): 0x08xx is the character xx + 0x20, 0x8000 a line break,
-   0xFFFF the end; anything else (the Japanese glyphs, padding) is left out. */
+/* The game's text (port_game_text) with its runs of spaces made one, and none at its ends */
 static void decode(const u16 *codes, int count, char *out, size_t size) {
-    size_t n = 0;
-    int i, space = 0;
+    size_t length = port_game_text(codes, count, out, size), n = 0, i;
 
-    for (i = 0; i < count && codes[i] != 0xFFFF && n + 1 < size; i++) {
-        u16 c = codes[i];
-
-        if ((c & 0xFF00) == 0x0800) {
-            char ch = (char)((c & 0xFF) + 0x20);
-
-            if (ch == ' ' && (n == 0 || space)) {
-                continue;
-            }
-            out[n++] = ch;
-            space = ch == ' ';
-        } else if (c == 0x8000 && n > 0 && !space) {
-            out[n++] = ' ';
-            space = 1;
+    for (i = 0; i < length; i++) {
+        if (out[i] != ' ' || (n > 0 && out[n - 1] != ' ')) {
+            out[n++] = out[i];
         }
     }
     while (n > 0 && out[n - 1] == ' ') {
@@ -3128,7 +3115,7 @@ static void dump_markers(int slot) {
     fprintf(f, "map %d: %dx%d cells from %d,%d, layout %08x\n", plan.map, plan.width, plan.height, (int)plan.x0, (int)plan.z0,
             layout_hash);
     for (i = 0; i < marker_count; i++) {
-        char text[256], *c;
+        char text[sizeof(markers[i].text)], *c;
 
         snprintf(text, sizeof(text), "%s", markers[i].text);
         for (c = text; *c; c++) {
@@ -3646,7 +3633,7 @@ static void dump_browsed(const AutomapScriptWorld *w, const MapTables *t, int sl
     fprintf(f, "map %d: %dx%d cells from %d,%d, layout %08x, slot %d, visited %d\n", plan.map, plan.width, plan.height,
             (int)plan.x0, (int)plan.z0, layout_hash, slot, visited);
     for (i = 0; i < marker_count; i++) {
-        char text[256], *c;
+        char text[sizeof(markers[i].text)], *c;
 
         snprintf(text, sizeof(text), "%s", markers[i].text);
         for (c = text; *c; c++) {

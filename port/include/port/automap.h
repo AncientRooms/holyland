@@ -139,7 +139,7 @@ typedef struct {
     float depth;          /* an exit: its strip's depth along z */
     int map;              /* an exit: the map it leads to */
     float to[3];          /* an exit: its middle in that map's own frame (where the browser shows that map from) */
-    char text[256];       /* the hover label: the first line is what it is, then a line each for more */
+    char text[512];       /* the hover label: the first line is what it is, then a line each for more */
 } PortAutomapMarker;
 
 int port_automap_markers(const PortAutomapMarker **list);

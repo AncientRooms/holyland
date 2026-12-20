@@ -13,10 +13,14 @@
    that must be constant, OWN_WORD("..."), which only marks the English for
    tools/own_text.py and are translated where shown.
 
-   port_own_text and port_own_glyphs read the disc played (port_disc_info); the _in forms are the same for any
+   The other way, game_text_in reads the game's own text (item and spell names, messages) as UTF-8.
+
+   port_own_text, port_own_glyphs and port_game_text read the disc played (port_disc_info); the _in forms are the same for any
    language and font. Any thread; nothing kept but the tables, built once. */
 #ifndef PORT_OWN_TEXT_H
 #define PORT_OWN_TEXT_H
+
+#include <stddef.h>
 
 #include "port/disc_release.h"
 
@@ -38,9 +42,18 @@ const char *own_text_in(const char *english, DiscLanguage language);
    `font` has all its letters, else english (a letter it lacks: '?'). The codes written. */
 int own_glyphs_in(const char *english, DiscLanguage language, OwnTextFont font, unsigned short *out, int room);
 
+/* The most bytes one of the game font's codes takes as UTF-8 */
+#define GAME_TEXT_CODE_BYTES 3
+
+/* The game's own text as UTF-8: `codes` in `font`, up to 0xFFFF or `count` of them, into out (always ended, and never
+   in the middle of a character, when size is not 0). A line break (0x8000) is a space; padding (0) and codes with no
+   character in the font are left out. The bytes written, without the end. */
+size_t game_text_in(const unsigned short *codes, int count, OwnTextFont font, char *out, size_t size);
+
 /* The same, in the language played and with its disc's font */
 const char *port_own_text(const char *english);
 int port_own_glyphs(const char *english, unsigned short *out, int room);
+size_t port_game_text(const unsigned short *codes, int count, char *out, size_t size);
 
 /* The language Holyland's own words are shown in: the one played */
 DiscLanguage port_own_language(void);
