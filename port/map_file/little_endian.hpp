@@ -24,4 +24,24 @@ inline float get_float(Bytes b, std::size_t at) {
     return value;
 }
 
+using WritableBytes = std::span<std::uint8_t>;
+
+inline void put16(WritableBytes b, std::size_t at, std::uint16_t value) {
+    b[at] = static_cast<std::uint8_t>(value);
+    b[at + 1] = static_cast<std::uint8_t>(value >> 8);
+}
+inline void put32(WritableBytes b, std::size_t at, std::uint32_t value) {
+    put16(b, at, static_cast<std::uint16_t>(value));
+    put16(b, at + 2, static_cast<std::uint16_t>(value >> 16));
+}
+inline void put64(WritableBytes b, std::size_t at, std::uint64_t value) {
+    put32(b, at, static_cast<std::uint32_t>(value));
+    put32(b, at + 4, static_cast<std::uint32_t>(value >> 32));
+}
+inline void put_float(WritableBytes b, std::size_t at, float value) {
+    std::uint32_t word;
+    std::memcpy(&word, &value, sizeof(word));
+    put32(b, at, word);
+}
+
 } // namespace port::map
