@@ -105,6 +105,8 @@ static int map_count = -1; /* -1: KF4.DAT not read yet */
 /* --teleport */
 static uint64_t command_vblank;
 static int command_map = -1, command_place;
+static int command_at;              /* MAP@X,Y,Z[,HEADING]: there, not at a place */
+static float command_position[3], command_heading;
 
 static uint32_t le32(const uint8_t *p) {
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
@@ -652,12 +654,41 @@ int port_teleport_request(int map, int place) {
     return request(map, place, 0);
 }
 
+/* MAP@X,Y,Z[,HEADING], in the map file's units (port/map_file): 0 when the text is not that */
+static int read_command_position(const char *text) {
+    float v[4] = {0};
+    char *end;
+    long map = strtol(text, &end, 10);
+    int count = 0;
+
+    if (end == text || *end != '@' || map < 0 || map >= 1000) {
+        return 0;
+    }
+    do {
+        const char *number = end + 1;
+
+        v[count] = strtof(number, &end);
+        if (end == number || !isfinite(v[count])) {
+            return 0;
+        }
+        count++;
+    } while (count < 4 && *end == ',');
+    if (count < 3 || *end != 0) {
+        return 0;
+    }
+    command_map = (int)map;
+    command_at = 1;
+    memcpy(command_position, v, sizeof(command_position));
+    command_heading = v[3];
+    return 1;
+}
+
 void port_teleport_init(void) {
     const char *text = port_options.teleport;
     char *end;
     unsigned long long first;
 
-    if (text == NULL) {
+    if (text == NULL || read_command_position(text)) {
         return;
     }
     /* [VBLANK:]MAP[:PLACE] */
@@ -680,14 +711,18 @@ void port_teleport_init(void) {
         command_map = (int)first;
     }
     if (command_map < 0 || *end != 0 || end == text) {
-        fprintf(stderr, "--teleport wants [VBLANK:]MAP[:PLACE] (VBLANK:MAP:PLACE when a vblank is given), not %s\n", text);
+        fprintf(stderr, "--teleport wants [VBLANK:]MAP[:PLACE] (VBLANK:MAP:PLACE when a vblank is given) or MAP@X,Y,Z[,HEADING], not %s\n", text);
         exit(2);
     }
 }
 
 void port_teleport_vblank(void) {
     if (command_map >= 0 && port_vblank_count() >= command_vblank && port_quick_wanted() == PORT_QUICK_NONE) {
-        if (!request(command_map, command_place, 1)) {
+        if (command_at && find_map(command_map) != NULL) {
+            port_quick_request_teleport(command_map, command_position, command_heading, "", 1);
+        } else if (command_at) {
+            fprintf(stderr, "--teleport: there is no map %d\n", command_map);
+        } else if (!request(command_map, command_place, 1)) {
             fprintf(stderr, "--teleport: map %d has no place %d\n", command_map, command_place);
         }
         command_map = -1;

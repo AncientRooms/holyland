@@ -13,6 +13,7 @@
 #endif
 
 #include "cJSON.h"
+#include "map_changes.h"
 #include "port/mods.h"
 #include "port/mods_install.h"
 #include "port/controls.h"
@@ -298,8 +299,9 @@ static PortModOverlap *overlap_of(int earlier, int later) {
     return o;
 }
 
-/* `mod` changed something the mods in `before` changed too: counted as a file (member) or a text (member NULL) */
-static void note_overlaps(uint64_t before, int mod, const char *member) {
+/* `mod` changed something the mods in `before` changed too: counted as a file (member) or a text (member NULL). `lost`
+   is what the log says of the earlier mod's, its name after it */
+static void note_overlaps(uint64_t before, int mod, const char *member, const char *lost) {
     int earlier;
 
     pthread_mutex_lock(&overlap_lock);
@@ -315,7 +317,7 @@ static void note_overlaps(uint64_t before, int mod, const char *member) {
             if (o->files++ == 0) {
                 snprintf(o->example, sizeof(o->example), "%s", member);
             }
-            fprintf(stderr, "[mods]   %s replaces the copy from %s, which is not used\n", member, mod_id_at(earlier));
+            fprintf(stderr, "[mods]   %s %s %s\n", member, lost, mod_id_at(earlier));
         }
     }
     pthread_mutex_unlock(&overlap_lock);
@@ -327,7 +329,7 @@ static void file_changed(const char *member, int mod) {
 
     for (i = 0; i < files_changed_count; i++) {
         if (same_member(files_changed[i].member, member)) {
-            note_overlaps(files_changed[i].mods, mod, member);
+            note_overlaps(files_changed[i].mods, mod, member, "is used, not the copy from");
             files_changed[i].mods |= (uint64_t)1 << mod;
             return;
         }
@@ -350,7 +352,7 @@ static void file_changed(const char *member, int mod) {
 
 /* `mod` changed text `id` of a table whose mods are `mods` */
 static void text_changed(uint64_t *mods, int mod) {
-    note_overlaps(*mods, mod, NULL);
+    note_overlaps(*mods, mod, NULL, "");
     *mods |= (uint64_t)1 << mod;
 }
 
@@ -644,6 +646,106 @@ static void apply_text(void) {
     }
     apply_names("param/item_nam.prm", ITEM_RECORD, ITEM_NAME_WORDS, items, ITEM_COUNT);
     apply_names("param/magic.prm", SPELL_RECORD, SPELL_NAME_WORDS, spells, SPELL_COUNT);
+}
+
+/* maps/NNN.json: each mod's changes to a map (port/map_file/map_changes.h), gathered and applied together once every
+   mod's files/ are in, since they are all made from the disc's map */
+typedef struct {
+    int map, mod;
+    char *json;
+    size_t size;
+} MapChangesFile;
+
+static MapChangesFile *map_files;
+static int map_file_count;
+
+static void gather_map_changes(const char *folder, int mod) {
+    int count, i;
+    char **names = list_folder(folder, &count);
+
+    for (i = 0; i < count; i++) {
+        const char *name = names[i];
+        MapChangesFile file = {0, mod, NULL, 0}, *grown;
+        char path[2400];
+
+        if (strlen(name) == 8 && strspn(name, "0123456789") == 3 && strcmp(name + 3, ".json") == 0) {
+            snprintf(path, sizeof(path), "%s/%s", folder, name);
+            file.map = atoi(name);
+            file.json = (char *)read_whole(path, &file.size, JSON_MAX_BYTES);
+            grown = file.json ? realloc(map_files, (size_t)(map_file_count + 1) * sizeof(*grown)) : NULL;
+            if (grown != NULL) {
+                map_files = grown;
+                map_files[map_file_count++] = file;
+            } else {
+                fprintf(stderr, "[mods]   cannot read %s\n", path);
+                free(file.json);
+            }
+        } else {
+            fprintf(stderr, "[mods]   maps/%s is not a map's changes (NNN.json); left out\n", name);
+        }
+        free(names[i]);
+    }
+    free(names);
+}
+
+/* every mod's changes to `map`, in the mods' order */
+static void apply_map_changes(int map) {
+    MapChanges changes[MAP_CHANGES_MAX];
+    int mods[MAP_CHANGES_MAX], count = 0, i, k;
+    char member[16];
+    uint32_t size;
+    size_t made_size = 0;
+    unsigned char *data, *made;
+
+    for (i = 0; i < map_file_count && count < MAP_CHANGES_MAX; i++) {
+        if (map_files[i].map == map) {
+            MapChanges one = {mod_id_at(map_files[i].mod), map_files[i].json, map_files[i].size, 0, 0};
+
+            mods[count] = map_files[i].mod;
+            changes[count++] = one;
+        }
+    }
+    snprintf(member, sizeof(member), "%03d.map", map);
+    data = read_member(member, &size);
+    if (data == NULL) {
+        fprintf(stderr, "[mods] %s is not a map of the disc; its changes are left out\n", member);
+        return;
+    }
+    made = map_changes_apply(data, size, changes, count, &made_size);
+    if (made != NULL && port_disc_replace_member(member, made, (uint32_t)made_size)) {
+        for (i = 0; i < count; i++) {
+            uint64_t before = 0;
+
+            if (!changes[i].applied) {
+                continue;
+            }
+            fprintf(stderr, "[mods] %s changed by %s\n", member, changes[i].mod);
+            for (k = 0; k < i; k++) {
+                before |= (changes[i].replaces >> k & 1) << mods[k];
+            }
+            note_overlaps(before, mods[i], member, "has some changes used, not those from");
+        }
+    }
+    free(made);
+    free(data);
+}
+
+static void apply_all_map_changes(void) {
+    int i, k;
+
+    for (i = 0; i < map_file_count; i++) {
+        for (k = 0; k < i && map_files[k].map != map_files[i].map; k++) {
+        }
+        if (k == i) { /* the first with that map */
+            apply_map_changes(map_files[i].map);
+        }
+    }
+    for (i = 0; i < map_file_count; i++) {
+        free(map_files[i].json);
+    }
+    free(map_files);
+    map_files = NULL;
+    map_file_count = 0;
 }
 
 static char *mod_folders[64]; /* the mods applied, in order (port_mods_find) */
@@ -1051,9 +1153,14 @@ void port_mods_open(const char *folder) {
         if (is_folder(part)) {
             apply_files(part, "", 0, i);
         }
+        snprintf(part, sizeof(part), "%s/maps", m->folder);
+        if (is_folder(part)) {
+            gather_map_changes(part, i);
+        }
         snprintf(part, sizeof(part), "%s/text.json", m->folder);
         read_text(part, i);
     }
+    apply_all_map_changes();
     if (text_found && port_disc_info()->language != DISC_LANGUAGE_ENGLISH) {
         /* (text.json's letters are written in the English font's codes: another language's font has others there) */
         fprintf(stderr, "[mods] text.json left out: the disc plays %s, and mods' text is English\n",

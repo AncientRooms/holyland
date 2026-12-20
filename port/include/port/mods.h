@@ -12,6 +12,8 @@
                             Text is UTF-8 in the US font: printable ASCII, "\n" for a new line, and
                             {num3} (a number argument, 3 digits) as in the game's own messages.
 
+     <mod>/maps/NNN.json    changes to a map (port/map_file/map_changes.h, docs/port/MAP_EDITOR.md)
+
    The new files are kept in memory and the disc reads them in place of the disc's (port_disc_replace_member).
    A mod folder whose name starts with "." or "_" is skipped (a quick way to turn one off). */
 #ifndef PORT_MODS_H
@@ -111,8 +113,8 @@ const char *port_mods_find_with(const char *file, const char *member);
 int port_mods_active(const char *name);
 
 /* Two applied mods that change the same game files or text: the later one's are used, the earlier one's are not
-   (port_mods_open logs each file: "[mods]   msg/m0034.tm2 replaces the copy from
-   better-signs, which is not used") */
+   (port_mods_open logs each file: "[mods]   msg/m0034.tm2 is used, not the copy from
+   better-signs") */
 typedef struct {
     char other[64];       /* the other mod's id */
     int wins;             /* 1: this mod's are used (it comes later in name order), 0: the other's */

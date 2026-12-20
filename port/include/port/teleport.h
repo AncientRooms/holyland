@@ -44,7 +44,7 @@ int port_map_way_in(int map, int *from, float position[3]);
    load: taken in play, with a message in port_quick_message. 0 when the map or place does not exist. */
 int port_teleport_request(int map, int place);
 
-/* Reads --teleport [VBLANK:]MAP[:PLACE] (port/platform/main_host.c) */
+/* Reads --teleport [VBLANK:]MAP[:PLACE] or MAP@X,Y,Z[,HEADING] (port/platform/main_host.c) */
 void port_teleport_init(void);
 /* (the kernel, at each vblank, before the quick saves) asks for the command line's teleport when due */
 void port_teleport_vblank(void);

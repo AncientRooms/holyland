@@ -26,6 +26,7 @@ constexpr std::size_t kItemCountAt = 0x44;
 // Not the game's: 0 in every map of the disc. How many objects the map had before mods added some, for
 // game/map_additions.c (0: none added).
 constexpr std::size_t kObjectsBeforeAt = 0x46;
+constexpr std::size_t kObjectsKept = 4; // of the game's 512 objects a map, those whose saved state that file uses
 
 constexpr std::size_t kSoundBankOffsetAt = 0x28;
 // the header's offsets into the rest of the file; 0: that part is not there
@@ -133,7 +134,7 @@ constexpr std::array<ListInfo, kListCount> kLists = {{
     {"map", kHeaderSize, 1, false, kMapFields},
     {"lights", 0x80, kLightCount, false, kLightFields},
     {"rooms", 0x80, 0x400, false, kRoomFields},
-    {"objects", 0x80, 510, true, kObjectFields}, // map_slot_objects' 512, less the two game/map_additions.c uses
+    {"objects", 0x80, 0x200 - kObjectsKept, true, kObjectFields}, // map_slot_objects
     {"enemies", 0x60, 128, true, kEnemyFields},  // entity_pool
     {"items", 0x40, 64, true, kItemFields},      // fixed_items
 }};
@@ -248,7 +249,7 @@ std::optional<MapFile> MapFile::read(std::span<const std::uint8_t> bytes, std::s
     std::size_t at = kRoomsAt;
     const auto take = [&](ListId list, std::size_t from, std::size_t count) {
         const std::size_t size = count * list_info(list).record_size;
-        if (count > list_info(list).room + (list == ListId::objects ? 2 : 0) || from + size > bytes.size()) {
+        if (count > list_info(list).room + (list == ListId::objects ? kObjectsKept : 0) || from + size > bytes.size()) {
             return false;
         }
         map.store(list).assign(bytes.begin() + static_cast<std::ptrdiff_t>(from),
