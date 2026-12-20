@@ -3115,7 +3115,7 @@ static void dump_markers(int slot) {
     fprintf(f, "map %d: %dx%d cells from %d,%d, layout %08x\n", plan.map, plan.width, plan.height, (int)plan.x0, (int)plan.z0,
             layout_hash);
     for (i = 0; i < marker_count; i++) {
-        char text[256], *c;
+        char text[sizeof(markers[i].text)], *c;
 
         snprintf(text, sizeof(text), "%s", markers[i].text);
         for (c = text; *c; c++) {
@@ -3633,7 +3633,7 @@ static void dump_browsed(const AutomapScriptWorld *w, const MapTables *t, int sl
     fprintf(f, "map %d: %dx%d cells from %d,%d, layout %08x, slot %d, visited %d\n", plan.map, plan.width, plan.height,
             (int)plan.x0, (int)plan.z0, layout_hash, slot, visited);
     for (i = 0; i < marker_count; i++) {
-        char text[256], *c;
+        char text[sizeof(markers[i].text)], *c;
 
         snprintf(text, sizeof(text), "%s", markers[i].text);
         for (c = text; *c; c++) {
