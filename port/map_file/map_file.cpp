@@ -52,6 +52,7 @@ constexpr Field kMapFields[] = {
     {"tint_color", u8, 0x78, 4},
     {"music", u8, 0x70, 1, false},
     {"item_light", u8, 0x71, 1, false},
+    {"draw_distance", f32, 0x7C}, // rooms farther away than this are not drawn, 0: all are
 };
 constexpr Field kLightFields[] = {
     {"directions_x", f32, 0x00, 3}, // the three lights' x, then y, then z

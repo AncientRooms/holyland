@@ -3,7 +3,9 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -23,9 +25,15 @@ struct ModelSurface {
 // How far from its middle a model may reach: its vertices are 16-bit
 inline constexpr float kModelReach = 32000.0F;
 
-// A room's model (PosedModelFile, one part). Triangles whose texture repeats more often than a vertex can say, or that
-// are very long, are cut up. The surfaces' positions are within kModelReach.
-Blob write_model(std::span<const ModelSurface> surfaces);
+// How long a triangle's edges may be. The game drops one with a corner too close to the eye or too far off the screen
+// and cuts up only some of those, so a room's are small (nine in ten of the disc's are under 320). What is only seen
+// from afar may have longer ones.
+inline constexpr float kRoomEdge_cm = 300.0F, kFarEdge_cm = 4000.0F;
+
+// A room's model (PosedModelFile, one part). Triangles with longer edges, or whose texture repeats more often than a
+// vertex can say, are cut up. The surfaces' positions are within kModelReach. nullopt: more than kModelTriangles then.
+inline constexpr std::size_t kModelTriangles = 150'000; // (a map's file has no room for more)
+std::optional<Blob> write_model(std::span<const ModelSurface> surfaces, float longest_edge_cm);
 
 enum class CollisionList { wall, floor, second_wall, barrier, hazard, water };
 

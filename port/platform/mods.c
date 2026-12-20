@@ -13,6 +13,7 @@
 #endif
 
 #include "cJSON.h"
+#include "custom_map.h"
 #include "map_changes.h"
 #include "port/mods.h"
 #include "port/mods_install.h"
@@ -659,6 +660,64 @@ typedef struct {
 static MapChangesFile *map_files;
 static int map_file_count;
 
+/* maps/NNN/: maps of the mods' own (port/map_file/custom_map.h); the last mod's is used where two have one number */
+typedef struct {
+    int mod;
+    char *json;
+    unsigned char *glb;
+    CustomMap source;     /* (points at the two) */
+    unsigned char *file;  /* what was made of them, NULL: something is wrong with them */
+    size_t size;
+    char title[128];
+} OwnMap;
+
+static OwnMap own_maps[CUSTOM_MAP_NUMBERS];
+
+static void forget_own_map(OwnMap *map) {
+    free(map->json);
+    free(map->glb);
+    free(map->file);
+    map->json = NULL;
+    map->glb = NULL;
+    map->file = NULL;
+}
+
+static int own_map_folder(const char *name) {
+    return strlen(name) == 3 && strspn(name, "0123456789") == 3 && atoi(name) < CUSTOM_MAP_NUMBERS;
+}
+
+static void gather_own_map(const char *folder, int number, int mod) { /* folder: under 2400 */
+    OwnMap *map = &own_maps[number];
+    size_t json_size = 0, glb_size = 0;
+    char path[2420], member[16];
+    char *json;
+    unsigned char *glb;
+
+    snprintf(path, sizeof(path), "%s/map.json", folder);
+    json = (char *)read_whole(path, &json_size, JSON_MAX_BYTES);
+    snprintf(path, sizeof(path), "%s/map.glb", folder);
+    glb = read_whole(path, &glb_size, MEMBER_MAX_BYTES);
+    if (json == NULL || glb == NULL) {
+        fprintf(stderr, "[mods]   maps/%03d has no map.json and map.glb that can be read; left out\n", number);
+        free(json);
+        free(glb);
+        return;
+    }
+    if (map->json != NULL) {
+        snprintf(member, sizeof(member), "%03d.map", number);
+        note_overlaps(UINT64_C(1) << map->mod, mod, member, "is used, not that from");
+        forget_own_map(map);
+    }
+    map->mod = mod;
+    map->json = json;
+    map->glb = glb;
+    map->source.map = number;
+    map->source.json = json;
+    map->source.json_size = json_size;
+    map->source.glb = glb;
+    map->source.glb_size = glb_size;
+}
+
 static void gather_map_changes(const char *folder, int mod) {
     int count, i;
     char **names = list_folder(folder, &count);
@@ -680,8 +739,11 @@ static void gather_map_changes(const char *folder, int mod) {
                 fprintf(stderr, "[mods]   cannot read %s\n", path);
                 free(file.json);
             }
+        } else if (own_map_folder(name)) {
+            snprintf(path, sizeof(path), "%s/%s", folder, name);
+            gather_own_map(path, atoi(name), mod);
         } else {
-            fprintf(stderr, "[mods]   maps/%s is not a map's changes (NNN.json); left out\n", name);
+            fprintf(stderr, "[mods]   maps/%s is neither changes to a map (NNN.json) nor a map (NNN/); left out\n", name);
         }
         free(names[i]);
     }
@@ -711,7 +773,7 @@ static void apply_map_changes(int map) {
         fprintf(stderr, "[mods] %s is not a map of the disc; its changes are left out\n", member);
         return;
     }
-    made = map_changes_apply(data, size, changes, count, &made_size);
+    made = map_changes_apply(data, size, changes, count, read_member, &made_size);
     if (made != NULL && port_disc_replace_member(member, made, (uint32_t)made_size)) {
         for (i = 0; i < count; i++) {
             uint64_t before = 0;
@@ -746,6 +808,82 @@ static void apply_all_map_changes(void) {
     free(map_files);
     map_files = NULL;
     map_file_count = 0;
+}
+
+/* All are made before any is put in: they take objects and sounds from the disc's maps, whatever numbers they have */
+static void build_own_maps(void) {
+    int i;
+
+    for (i = 0; i < CUSTOM_MAP_NUMBERS; i++) {
+        OwnMap *map = &own_maps[i];
+        char problem[300] = "";
+
+        if (map->json == NULL) {
+            continue;
+        }
+        map->file = custom_map_build(&map->source, read_member, &map->size, problem, sizeof(problem));
+        if (map->file == NULL) {
+            fprintf(stderr, "[mods] %s: map %03d is left out: %s\n", mod_id_at(map->mod), i, problem);
+        }
+    }
+    for (i = 0; i < CUSTOM_MAP_NUMBERS; i++) {
+        OwnMap *map = &own_maps[i];
+        char member[16];
+
+        snprintf(member, sizeof(member), "%03d.map", i);
+        if (map->file == NULL) {
+            continue;
+        }
+        if (!port_disc_add_member(member, map->file, (uint32_t)map->size)) {
+            fprintf(stderr, "[mods] %s: map %03d is left out: more new maps than the game has room for\n",
+                    mod_id_at(map->mod), i);
+            forget_own_map(map);
+            continue;
+        }
+        custom_map_title(map->source.json, map->source.json_size, map->title, sizeof(map->title));
+        fprintf(stderr, "[mods] %s made from %s (%zu bytes)\n", member, mod_id_at(map->mod), map->size);
+        file_changed(member, map->mod);
+    }
+}
+
+/* The ways from the disc's maps into the mods' own, once the changes to the disc's maps are in */
+static void link_own_maps_back(void) {
+    int i, k;
+
+    for (i = 0; i < CUSTOM_MAP_NUMBERS; i++) {
+        const OwnMap *map = &own_maps[i];
+        int to[CUSTOM_MAP_LINKS], count = map->file != NULL ? custom_map_links_back(&map->source, to) : 0;
+
+        for (k = 0; k < count; k++) {
+            char member[16], problem[300] = "no such map";
+            uint32_t size = 0;
+            size_t made_size = 0;
+            unsigned char *data, *made = NULL;
+
+            snprintf(member, sizeof(member), "%03d.map", to[k]);
+            data = read_member(member, &size);
+            if (data != NULL) {
+                made = custom_map_link_back(&map->source, to[k], data, size, &made_size, problem, sizeof(problem));
+            }
+            if (made == NULL || !port_disc_replace_member(member, made, (uint32_t)made_size)) {
+                fprintf(stderr, "[mods] no way back from %s to map %03d: %s\n", member, i, problem);
+            }
+            free(made);
+            free(data);
+        }
+    }
+}
+
+static void forget_own_maps(void) { /* (but not their titles) */
+    int i;
+
+    for (i = 0; i < CUSTOM_MAP_NUMBERS; i++) {
+        forget_own_map(&own_maps[i]);
+    }
+}
+
+const char *port_mods_map_title(int map) {
+    return map >= 0 && map < CUSTOM_MAP_NUMBERS && own_maps[map].title[0] != 0 ? own_maps[map].title : NULL;
 }
 
 static char *mod_folders[64]; /* the mods applied, in order (port_mods_find) */
@@ -1160,7 +1298,10 @@ void port_mods_open(const char *folder) {
         snprintf(part, sizeof(part), "%s/text.json", m->folder);
         read_text(part, i);
     }
+    build_own_maps();
     apply_all_map_changes();
+    link_own_maps_back();
+    forget_own_maps();
     if (text_found && port_disc_info()->language != DISC_LANGUAGE_ENGLISH) {
         /* (text.json's letters are written in the English font's codes: another language's font has others there) */
         fprintf(stderr, "[mods] text.json left out: the disc plays %s, and mods' text is English\n",

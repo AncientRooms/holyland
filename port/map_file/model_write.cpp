@@ -20,7 +20,6 @@ Vec3 cross(const Vec3 &a, const Vec3 &b) {
 }
 
 // ---- Cutting triangles up ------------------------------------------------------------------------------------------
-constexpr float kLongestEdge = 2000.0F; // (the game lights the corners only: a lamp in the middle would not be seen)
 constexpr float kMostRepeats = 6.0F;    // of the texture along an edge: a vertex says -8 to 8
 
 using Corner3 = std::array<Vertex, 3>;
@@ -42,25 +41,30 @@ Vertex halfway(const Vertex &a, const Vertex &b) {
 
 // How much too long an edge is: above 1 it is to be cut. Only its own ends count, so the triangle on its other side
 // is cut at the same place and no gap opens.
-float excess(const Vertex &a, const Vertex &b) {
+float excess(const Vertex &a, const Vertex &b, float longest_edge_cm) {
     const Vec3 along = a.position - b.position;
     const float repeats = std::max(std::abs(a.uv[0] - b.uv[0]), std::abs(a.uv[1] - b.uv[1]));
-    return std::max(std::sqrt(dot(along, along)) / kLongestEdge, repeats / kMostRepeats);
+    return std::max(std::sqrt(dot(along, along)) / longest_edge_cm, repeats / kMostRepeats);
 }
 
-void cut_up(const Corner3 &triangle, std::vector<Corner3> &out) {
+// false: they are more than kModelTriangles
+bool cut_up(const Corner3 &triangle, float longest_edge_cm, std::vector<Corner3> &out) {
+    const auto too_long = [longest_edge_cm](const Vertex &a, const Vertex &b) { return excess(a, b, longest_edge_cm); };
     std::vector<Corner3> left = {triangle};
     while (!left.empty()) {
+        if (out.size() + left.size() > kModelTriangles) {
+            return false;
+        }
         const Corner3 t = left.back();
         left.pop_back();
         std::size_t worst = 0;
         for (std::size_t i = 1; i < 3; i++) {
-            if (excess(t[i], t[(i + 1) % 3]) > excess(t[worst], t[(worst + 1) % 3])) {
+            if (too_long(t[i], t[(i + 1) % 3]) > too_long(t[worst], t[(worst + 1) % 3])) {
                 worst = i;
             }
         }
         const Vertex &a = t[worst], &b = t[(worst + 1) % 3], &c = t[(worst + 2) % 3];
-        if (excess(a, b) <= 1.0F) {
+        if (too_long(a, b) <= 1.0F) {
             out.push_back(t);
             continue;
         }
@@ -68,6 +72,7 @@ void cut_up(const Corner3 &triangle, std::vector<Corner3> &out) {
         left.push_back({a, middle, c});
         left.push_back({middle, b, c});
     }
+    return true;
 }
 
 // Texture coordinates moved by whole repeats into what a vertex can say. In steps of 2, so that triangles side by side
@@ -150,13 +155,15 @@ struct PackedSurface {
     std::vector<std::uint32_t> triangles;
 };
 
-PackedSurface pack_surface(const ModelSurface &surface) {
+std::optional<PackedSurface> pack_surface(const ModelSurface &surface, float longest_edge_cm) {
     PackedSurface out;
     std::map<PackedVertex, std::uint32_t> numbers;
     std::vector<Corner3> pieces;
     for (std::size_t i = 0; i + 2 < surface.triangles.size(); i += 3) {
-        cut_up({surface.vertices[surface.triangles[i]], surface.vertices[surface.triangles[i + 1]],
-                surface.vertices[surface.triangles[i + 2]]}, pieces);
+        if (!cut_up({surface.vertices[surface.triangles[i]], surface.vertices[surface.triangles[i + 1]],
+                     surface.vertices[surface.triangles[i + 2]]}, longest_edge_cm, pieces)) {
+            return std::nullopt;
+        }
     }
     for (Corner3 &piece : pieces) {
         settle_repeats(piece);
@@ -390,12 +397,16 @@ private:
 
 } // namespace
 
-Blob write_model(std::span<const ModelSurface> surfaces) {
+std::optional<Blob> write_model(std::span<const ModelSurface> surfaces, float longest_edge_cm) {
     constexpr std::size_t kHead = 0x40, kTail = 0x10; // the file's head with its one part; the disc's end with 16 zeros
     Blob out(kHead);
     std::uint16_t blocks = 0;
     for (const ModelSurface &surface : surfaces) {
-        for (const std::vector<PackedVertex> &vertices : fill_blocks(pack_surface(surface))) {
+        const auto packed = pack_surface(surface, longest_edge_cm);
+        if (!packed) {
+            return std::nullopt;
+        }
+        for (const std::vector<PackedVertex> &vertices : fill_blocks(*packed)) {
             const Blob block = write_block(surface, vertices, blocks == 0);
             out.insert(out.end(), block.begin(), block.end());
             blocks++;

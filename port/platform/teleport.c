@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "port/mods.h"
 #include "port/own_text.h"
 #include "port/platform.h"
 #include "port/quicksave.h"
@@ -611,8 +612,12 @@ int port_teleport_map(int n) {
 }
 
 const char *port_teleport_map_name(int map) {
+    const char *title = port_mods_map_title(map);
     size_t i;
 
+    if (title != NULL) {
+        return title;
+    }
     for (i = 0; i < sizeof(map_names) / sizeof(map_names[0]); i++) {
         if (map_names[i].map == map) {
             return map_names[i].name;

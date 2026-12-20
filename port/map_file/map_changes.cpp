@@ -7,12 +7,17 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 
+#include "asset_import.hpp"
 #include "cJSON.h"
+#include "little_endian.hpp"
+#include "map_contents.hpp"
 #include "map_export.hpp"
 #include "map_file.hpp"
+#include "map_json.hpp"
 
 namespace port::map {
 namespace {
@@ -24,74 +29,6 @@ constexpr int kStartByScript = 2;        // an enemy's "start": not until the ma
 using Json = std::unique_ptr<cJSON, decltype(&cJSON_Delete)>;
 using Record = std::pair<ListId, std::size_t>;
 using Touched = std::map<Record, std::uint64_t>; // which mods changed each of the map's own records
-
-// What is wrong with a changes file; empty: nothing
-using Problem = std::string;
-
-std::string name_of(ListId list, std::size_t index) {
-    return std::string(list_info(list).name) + " " + std::to_string(index);
-}
-
-std::optional<std::size_t> whole_number(const char *text) {
-    if (text == nullptr || *text == 0 || std::strlen(text) > 6 || std::strspn(text, "0123456789") != std::strlen(text)) {
-        return std::nullopt;
-    }
-    return static_cast<std::size_t>(std::strtoul(text, nullptr, 10));
-}
-
-std::optional<std::size_t> whole_number(const cJSON *item) {
-    if (!cJSON_IsNumber(item) || item->valuedouble < 0 || item->valuedouble > 65535 ||
-        item->valuedouble != static_cast<double>(static_cast<int>(item->valuedouble))) {
-        return std::nullopt;
-    }
-    return static_cast<std::size_t>(item->valuedouble);
-}
-
-void set_if_there(MapFile &map, ListId list, std::size_t index, std::string_view name, double value) {
-    if (const Field *field = field_named(list, name)) {
-        field_set(map.record(list, index), *field, 0, value);
-    }
-}
-
-Problem set_field(std::span<std::uint8_t> record, const Field &field, const cJSON *value) {
-    if (field.count == 1) {
-        return cJSON_IsNumber(value) && field_set(record, field, 0, value->valuedouble) ? "" : "a value it cannot hold";
-    }
-    if (!cJSON_IsArray(value) || cJSON_GetArraySize(value) != field.count) {
-        return "wants " + std::to_string(field.count) + " numbers";
-    }
-    for (int i = 0; i < field.count; i++) {
-        const cJSON *number = cJSON_GetArrayItem(value, i);
-        if (!cJSON_IsNumber(number) || !field_set(record, field, static_cast<std::size_t>(i), number->valuedouble)) {
-            return "a value it cannot hold";
-        }
-    }
-    return "";
-}
-
-Problem set_fields(MapFile &map, ListId list, std::size_t index, const cJSON *fields, std::string_view but = "") {
-    if (!cJSON_IsObject(fields)) {
-        return name_of(list, index) + " is not an object of fields";
-    }
-    const cJSON *value = nullptr;
-    cJSON_ArrayForEach(value, fields) {
-        const std::string_view name = value->string;
-        if (name == but) {
-            continue;
-        }
-        const Field *field = field_named(list, name);
-        if (field == nullptr || !field->editable) {
-            return name_of(list, index) + " has no field \"" + std::string(name) + "\" to change";
-        }
-        if (const Problem problem = set_field(map.record(list, index), *field, value); !problem.empty()) {
-            return name_of(list, index) + ", " + std::string(name) + ": " + problem;
-        }
-        if (name == "position") {
-            set_if_there(map, list, index, "shown_from", 0); // (the rooms that saw it where it was)
-        }
-    }
-    return "";
-}
 
 // Puts a record where and how the game never shows it. Its models stay in use: the game's loader only steps over a
 // model that some object uses (Map_BuildModels).
@@ -120,89 +57,164 @@ std::uint8_t free_id(const MapFile &map, ListId list) {
     return 0;
 }
 
-Problem add(MapFile &map, ListId list, std::size_t original, const cJSON *entry) {
-    const auto of = whole_number(cJSON_GetObjectItemCaseSensitive(entry, "copy_of"));
-    if (!of || *of >= original) {
-        return "added " + std::string(list_info(list).name) + ": \"copy_of\" names none of the map's";
+// One mod's changes as they are made
+struct Change {
+    MapFile &map;
+    const MapFile &original;
+    DiscFiles &disc;
+    Touched &touched;
+    std::uint64_t mod; // its bit
+};
+
+// `put` done with the map's parts, where models and collision can be added
+template <typename Put> Problem with_parts(MapFile &map, Put put) {
+    constexpr std::size_t kObjectsBeforeAt = 0x46; // (the map's own: those after them are added, map_file.cpp)
+    std::string error;
+    auto parts = MapContents::read(map.write(), &error);
+    if (!parts) {
+        return error;
     }
+    if (const Problem problem = put(*parts); !problem.empty()) {
+        return problem;
+    }
+    put16(parts->header, kObjectsBeforeAt, static_cast<std::uint16_t>(map.original_count(ListId::objects)));
+    auto with = MapFile::read(parts->write(), &error);
+    if (!with) {
+        return error;
+    }
+    map = std::move(*with);
+    return "";
+}
+
+// A copy of one of the map's own, or of another map's ("copy_of": [map, number]), at the list's end
+Problem add_copy_of(Change &change, ListId list, const cJSON *of) {
+    const auto name = std::string(list_info(list).name);
+    if (cJSON_IsArray(of)) {
+        const auto number = whole_number(cJSON_GetArrayItem(of, 0)), index = whole_number(cJSON_GetArrayItem(of, 1));
+        if (cJSON_GetArraySize(of) != 2 || !number || !index) {
+            return "added " + name + ": \"copy_of\" is not [map, number]";
+        }
+        return with_parts(change.map, [&](MapContents &parts) {
+            return import_record(change.disc, parts, list, static_cast<int>(*number), *index);
+        });
+    }
+    const auto index = whole_number(of);
+    if (!index || *index >= change.original.count(list)) {
+        return "added " + name + ": \"copy_of\" names none of the map's";
+    }
+    change.map.add_copy(list, *index);
+    return "";
+}
+
+Problem add(Change &change, ListId list, const cJSON *entry) {
+    MapFile &map = change.map;
     if (map.count(list) >= list_info(list).room) {
         return "more than the game's " + std::to_string(list_info(list).room) + " " + std::string(list_info(list).name);
     }
     const std::uint8_t id = free_id(map, list);
-    const std::size_t index = map.add_copy(list, *of);
+    if (const Problem problem = add_copy_of(change, list, cJSON_GetObjectItemCaseSensitive(entry, "copy_of")); !problem.empty()) {
+        return problem;
+    }
+    const std::size_t index = map.count(list) - 1;
     set_if_there(map, list, index, "id", id);
     for (const Field &field : list_info(list).fields) {
         if (field.name.ends_with("_script")) {
             field_set(map.record(list, index), field, 0, 0);
         }
     }
-    return set_fields(map, list, index, entry, "copy_of");
+    return set_fields(map, list, index, entry, {"copy_of"});
 }
 
-using EachList = Problem (*)(MapFile &, const MapFile &, ListId, const cJSON *, Touched &, std::uint64_t);
+using EachList = Problem (*)(Change &, ListId, const cJSON *);
 
 // `each` for every list named in a part of the file ("changed")
-Problem for_lists(MapFile &map, const MapFile &original, const cJSON *part, EachList each, Touched &touched,
-                  std::uint64_t mod) {
+Problem for_lists(Change &change, const cJSON *part, EachList each) {
     const cJSON *entries = nullptr;
     cJSON_ArrayForEach(entries, part) {
         const auto list = entries->string != nullptr ? list_named(entries->string) : std::nullopt;
         if (!list) {
             return "it has no list \"" + std::string(entries->string != nullptr ? entries->string : "") + "\"";
         }
-        if (const Problem problem = each(map, original, *list, entries, touched, mod); !problem.empty()) {
+        if (const Problem problem = each(change, *list, entries); !problem.empty()) {
             return problem;
         }
     }
     return "";
 }
 
-Problem change_all(MapFile &map, const MapFile &original, ListId list, const cJSON *entries, Touched &touched,
-                   std::uint64_t mod) {
+Problem change_all(Change &change, ListId list, const cJSON *entries) {
     const cJSON *fields = nullptr;
     cJSON_ArrayForEach(fields, entries) {
         const auto index = whole_number(fields->string);
-        if (!index || *index >= original.count(list)) {
+        if (!index || *index >= change.original.count(list)) {
             return "the map has no " + std::string(list_info(list).name) + " \"" +
                    (fields->string != nullptr ? fields->string : "") + "\"";
         }
-        touched[{list, *index}] |= mod;
-        if (const Problem problem = set_fields(map, list, *index, fields); !problem.empty()) {
+        change.touched[{list, *index}] |= change.mod;
+        if (const Problem problem = set_fields(change.map, list, *index, fields); !problem.empty()) {
             return problem;
         }
     }
     return "";
 }
 
-Problem remove_all(MapFile &map, const MapFile &original, ListId list, const cJSON *entries, Touched &touched,
-                   std::uint64_t mod) {
+Problem remove_all(Change &change, ListId list, const cJSON *entries) {
     const cJSON *entry = nullptr;
     cJSON_ArrayForEach(entry, entries) {
         const auto index = whole_number(entry);
-        if (!list_info(list).grows || !index || *index >= original.count(list)) {
+        if (!list_info(list).grows || !index || *index >= change.original.count(list)) {
             return "removed " + std::string(list_info(list).name) + ": not one of the map's that can be removed";
         }
-        touched[{list, *index}] |= mod;
-        hide(map, list, *index);
+        change.touched[{list, *index}] |= change.mod;
+        hide(change.map, list, *index);
     }
     return "";
 }
 
-Problem add_all(MapFile &map, const MapFile &original, ListId list, const cJSON *entries, Touched &, std::uint64_t) {
+Problem add_all(Change &change, ListId list, const cJSON *entries) {
     if (!list_info(list).grows) {
         return "nothing can be added to " + std::string(list_info(list).name);
     }
     const cJSON *entry = nullptr;
     cJSON_ArrayForEach(entry, entries) {
-        if (const Problem problem = add(map, list, original.count(list), entry); !problem.empty()) {
+        if (const Problem problem = add(change, list, entry); !problem.empty()) {
             return problem;
         }
     }
     return "";
 }
 
-Problem apply(MapFile &map, const MapFile &original, const std::string &fingerprint, const MapChanges &changes,
-              Touched &touched, std::uint64_t mod) {
+// The items that can lie in a map: its own, and those its enemies drop
+std::set<int> items_of(const MapFile &map) {
+    std::set<int> out;
+    for (std::size_t i = 0; i < map.count(ListId::items); i++) {
+        out.insert(static_cast<int>(field_get(map.record(ListId::items, i), *field_named(ListId::items, "item"))));
+    }
+    for (std::size_t i = 0; i < map.count(ListId::enemies); i++) {
+        const auto enemy = map.record(ListId::enemies, i);
+        if (field_get(enemy, *field_named(ListId::enemies, "drops_item")) != 0) {
+            out.insert(static_cast<int>(field_get(enemy, *field_named(ListId::enemies, "item"))));
+        }
+    }
+    return out;
+}
+
+// The models of items the map had none of
+Problem add_item_models(Change &change) {
+    const std::set<int> before = items_of(change.original);
+    for (const int item : items_of(change.map)) {
+        if (before.contains(item)) {
+            continue;
+        }
+        const Problem problem = with_parts(change.map, [&](MapContents &parts) { return import_item_model(change.disc, parts, item); });
+        if (!problem.empty()) {
+            return problem;
+        }
+    }
+    return "";
+}
+
+Problem apply(Change &change, const std::string &fingerprint, const MapChanges &changes) {
     const Json root(cJSON_ParseWithLength(changes.json, changes.size), &cJSON_Delete);
     const cJSON *made_from = cJSON_GetObjectItemCaseSensitive(root.get(), "made_from");
     const auto format = whole_number(cJSON_GetObjectItemCaseSensitive(root.get(), "format"));
@@ -220,12 +232,19 @@ Problem apply(MapFile &map, const MapFile &original, const std::string &fingerpr
         {{"changed", change_all}, {"removed", remove_all}, {"added", add_all}}};
     for (const auto &[name, each] : kParts) {
         const cJSON *part = cJSON_GetObjectItemCaseSensitive(root.get(), name);
-        if (const Problem problem = for_lists(map, original, part, each, touched, mod); !problem.empty()) {
+        if (const Problem problem = for_lists(change, part, each); !problem.empty()) {
             return problem;
         }
     }
-    if (map.work_bytes() > MapFile::kWorkRoom) {
+    if (const Problem problem = add_item_models(change); !problem.empty()) {
+        return problem;
+    }
+    if (change.map.work_bytes() > MapFile::kWorkRoom) {
         return "more than the game has memory for";
+    }
+    const std::size_t size = change.map.write().size(), before = change.original.write().size();
+    if (size > before && size > MapFile::kFileRoom) {
+        return "its new objects make the map larger than may be";
     }
     return "";
 }
@@ -246,7 +265,7 @@ std::uint64_t replaced_by(const Touched &before, const Touched &after, std::uint
 } // namespace port::map
 
 unsigned char *map_changes_apply(const unsigned char *map, size_t size, MapChanges *changes, int count,
-                                 size_t *out_size) {
+                                 MapReadDisc read_disc, size_t *out_size) {
     using namespace port::map;
     const std::span<const std::uint8_t> bytes(map, size);
     std::string error;
@@ -259,12 +278,14 @@ unsigned char *map_changes_apply(const unsigned char *map, size_t size, MapChang
     const std::string fingerprint = map_fingerprint(bytes);
     MapFile changed = *original;
     Touched touched;
+    DiscFiles disc(read_disc);
     bool any = false;
     for (int i = 0; i < count && i < MAP_CHANGES_MAX; i++) {
         MapFile with = changed;
         Touched touched_with = touched;
         const std::uint64_t mod = std::uint64_t{1} << i;
-        const Problem problem = apply(with, *original, fingerprint, changes[i], touched_with, mod);
+        Change change{with, *original, disc, touched_with, mod};
+        const Problem problem = apply(change, fingerprint, changes[i]);
         changes[i].applied = problem.empty();
         changes[i].replaces = 0;
         if (!problem.empty()) {

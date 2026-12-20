@@ -13,6 +13,8 @@
                             {num3} (a number argument, 3 digits) as in the game's own messages.
 
      <mod>/maps/NNN.json    changes to a map (port/map_file/map_changes.h)
+     <mod>/maps/NNN/        a map of its own: map.json and map.glb (port/map_file/custom_map.h)
+     <mod>/mod.json's "start": { "map": NNN }   where a new game starts, instead of the game's own opening
 
    The new files are kept in memory and the disc reads them in place of the disc's (port_disc_replace_member).
    A mod folder whose name starts with "." or "_" is skipped (a quick way to turn one off). */
@@ -99,6 +101,9 @@ void port_mods_settings_write(void *mod_list);
 /* Applies the mods in folder (NULL: <data folder>/mods; "none": none) that are on: their files and text. After
    port_disc_open. (Scans first if port_mods_scan was not called.) */
 void port_mods_open(const char *folder);
+
+/* The title a mod gave a map it made or replaced whole (maps/NNN/map.json), NULL: none */
+const char *port_mods_map_title(int map);
 
 /* The path of `file` in the last applied mod that has it ("journal.json"), NULL when none has: for a mod's own
    data that is not a game file. The path is good until the next call. */

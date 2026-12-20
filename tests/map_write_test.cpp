@@ -149,6 +149,11 @@ void model_and_textures() {
     const Picture large = checks(64, 32), odd = checks(100, 70);
     const std::array<PackRequest, 3> requests = {{{&large, TextureUse::rooms}, {&odd, TextureUse::rooms}, {&large, TextureUse::late_rooms}}};
     const auto pack = pack_textures(requests, nullptr);
+    Vertex far = vertex(100, 0, 100, 1e30F, 0);
+    const std::array<Vertex, 3> endless = {vertex(0, 0, 0, 0, 0), vertex(100, 0, 0, 0, 0), far};
+    const std::array<std::uint32_t, 3> one = {0, 1, 2};
+    const std::array<ModelSurface, 1> too_much = {{{1, Blending::none, endless, one}}};
+    check("a texture that repeats without end is refused", !write_model(too_much, kRoomEdge_cm));
     check("the textures fit", pack && pack->halvings == 0);
     const std::array<Vertex, 4> floor = {vertex(-100, 0, -100, 0, 0), vertex(100, 0, -100, 1, 0), vertex(100, 0, 100, 1, 1), vertex(-100, 0, 100, 0, 1)};
     // a floor of 90 m whose texture repeats 30 times
@@ -158,7 +163,7 @@ void model_and_textures() {
                                                    {pack->tex0[1], Blending::none, wide, two},
                                                    {pack->tex0[2], Blending::added, floor, two}}};
     MapContents contents;
-    contents.room_models = {write_model(surfaces)};
+    contents.room_models = {*write_model(surfaces, kFarEdge_cm)};
     contents.texture_packets = pack->packets;
     const auto map = one_room(contents);
     const Models models = map_models(*map, {});
@@ -298,7 +303,7 @@ bool same_model(const Model &model) {
         surfaces.push_back({1, surface.blending, surface.vertices, surface.triangles});
     }
     MapContents contents;
-    contents.room_models = {write_model(surfaces)};
+    contents.room_models = {*write_model(surfaces, kFarEdge_cm)};
     contents.rooms.resize(0x80);
     contents.script.resize(16);
     contents.sound_bank.resize(16);

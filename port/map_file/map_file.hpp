@@ -71,6 +71,9 @@ public:
     // The working memory the game needs for the map, in the PS2's bytes, at most: it has kWorkRoom for each map
     std::size_t work_bytes() const;
     static constexpr std::size_t kWorkRoom = 0x100000;
+    // The game holds two maps at once in 0xA80000 bytes, each rounded up to 0x40000, and stops for good when they do
+    // not fit. The disc's largest takes 0x600000, so a file up to this size fits beside any.
+    static constexpr std::size_t kFileRoom = 0x480000;
 
     // The rest of the file, by the offsets its header gives (those of the file as read). nullopt: past the end.
     enum class Part { room_models, room_collision, plain_models, jointed_models, object_collision, object_motions,

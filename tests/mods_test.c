@@ -333,6 +333,8 @@ static void test_disc(const char *base) {
     uint32_t size = 0, lsn = 0, found_size = 0;
     unsigned char *data;
     unsigned codes[16];
+    char name[16];
+    int i;
 
     snprintf(disc, sizeof(disc), "%s/disc", base);
     snprintf(mods, sizeof(mods), "%s/mods", base);
@@ -372,6 +374,25 @@ static void test_disc(const char *base) {
     CHECK(data != NULL && size == 3 && data[0] == 'x');
     free(data);
     CHECK(!port_disc_replace_member("no/such.file", "x", 1));
+    /* members the disc does not have: rows of their own, changed again in place; the disc's are found as before */
+    CHECK(port_disc_add_member("045.map", "forty-five", 10) && port_disc_add_member("046.map", "46", 2));
+    CHECK(port_disc_add_member("045.MAP", "45", 2) && port_disc_replace_member("046.map", "again", 5));
+    data = game_reads("045.map", &size);
+    CHECK(data != NULL && size == 2 && memcmp(data, "45", 2) == 0);
+    free(data);
+    data = game_reads("046.map", &size);
+    CHECK(data != NULL && size == 5 && memcmp(data, "again", 5) == 0);
+    free(data);
+    CHECK(port_disc_find_member("045.map", &lsn, &found_size) && found_size == 2);
+    CHECK(port_disc_add_member("msg/m0001.tm2", "old", 3)); /* (one the disc has: replaced) */
+    data = game_reads("msg/m0001.tm2", &size);
+    CHECK(data != NULL && size == 3 && data[0] == 'o');
+    free(data);
+    CHECK(!port_disc_add_member("a/name/longer/than/the/table/has/room/for/in/a/row.bin", "x", 1));
+    for (i = 47; i < 3000 && port_disc_add_member((snprintf(name, sizeof(name), "new%d", i), name), "x", 1); i++) {
+    }
+    CHECK(i < 3000); /* the table is full at some time, and says so */
+    CHECK(port_disc_add_member("045.map", "still", 5));
     /* a size whose sectors would wrap to none, and none at all: refused, not copied */
     CHECK(!port_disc_replace_member("msg/m0001.tm2", "x", 0xFFFFFFFFu));
     CHECK(!port_disc_replace_member("msg/m0001.tm2", "x", 0));
@@ -390,7 +411,7 @@ static void test_disc(const char *base) {
     /* overlaps: 0-clash loses a file to b-files and a message to a-text; d-code is off, so its message 0 is none */
     {
         PortModOverlap o[8];
-        int n = port_mods_overlaps("0-clash", o, 8), i;
+        int n = port_mods_overlaps("0-clash", o, 8);
         int files_lost = 0, texts_lost = 0;
 
         CHECK(n == 2);
