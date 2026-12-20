@@ -28,6 +28,8 @@
 namespace port::map {
 namespace {
 
+static_assert(MapFile::kFileRoom == CUSTOM_MAP_MOST_BYTES);
+
 constexpr int kFormat = 1, kSoundsOf = 99;
 constexpr std::uint16_t kNone = 0xFFFF;
 constexpr std::uint8_t kNoLink = 0xFF;
@@ -265,7 +267,8 @@ constexpr std::string_view kCollisionName = "_collision";
 
 class Builder {
 public:
-    Builder(const CustomMap &source, DiscFiles &disc) : self_(source.map), disc_(disc), root_(read_json(source)) {
+    Builder(const CustomMap &source, DiscFiles &disc, const CustomMapGame &game)
+        : self_(source.map), disc_(disc), game_(game), root_(read_json(source)) {
         std::string error;
         auto geometry = read_glb({source.glb, source.glb_size}, &error);
         if (!geometry) {
@@ -699,7 +702,9 @@ private:
     void write_script() {
         std::string error;
         const std::string source = text(root_.get(), "script");
-        const auto script = script_from_text(source.find_first_not_of(" \t\r\n") == std::string::npos ? "script 32767\nend\n" : source, &error);
+        const bool none = source.find_first_not_of(" \t\r\n") == std::string::npos;
+        const OwnMapWords own = {self_, [this](const std::string &said) { return game_.add_message(said.c_str()); }};
+        const auto script = script_from_text(none ? "script 32767\nend\n" : source, &error, &own);
         if (!script) {
             throw Wrong("its script, " + error);
         }
@@ -736,6 +741,7 @@ private:
 
     int self_;
     DiscFiles &disc_;
+    const CustomMapGame &game_;
     Json root_;
     Geometry geometry_;
     std::vector<Link> links_;
@@ -817,12 +823,12 @@ unsigned char *made_or_said(Make make, std::size_t *out_size, char *problem, std
 } // namespace
 } // namespace port::map
 
-unsigned char *custom_map_build(const CustomMap *map, MapReadDisc read_disc, size_t *out_size, char *problem,
+unsigned char *custom_map_build(const CustomMap *map, const CustomMapGame *game, size_t *out_size, char *problem,
                                 size_t problem_size) {
     using namespace port::map;
     return made_or_said([&] {
-        DiscFiles disc(read_disc);
-        return Builder(*map, disc).build();
+        DiscFiles disc(game->read_disc);
+        return Builder(*map, disc, *game).build();
     }, out_size, problem, problem_size);
 }
 

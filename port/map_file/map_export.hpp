@@ -23,6 +23,7 @@ struct MapNames {
     int map = 0;
     std::string title;                         // "Palace of Oath Exterior"
     std::map<int, std::string> object_kinds;   // by param/obj.prm's record; a kind may have no name
+    std::map<int, std::string> object_types;   // what it does: "Door", "Chest"; for those that only stand there, none
     std::map<int, std::string> enemy_kinds;    // by param/chr.prm's
     std::map<int, std::string> items;          // by item number: every item there is
     std::vector<int> lying_items;              // those the map has a model of, which can lie in it

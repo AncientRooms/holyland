@@ -63,6 +63,19 @@ void from_text() {
     check("text of a script makes it again", told && script_from_text(*told, nullptr) == script);
 }
 
+void own_map_words() {
+    std::string heard;
+    const OwnMapWords own = {50, [&](const std::string &text) { heard = text; return 8000; }};
+    const auto script = script_from_text("script 1\nhere.u8[3] = 1 # once\nshow_notice \"A \\\"b\\\" # c\\nd\" 1\nend", nullptr, &own);
+    check("the map's own flags", script && get32(*script, 4) == 0x01960005 && get32(*script, 8) == 0x00010A01 && get32(*script, 12) == 50 * 64 + 3);
+    check("text in quotes", script && heard == "A \"b\" # c\nd" && get32(*script, 0x24) == 8000);
+    const auto wrong = [&](const char *text, const OwnMapWords *words) { return !script_from_text(text, nullptr, words); };
+    check("only in such a map", wrong("script 1\nhere.u8[3] = 1\nend", nullptr) && wrong("script 1\nshow_notice \"a\"\nend", nullptr));
+    check("no more than 64 flags, text that ends", wrong("script 1\nhere.u8[64] = 1\nend", &own) && wrong("script 1\nshow_notice \"a\nend", &own));
+    const OwnMapWords full = {50, [](const std::string &) { return 0; }};
+    check("no room for a message", wrong("script 1\nshow_notice \"a\"\nend", &full));
+}
+
 void refusals() {
     check("an unknown command, with its line", refused("script 1\n\n  fly 3\nend", "line 3: there is no command \"fly\""));
     check("a label that is not there", refused("script 1\njump there\nend", "there is no label \"there\""));
@@ -99,6 +112,7 @@ int main(int argc, char **argv) {
         return game_maps(argc - 2, argv + 2);
     }
     from_text();
+    own_map_words();
     refusals();
     std::printf("%d of %d failed\n", failed, checked);
     return failed != 0;

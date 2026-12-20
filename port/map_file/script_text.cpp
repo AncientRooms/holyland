@@ -34,6 +34,7 @@ constexpr std::array<std::string_view, 9> kOperators = {"+", "-", "*", "/", "%",
 constexpr std::pair<std::uint32_t, std::string_view> kGameBlocks[] = {
     {2, "player"}, {4, "items"}, {10, "map_flags"}, {11, "story_flags"}};
 constexpr std::uint32_t kGameBlockCount = 64, kLocalSize = 0x200, kSharedSize = 0x400;
+constexpr std::uint32_t kMapFlags = 10, kMapFlagsSize = 64; // the block with the bytes the saves keep, so many a map
 
 struct Command {
     std::uint32_t number;
@@ -257,18 +258,41 @@ private:
 };
 
 // ---- From text -------------------------------------------------------------------------------------------------------
+// Where the text in quotes that starts the line ends, after its closing quote
+std::size_t end_of_quoted(std::string_view line) {
+    for (std::size_t i = 1; i < line.size(); i++) {
+        if (line[i] == '\\') {
+            i++;
+        } else if (line[i] == '"') {
+            return i + 1;
+        }
+    }
+    throw Wrong("text without a closing quote");
+}
+
 std::vector<std::string_view> pieces_of(std::string_view line) {
     std::vector<std::string_view> out;
-    line = line.substr(0, line.find('#'));
     while (true) {
         const std::size_t from = line.find_first_not_of(" \t\r");
-        if (from == std::string_view::npos) {
+        if (from == std::string_view::npos || line[from] == '#') {
             return out;
         }
-        const std::size_t to = std::min(line.find_first_of(" \t\r", from), line.size());
-        out.push_back(line.substr(from, to - from));
+        line.remove_prefix(from);
+        const std::size_t to = line[0] == '"' ? end_of_quoted(line) : std::min(line.find_first_of(" \t\r#"), line.size());
+        out.push_back(line.substr(0, to));
         line.remove_prefix(to);
     }
+}
+
+std::string unquoted(std::string_view quoted) {
+    std::string out;
+    quoted = quoted.substr(1, quoted.size() - 2);
+    for (std::size_t i = 0; i < quoted.size(); i++) {
+        const bool special = quoted[i] == '\\' && i + 1 < quoted.size();
+        i += special ? 1 : 0;
+        out += special && quoted[i] == 'n' ? '\n' : quoted[i];
+    }
+    return out;
 }
 
 std::optional<std::int64_t> whole(std::string_view text) {
@@ -314,7 +338,7 @@ Value constant(std::string_view text) {
     return {kFloat << 16, bits};
 }
 
-Value variable(std::string_view text) {
+Value variable(std::string_view text, const OwnMapWords *own) {
     const std::string whole_text(text);
     const bool answer = text.starts_with('>');
     text.remove_prefix(answer ? 1 : 0);
@@ -332,6 +356,12 @@ Value variable(std::string_view text) {
     if (name == "local" || name == "shared") {
         kind = name == "local" ? kLocal : kShared;
         most = (name == "local" ? kLocalSize : kSharedSize) - 4; // (it is read four bytes at a time at most)
+    } else if (name == "here") {
+        if (own == nullptr) {
+            throw Wrong("\"here\" is only for a map of a mod's own");
+        }
+        const std::uint32_t at = small_number(where, kMapFlagsSize - 1, "one of the map's 64 bytes");
+        return {*type << 16 | kMapFlags << 8 | kGame | (answer ? kAnswer : 0), static_cast<std::uint32_t>(own->map) * kMapFlagsSize + at};
     } else {
         kind = kGame;
         const auto *named = std::find_if(std::begin(kGameBlocks), std::end(kGameBlocks), [&](const auto &b) { return b.second == name; });
@@ -346,13 +376,29 @@ Value variable(std::string_view text) {
     return {*type << 16 | block << 8 | kind | (answer ? kAnswer : 0), small_number(where, most, "a place in those variables")};
 }
 
-Value value_of(std::string_view text) {
+Value message(std::string_view quoted, const OwnMapWords *own) {
+    if (own == nullptr || !own->message) {
+        throw Wrong("text in quotes is only for a map of a mod's own");
+    }
+    const int number = own->message(unquoted(quoted));
+    if (number <= 0) {
+        throw Wrong("there is no room for more messages");
+    }
+    return {kWhole << 16, static_cast<std::uint32_t>(number)};
+}
+
+Value value_of(std::string_view text, const OwnMapWords *own) {
+    if (text.starts_with('"')) {
+        return message(text, own);
+    }
     const bool number = !text.empty() && std::string_view("0123456789-.").find(text[0]) != std::string_view::npos;
-    return number ? constant(text) : variable(text);
+    return number ? constant(text) : variable(text, own);
 }
 
 class Writer {
 public:
+    explicit Writer(const OwnMapWords *own) : own_(own) {}
+
     Blob write(std::string_view text) {
         int line_number = 0;
         try {
@@ -430,6 +476,8 @@ private:
         }
     }
 
+    Value value(std::string_view text) const { return value_of(text, own_); }
+
     static void want(bool holds, const char *otherwise) {
         if (!holds) {
             throw Wrong(otherwise);
@@ -462,9 +510,9 @@ private:
             want(rest.size() >= 3, "\"if\" wants questions like: local.s32[0] == 1");
             const auto comparison = place_in(kComparisons, rest[1]);
             want(comparison.has_value(), "\"if\" compares with == != > < >= <=");
-            push(value_of(rest[0]));
+            push(value(rest[0]));
             words_.push_back(*comparison);
-            push(value_of(rest[2]));
+            push(value(rest[2]));
             count++;
             rest = rest.subspan(3);
             if (!rest.empty()) {
@@ -481,17 +529,17 @@ private:
 
     void write_set(const std::vector<std::string_view> &pieces) {
         const std::size_t head = words_.size();
-        const Value target = value_of(pieces[0]);
+        const Value target = value(pieces[0]);
         want((target.kind & 0xFF) != kConstant && (target.kind & kAnswer) == 0, "only a variable can be set");
         words_.push_back(0);
         push(target);
-        push(value_of(pieces[2]));
+        push(value(pieces[2]));
         for (std::size_t i = 3; i < pieces.size(); i += 2) {
             const auto operation = place_in(kOperators, pieces[i]);
             want(operation && i + 1 < pieces.size(), "wants + - * / % << >> & | between values");
             want(target.kind >> 16 != kFloat || *operation < 4, "a float has only + - * /");
             words_.push_back(*operation << 8 | kSetOperator);
-            push(value_of(pieces[i + 1]));
+            push(value(pieces[i + 1]));
         }
         words_.push_back(kSetEnd);
         words_[head] = kSet << 16 | static_cast<std::uint32_t>(words_.size() - head - 1);
@@ -513,7 +561,7 @@ private:
         want(rest.size() <= kMostArguments, "more than 16 values");
         words_.push_back(number << 16 | static_cast<std::uint32_t>(rest.size()));
         for (const std::string_view piece : rest) {
-            push(value_of(piece));
+            push(value(piece));
         }
     }
 
@@ -534,6 +582,7 @@ private:
         }
     }
 
+    const OwnMapWords *own_;
     std::vector<std::uint32_t> words_;
     std::map<std::string, std::size_t, std::less<>> labels_;
     std::vector<Jump> jumps_;
@@ -553,8 +602,8 @@ template <typename Make> auto tried(Make make, std::string *error) -> std::optio
 
 } // namespace
 
-std::optional<Blob> script_from_text(std::string_view text, std::string *error) {
-    return tried([&] { return Writer().write(text); }, error);
+std::optional<Blob> script_from_text(std::string_view text, std::string *error, const OwnMapWords *own) {
+    return tried([&] { return Writer(own).write(text); }, error);
 }
 
 std::optional<std::string> script_to_text(std::span<const std::uint8_t> script, std::string *error) {

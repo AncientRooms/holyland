@@ -672,6 +672,11 @@ typedef struct {
 } OwnMap;
 
 static OwnMap own_maps[CUSTOM_MAP_NUMBERS];
+static int map_problems;
+
+int port_mods_map_problems(void) {
+    return map_problems;
+}
 
 static void forget_own_map(OwnMap *map) {
     free(map->json);
@@ -699,6 +704,7 @@ static void gather_own_map(const char *folder, int number, int mod) { /* folder:
     glb = read_whole(path, &glb_size, MEMBER_MAX_BYTES);
     if (json == NULL || glb == NULL) {
         fprintf(stderr, "[mods]   maps/%03d has no map.json and map.glb that can be read; left out\n", number);
+        map_problems++;
         free(json);
         free(glb);
         return;
@@ -771,9 +777,13 @@ static void apply_map_changes(int map) {
     data = read_member(member, &size);
     if (data == NULL) {
         fprintf(stderr, "[mods] %s is not a map of the disc; its changes are left out\n", member);
+        map_problems++;
         return;
     }
     made = map_changes_apply(data, size, changes, count, read_member, &made_size);
+    for (i = 0; i < count; i++) {
+        map_problems += !changes[i].applied;
+    }
     if (made != NULL && port_disc_replace_member(member, made, (uint32_t)made_size)) {
         for (i = 0; i < count; i++) {
             uint64_t before = 0;
@@ -810,8 +820,42 @@ static void apply_all_map_changes(void) {
     map_file_count = 0;
 }
 
+static int message_in_use(const unsigned char *original, int id) {
+    return messages[id] != NULL || get32(original + (id + 1) * 4) != 0;
+}
+
+/* A text of a map's script, under the highest number that neither the disc nor a mod's text.json uses; the same text
+   twice has one number. Once every mod's text.json is read. */
+static int add_map_message(const char *text) {
+    static int last = MESSAGE_TABLE_WORDS - 1; /* the last number given */
+    uint32_t size = 0;
+    unsigned char *original;
+    int id;
+
+    for (id = MESSAGE_TABLE_WORDS - 2; id >= last; id--) {
+        if (messages[id] != NULL && strcmp(messages[id], text) == 0) {
+            return id;
+        }
+    }
+    original = read_member("font.txc", &size);
+    if (original == NULL || size < MESSAGE_TABLE_WORDS * 4) {
+        free(original);
+        return 0;
+    }
+    for (id = last - 1; id > 0 && message_in_use(original, id); id--) {
+    }
+    free(original);
+    if (id <= 0 || (messages[id] = strdup(text)) == NULL) {
+        return 0;
+    }
+    last = id;
+    text_found = 1;
+    return id;
+}
+
 /* All are made before any is put in: they take objects and sounds from the disc's maps, whatever numbers they have */
 static void build_own_maps(void) {
+    static const CustomMapGame game = {read_member, add_map_message};
     int i;
 
     for (i = 0; i < CUSTOM_MAP_NUMBERS; i++) {
@@ -821,9 +865,10 @@ static void build_own_maps(void) {
         if (map->json == NULL) {
             continue;
         }
-        map->file = custom_map_build(&map->source, read_member, &map->size, problem, sizeof(problem));
+        map->file = custom_map_build(&map->source, &game, &map->size, problem, sizeof(problem));
         if (map->file == NULL) {
             fprintf(stderr, "[mods] %s: map %03d is left out: %s\n", mod_id_at(map->mod), i, problem);
+            map_problems++;
         }
     }
     for (i = 0; i < CUSTOM_MAP_NUMBERS; i++) {
@@ -837,11 +882,13 @@ static void build_own_maps(void) {
         if (!port_disc_add_member(member, map->file, (uint32_t)map->size)) {
             fprintf(stderr, "[mods] %s: map %03d is left out: more new maps than the game has room for\n",
                     mod_id_at(map->mod), i);
+            map_problems++;
             forget_own_map(map);
             continue;
         }
         custom_map_title(map->source.json, map->source.json_size, map->title, sizeof(map->title));
-        fprintf(stderr, "[mods] %s made from %s (%zu bytes)\n", member, mod_id_at(map->mod), map->size);
+        fprintf(stderr, "[mods] %s made from %s (%.1f of %.1f MB)\n", member, mod_id_at(map->mod), (double)map->size / 0x100000,
+                (double)CUSTOM_MAP_MOST_BYTES / 0x100000);
         file_changed(member, map->mod);
     }
 }
@@ -867,6 +914,7 @@ static void link_own_maps_back(void) {
             }
             if (made == NULL || !port_disc_replace_member(member, made, (uint32_t)made_size)) {
                 fprintf(stderr, "[mods] no way back from %s to map %03d: %s\n", member, i, problem);
+                map_problems++;
             }
             free(made);
             free(data);
@@ -903,6 +951,7 @@ static void choose_start_map(void) {
         snprintf(member, sizeof(member), "%03d.map", mod->start_map);
         if (mod->start_map >= CUSTOM_MAP_NUMBERS || !port_disc_find_member(member, &lsn, &size)) {
             fprintf(stderr, "[mods] %s: a new game cannot start on map %d: there is none\n", mod->id, mod->start_map);
+            map_problems++;
             continue;
         }
         start_map = mod->start_map;

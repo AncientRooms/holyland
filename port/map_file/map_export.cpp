@@ -337,6 +337,7 @@ std::string export_json(const MapFile &map, std::span<const std::uint8_t> file, 
     add_text(root.get(), "made_from", map_fingerprint(file));
     cJSON *all_names = cJSON_AddObjectToObject(root.get(), "names");
     cJSON_AddItemToObject(all_names, "objects", names_json(names.object_kinds));
+    cJSON_AddItemToObject(all_names, "object_types", names_json(names.object_types));
     cJSON_AddItemToObject(all_names, "enemies", names_json(names.enemy_kinds));
     cJSON_AddItemToObject(all_names, "items", names_json(names.items));
     cJSON_AddItemToObject(root.get(), "lying_items",

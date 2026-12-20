@@ -107,6 +107,10 @@ void port_mods_open(const char *folder);
    mod's is used), -1: the game's own */
 int port_mods_start_map(void);
 
+/* How many of the mods' maps, changes to maps and links were left out at this start; the log says why
+   (--check-maps, which the map editor runs) */
+int port_mods_map_problems(void);
+
 /* The title a mod gave a map it made or replaced whole (maps/NNN/map.json), NULL: none */
 const char *port_mods_map_title(int map);
 

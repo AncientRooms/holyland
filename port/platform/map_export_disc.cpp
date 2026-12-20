@@ -62,6 +62,21 @@ std::string message(Bytes messages, std::size_t id) {
     return at != 0 ? game_text(messages, at, 64) : std::string();
 }
 
+// What a kind of object does (decomp: map_object/map_object_tables.c's handlers), for the editor's lists
+const char *object_type(std::uint8_t behaviour) {
+    static constexpr std::pair<std::uint8_t, const char *> kTypes[] = {
+        {1, "Door"}, {2, "Door"}, {3, "Remains"}, {4, "Chest"}, {6, "Door"}, {8, "Switch"}, {9, "Light"},
+        {11, "Thing to Examine"}, {12, "Symbol of Passage"}, {13, "Pedestal"}, {14, "Sinking Platform"}, {15, "Ladder"},
+        {16, "Trap"}, {17, "Door"}, {18, "Pitfall"}, {19, "Socket"}, {20, "Save Point"}, {21, "Container"},
+        {30, "Switch"}, {31, "Fading Object"}};
+    for (const auto &[number, name] : kTypes) {
+        if (number == behaviour) {
+            return name;
+        }
+    }
+    return nullptr;
+}
+
 void name_objects(const MapFile &map, MapNames &names) {
     constexpr std::uint32_t kJointed = 0x100;
     const std::vector<std::uint8_t> kinds = member("param/obj.prm"), messages = member("font.txc");
@@ -73,6 +88,9 @@ void name_objects(const MapFile &map, MapNames &names) {
         names.object_is_jointed.push_back(known && (get32(kinds, at) & kJointed) != 0);
         if (known) {
             names.object_kinds[kind] = message(messages, get16(kinds, at + 0x68));
+            if (const char *type = object_type(kinds[at])) {
+                names.object_types[kind] = type;
+            }
         }
     }
 }

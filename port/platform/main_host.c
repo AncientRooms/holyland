@@ -195,6 +195,7 @@
        --map-export MAP:DIR
                          write the map editor's files of a map (99:DIR) or of which maps there are (list:DIR)
                          into the folder, and exit: the game's data, not to be shared
+       --check-maps      make the mods' maps, say what is wrong with them, and exit: 1 when one was left out
        --record-input F  write what the pad and keyboard send as a pad script, to replay with --input
                          with the turns mouse look, the run key and twin-stick give the game (the
                          sound follows the game's clock); replay from the same start: --clock,
@@ -346,7 +347,7 @@ static void usage(const char *program) {
             "usage: %s --disc <image.iso|image.chd|folder> [--fast] [--door-speed N] [--game-speed N] [--frames N] [--input FILE] [--log FILE|-]\n"
             "          [--clock YYYY-MM-DDTHH:MM:SS] [--headless] [--no-gs] [--ps2-scanout] [--host-dir DIR]\n"
             "          [--dump-frames N,N,...] [--dump-dir DIR] [--stats]\n"
-            "          [--audio-dump FILE] [--no-audio] [--saves DIR|none] [--import-card FILE] [--mods DIR|none] [--map-export MAP|list:DIR]\n"
+            "          [--audio-dump FILE] [--no-audio] [--saves DIR|none] [--import-card FILE] [--mods DIR|none] [--map-export MAP|list:DIR] [--check-maps]\n"
             "          [--record-input FILE] [--state-save-at VBLANK[:SLOT|:FILE],...]\n"
             "          [--state-load [VBLANK:]SLOT|FILE] [--quick-save-at VBLANK[:SLOT|:FILE],...]\n"
             "          [--quick-load [VBLANK:]SLOT|FILE,...] [--widescreen[=SHAPE]] [--widescreen-hud-centred] [--fov N]\n"
@@ -382,6 +383,7 @@ static void parse_clock(const char *text) {
 
 static const char *gs_capture_at; /* --gs-capture-at (port/debug/gs_capture.c) */
 static const char *import_card;   /* --import-card: a memory card image whose saves are copied in (port/platform/card_import.c) */
+static int check_maps;            /* --check-maps: the mods' maps are made, then the program ends */
 static const char *map_export;    /* --map-export: the map editor's files are written instead of playing (port/map_export.h) */
 
 /* --flash-recorder off|on|SECONDS[,HEIGHT] */
@@ -533,6 +535,10 @@ static void parse_options(int argc, char **argv) {
         if (strcmp(option, "--native-widescreen") == 0 || strcmp(option, "--no-native-widescreen") == 0) {
             port_options.native_widescreen = strcmp(option, "--native-widescreen") == 0;
             port_options.native_widescreen_forced = 1;
+            continue;
+        }
+        if (strcmp(option, "--check-maps") == 0) {
+            check_maps = 1;
             continue;
         }
         if (strcmp(option, "--invincible") == 0) {
@@ -1311,6 +1317,9 @@ int main(int argc, char **argv) {
         exit(port_map_export(map_export) ? 0 : 1);
     }
     port_mods_open(port_options.mods); /* replacement files and text, read in place of the disc's */
+    if (check_maps) {
+        exit(port_mods_map_problems() != 0);
+    }
     port_state_take_build_id(); /* (before the plugins' hooks change the game's code: port/include/port/savestate.h) */
     port_mod_plugins_load(); /* the mods' plugins (port/include/port/mod_api.h) */
     open_save_folder();

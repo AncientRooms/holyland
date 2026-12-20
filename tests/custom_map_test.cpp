@@ -121,6 +121,12 @@ unsigned char *read_disc(const char *name, std::uint32_t *size) {
     return out;
 }
 
+int add_message(const char *text) {
+    return std::string_view(text) == "Hello" ? 8000 : 0;
+}
+
+const CustomMapGame kGame = {read_disc, add_message};
+
 // ---- A map.glb --------------------------------------------------------------------------------------------------------
 Blob two_rooms() {
     Picture picture{16, 16, {}};
@@ -143,7 +149,7 @@ Made build(const std::string &json, const Blob &glb, int number = 50) {
     std::size_t size = 0;
     std::array<char, 300> problem{};
     const std::unique_ptr<unsigned char, decltype(&std::free)> file(
-        custom_map_build(&source, read_disc, &size, problem.data(), problem.size()), &std::free);
+        custom_map_build(&source, &kGame, &size, problem.data(), problem.size()), &std::free);
     Made out{std::nullopt, std::nullopt, problem.data()};
     if (file) {
         out.map = MapFile::read({file.get(), size}, nullptr);
