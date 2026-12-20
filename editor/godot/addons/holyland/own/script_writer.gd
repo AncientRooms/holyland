@@ -7,6 +7,7 @@ const FRAMES := 30                  # the game's, a second
 const FIRST_SCRIPT := 20000         # numbers below are free for scripts typed by hand
 const LAST_FLAG := 63               # the map's saved flags are given out from here down; typed scripts use the first
 const ENTERED := 32767              # the script that starts with the map
+const FEET := 10.0                  # cm below a trigger's box that still count: it may stand on the floor as the player does
 const MOST_TRIGGERS := 12           # each has a script that goes on running, and the game runs 24
 
 ## The thing the actions now written belong to: its list, its number for scripts (0: the map itself), where it is
@@ -23,6 +24,7 @@ var _on_entry := PackedStringArray() # what has to be put back when the player c
 var _labels := 0
 var _triggers := 0
 var _flags := 0
+var _presence_kept := {}             # name -> true: it is put back on entry
 var _flag_of := {}                   # what a flag is for -> the flag
 
 
@@ -75,6 +77,33 @@ func release(name: String) -> void:
 		return
 	line("set_map_object_scripted %d 0" % id_of(name))
 	line("%s = 1" % _flag_for("released " + name))
+
+
+enum Presence {HERE = 1, GONE = 2}
+
+## Makes a thing or a creature be there, or not. It is so again when the player comes back; a creature that was killed
+## meanwhile is left as the game left it.
+func set_presence(name: String, presence: Presence) -> void:
+	var id := id_of(name)
+	var creature := list_of(name) == "enemies"
+	var commands := {Presence.HERE: "activate_map_object %d" % id, Presence.GONE: "deactivate_map_object %d" % id}
+	if creature:
+		commands = {Presence.HERE: "set_entity_flags %d 17 17" % id, Presence.GONE: "set_entity_flags %d 0 17" % id}
+	var kept := _flag_for("presence " + name)
+	line("%s = %d" % [kept, presence])
+	line(commands[presence])
+	if _presence_kept.has(name):
+		return
+	_presence_kept[name] = true
+	var skip := label()
+	if creature:
+		_on_entry.append("get_entity_counter %d >local.s32[0]" % id)
+		_on_entry.append("if local.s32[0] == 0 else %s" % skip)
+	for each: Presence in commands:
+		var next := label()
+		_on_entry.append_array(["if %s == %d else %s" % [kept, each, next], commands[each], "%s:" % next])
+	if creature:
+		_on_entry.append("%s:" % skip)
 
 
 func move_room(name: String, by: Vector3, seconds: float) -> void:
@@ -135,7 +164,7 @@ func add_trigger(low: Vector3, high: Vector3, only_once: bool, actions: Array) -
 	if what == 0:
 		return
 	var inside := "if %s else " % " and ".join(["player.f32[0] > " + number(low.x), "player.f32[0] < " + number(high.x),
-			"player.f32[4] > " + number(low.y), "player.f32[4] < " + number(high.y),
+			"player.f32[4] > " + number(low.y), "player.f32[4] < " + number(high.y + FEET),
 			"player.f32[8] > " + number(low.z), "player.f32[8] < " + number(high.z)])
 	var watch := FIRST_SCRIPT + _scripts.size()
 	var once := flag() if only_once else ""

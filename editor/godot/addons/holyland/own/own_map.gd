@@ -7,7 +7,7 @@ const RoomMeshes := preload("room_meshes.gd")
 const FIRST_NUMBER := 1
 const LAST_NUMBER := 127            # the saves have room for as many
 const DRAWS := ["As in Godot", "Solid", "With Holes", "See-through", "Added Light"]
-const COLLISIONS := ["As Its Slope Says", "None", "Floor", "Wall", "Ceiling", "Water", "Hazard", "Barrier to Creatures"]
+const COLLISIONS := ["As Its Slope Says", "None", "Floor", "Wall", "Ceiling", "Water (No Floor)", "Hazard (No Floor)", "Barrier to Creatures"]
 
 @export var title := "New Map"
 ## The music, by its number on the disc (1 to 21). 0: the music of the map the sounds are from.

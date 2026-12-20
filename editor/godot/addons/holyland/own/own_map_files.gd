@@ -12,6 +12,8 @@ const RoomMeshes := preload("room_meshes.gd")
 const ScriptWriter := preload("script_writer.gd")
 const Space := preload("../map_space.gd")
 const SCENES := "res://my_maps"
+const SAMPLES := "res://samples"
+const WALL := 0.5 # how thick a new room's are, in metres
 const DRAWS := ["", "solid", "cutout", "mixed", "added"]
 const COLLISIONS := ["", "none", "floor", "wall", "ceiling", "water", "hazard", "barrier"]
 const MOST_IDS := 255
@@ -61,22 +63,51 @@ static func new_map(number: int, title: String) -> OwnMap:
 	return map
 
 
-## A box to be inside of, to change or to throw away
+## A box to be inside of, to change or to throw away. A door is one more box under "Walls", set to Subtraction.
 static func starting_room(name: String) -> HolylandRoom:
 	var room := HolylandRoom.new()
 	room.name = name
-	var box := CSGBox3D.new()
-	box.name = "Walls"
-	box.size = Vector3(10, 4, 10)
-	box.position.y = 2
-	box.flip_faces = true
-	box.material = load("res://addons/holyland/own/stone.tres")
-	room.add_child(box)
+	room.add_child(walls(Vector3(10, 4, 10), load("res://addons/holyland/own/stone.tres")))
 	return room
+
+
+## Walls round a space whose floor is in the middle of the room's node
+static func walls(inside: Vector3, material: Material) -> CSGCombiner3D:
+	var out := CSGCombiner3D.new()
+	out.name = "Walls"
+	out.add_child(block("Solid", Vector3(0, inside.y / 2, 0), inside + Vector3.ONE * WALL * 2, material, CSGShape3D.OPERATION_UNION))
+	out.add_child(block("Inside", Vector3(0, inside.y / 2, 0), inside, material, CSGShape3D.OPERATION_SUBTRACTION))
+	return out
+
+
+static func block(name: String, at: Vector3, size: Vector3, material: Material, operation: CSGShape3D.Operation) -> CSGBox3D:
+	var out := CSGBox3D.new()
+	out.name = name
+	out.position = at
+	out.size = size
+	out.material = material
+	out.operation = operation
+	return out
+
+
+## Puts the sample maps among one's own; those whose number is taken are left. What was copied.
+static func copy_samples() -> Array[int]:
+	var out: Array[int] = []
+	DirAccess.make_dir_recursive_absolute(SCENES)
+	for file in DirAccess.get_files_at(SAMPLES):
+		var number := int(file.get_basename())
+		if file.get_extension() == "tscn" and not FileAccess.file_exists(scene_path(number)) \
+				and DirAccess.copy_absolute(SAMPLES.path_join(file), scene_path(number)) == OK:
+			out.append(number)
+	return out
 
 
 ## Writes the map into the mod. False when it was not; `notes`: what the person should know.
 static func save(map: OwnMap, notes: PackedStringArray) -> bool:
+	for record in map.records():
+		if record.source().problem != "":
+			notes.append("The map is not in the mod: %s" % record.source().problem)
+			return false
 	var things := _things(map, notes)
 	var writer := ScriptWriter.new(things)
 	var json := _json(map, things, writer, notes)
@@ -188,7 +219,7 @@ static func _record(map: OwnMap, record: Record, things: Dictionary, writer: Scr
 	var id: int = things[String(record.name)].id
 	_numbered(out, id)
 	if record.list == "items":
-		out["item"] = record.values.item
+		out["item"] = record.all_values().item
 	else:
 		out["copy_of"] = [record.from_map if record.from_map != Record.THIS_MAP else MapData.FIRST_MAP, record.copy_of]
 	var events: Dictionary = Record.EVENTS[record.list]

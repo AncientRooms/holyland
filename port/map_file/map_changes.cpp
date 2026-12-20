@@ -184,25 +184,10 @@ Problem add_all(Change &change, ListId list, const cJSON *entries) {
     return "";
 }
 
-// The items that can lie in a map: its own, and those its enemies drop
-std::set<int> items_of(const MapFile &map) {
-    std::set<int> out;
-    for (std::size_t i = 0; i < map.count(ListId::items); i++) {
-        out.insert(static_cast<int>(field_get(map.record(ListId::items, i), *field_named(ListId::items, "item"))));
-    }
-    for (std::size_t i = 0; i < map.count(ListId::enemies); i++) {
-        const auto enemy = map.record(ListId::enemies, i);
-        if (field_get(enemy, *field_named(ListId::enemies, "drops_item")) != 0) {
-            out.insert(static_cast<int>(field_get(enemy, *field_named(ListId::enemies, "item"))));
-        }
-    }
-    return out;
-}
-
 // The models of items the map had none of
 Problem add_item_models(Change &change) {
-    const std::set<int> before = items_of(change.original);
-    for (const int item : items_of(change.map)) {
+    const std::set<int> before = lying_items(change.original, change.disc);
+    for (const int item : lying_items(change.map, change.disc)) {
         if (before.contains(item)) {
             continue;
         }

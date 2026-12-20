@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <iterator>
 #include <memory>
+#include <set>
 #include <string_view>
 #include <vector>
 
@@ -243,6 +244,39 @@ Problem import_record(DiscFiles &disc, MapContents &to, ListId list, int number,
     clear_ties(record, list);
     into.insert(into.end(), record.begin(), record.end());
     return "";
+}
+
+// What the map's objects of the types that put out an item hold: their first parameter, 0 for nothing (decomp:
+// MapItem_PutOutForObject)
+static std::set<int> held_items(const MapFile &map, Bytes kinds) {
+    constexpr std::uint8_t kHolder = 3, kChest = 4, kContainer = 21; // (a kind's first byte)
+    const Field &kind = *field_named(ListId::objects, "kind"), &params = *field_named(ListId::objects, "params");
+    std::set<int> out;
+    for (std::size_t i = 0; i < map.count(ListId::objects); i++) {
+        const auto object = map.record(ListId::objects, i);
+        const std::size_t at = static_cast<std::size_t>(field_get(object, kind)) * kKindSize;
+        const int item = static_cast<int>(field_get(object, params, 0));
+        if (item > 0 && at < kinds.size() && (kinds[at] == kHolder || kinds[at] == kChest || kinds[at] == kContainer)) {
+            out.insert(item);
+        }
+    }
+    return out;
+}
+
+std::set<int> lying_items(const MapFile &map, DiscFiles &disc) {
+    constexpr int kNoItem = 0xFFFF;
+    std::set<int> out = held_items(map, disc.file("param/obj.prm"));
+    for (std::size_t i = 0; i < map.count(ListId::items); i++) {
+        out.insert(static_cast<int>(field_get(map.record(ListId::items, i), *field_named(ListId::items, "item"))));
+    }
+    for (std::size_t i = 0; i < map.count(ListId::enemies); i++) {
+        const auto enemy = map.record(ListId::enemies, i);
+        if (field_get(enemy, *field_named(ListId::enemies, "drops_item")) != 0) {
+            out.insert(static_cast<int>(field_get(enemy, *field_named(ListId::enemies, "item"))));
+        }
+    }
+    out.erase(kNoItem);
+    return out;
 }
 
 Problem import_item_model(DiscFiles &disc, MapContents &to, int item) {

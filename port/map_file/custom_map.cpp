@@ -672,15 +672,8 @@ private:
     }
 
     void import_item_models(const MapFile &map) {
-        const Field &item = *field_named(ListId::items, "item"), &drops = *field_named(ListId::enemies, "drops_item"),
-                    &dropped = *field_named(ListId::enemies, "item");
-        for (std::size_t i = 0; i < map.count(ListId::items); i++) {
-            must(import_item_model(disc_, out_, static_cast<int>(field_get(map.record(ListId::items, i), item))));
-        }
-        for (std::size_t i = 0; i < map.count(ListId::enemies); i++) {
-            if (field_get(map.record(ListId::enemies, i), drops) != 0) {
-                must(import_item_model(disc_, out_, static_cast<int>(field_get(map.record(ListId::enemies, i), dropped))));
-            }
+        for (const int item : lying_items(map, disc_)) {
+            must(import_item_model(disc_, out_, item));
         }
     }
 

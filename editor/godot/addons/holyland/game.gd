@@ -66,6 +66,7 @@ static func check_maps(mods: String, map: int) -> PackedStringArray:
 
 ## Forgets what was taken from the disc (another disc or program was chosen)
 static func forget_exports() -> void:
+	MapData.forget_all()
 	for name in DirAccess.get_directories_at(MapData.CACHE):
 		for file in ["map.json", "map.glb"]:
 			DirAccess.remove_absolute("%s/%s/%s" % [MapData.CACHE, name, file])

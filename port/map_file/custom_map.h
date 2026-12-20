@@ -33,8 +33,9 @@
      draw       "solid", "cutout" (what is clear is left out), "mixed" (see-through), "added" (light). Without it,
                 glTF's own alpha mode.
      collision  "auto" (sorted into floors, steps, walls and ceilings), "none", "floor", "wall", "ceiling" (stops magic
-                and sight, not the player), "water", "hazard" ("sound" is then what it does), "barrier" (stops
-                enemies only). Without it "auto", or "none" for what is drawn "added".
+                and sight, not the player), "water", "hazard" ("sound" is then what it does, 0: kills), "barrier"
+                (stops enemies only). Water and hazards hold nobody up: the floor is another material. Without it
+                "auto", or "none" for what is drawn "added".
      sound      what a floor or wall sounds like, 0 to 7
    sounds_of: the disc's map whose sounds (steps, doors, its objects') it has, 99 without it; its music too unless
    "settings" names one ("music": NNN of the disc's snd/bgmNNN).

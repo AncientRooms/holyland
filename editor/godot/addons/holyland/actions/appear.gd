@@ -1,5 +1,5 @@
 ## Makes a thing or a creature appear, or go. One that is not there from the start: turn on "Starts Off" (a thing), or
-## choose "When a script starts it" for "Start" (a creature).
+## choose "When a script starts it" for "Start" (a creature). It stays so when the player leaves and comes back.
 @tool
 class_name HolylandAppear
 extends HolylandAction
@@ -15,8 +15,4 @@ func _validate_property(property: Dictionary) -> void:
 
 
 func write(to: Writer) -> void:
-	var id := to.id_of(target)
-	if to.list_of(target) == "enemies":
-		to.line("set_entity_flags %d %d 17" % [id, 17 if what == 0 else 0])
-	else:
-		to.line("%s %d" % ["activate_map_object" if what == 0 else "deactivate_map_object", id])
+	to.set_presence(target, Writer.Presence.HERE if what == 0 else Writer.Presence.GONE)

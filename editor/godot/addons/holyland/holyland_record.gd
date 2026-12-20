@@ -24,7 +24,8 @@ const SKY := 0x80000000 # a room's flag: the dome the sky is drawn on
 @export_storage var from_map := THIS_MAP ## (added) the disc's map it is a copy from, when that is another one
 @export_storage var actions := {}    ## (in a map of your own) event -> Array of HolylandAction
 @export_storage var only_by_actions := false ## (there) a door the player cannot open until an action has
-@export_storage var values := {}     ## field -> value as the game has it, those in the transform left out
+@export_storage var values := {}     ## field -> value as the game has it, those in the transform left out; an added
+                                     ## one's only where they were changed, so that no scene holds the disc's
 
 var _visual: Node3D
 var _collision: Node3D
@@ -43,6 +44,13 @@ func disc_values() -> Dictionary:
 	return out
 
 
+## Every field outside the transform, changed or not
+func all_values() -> Dictionary:
+	var out := disc_values()
+	out.merge(values, true)
+	return out
+
+
 func set_up(data: MapData, in_list: String, number: int) -> void:
 	list = in_list
 	index = number
@@ -56,9 +64,13 @@ func set_up_added(data: MapData, in_list: String, of: int, from := THIS_MAP) -> 
 	index = ADDED
 	copy_of = of
 	from_map = from
-	take(data, data.record(list, of))
-	_drop_scripts()
-	name = "New %s" % data.name_of(list, values)
+	var there := data.record(list, of)
+	var place := {}
+	for field: String in MapData.PLACED:
+		if there.has(field):
+			place[field] = there[field]
+	take(data, place)
+	name = "New %s" % data.name_of(list, there)
 
 
 ## Every field in `from` (some or all of them), transform and the rest
@@ -186,7 +198,7 @@ func _marker(data: MapData) -> Node3D:
 		arrow.rotation = Vector3(ahead * PI / 2, 0, 0)
 		body.add_child(arrow)
 	var label := Label3D.new()
-	label.text = "Start" if list == "map" else data.name_of(list, values)
+	label.text = "Start" if list == "map" else data.name_of(list, all_values())
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.pixel_size = 0.004
 	label.position.y = height / 2 + 0.25
@@ -264,7 +276,7 @@ func _item_choices(data: MapData) -> Array:
 func _get(property: StringName) -> Variant:
 	if property == &"what":
 		var number := "new, a copy of %d" % copy_of if index == ADDED else "number %d" % index
-		return "%s (%s)" % [source().name_of(list, values), number] if source().problem == "" else number
+		return "%s (%s)" % [source().name_of(list, all_values()), number] if source().problem == "" else number
 	if _events().has(String(property)):
 		return actions.get(String(property), [])
 	if property == &"only_opened_by_actions":

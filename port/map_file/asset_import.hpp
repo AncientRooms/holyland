@@ -6,6 +6,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -30,6 +31,9 @@ private:
     std::map<std::string, Blob> files_;
     std::map<int, std::optional<MapContents>> maps_;
 };
+
+// The items that can lie in a map: its own, those its enemies drop and those its chests, graves and the like hold
+std::set<int> lying_items(const MapFile &map, DiscFiles &disc);
 
 // A copy of a record of map `number`'s list at the end of the same list of `to`, with what it is shown with. It has no
 // scripts, no id and no rooms it alone is seen from, and is there from the start. What `to` has already is used again.

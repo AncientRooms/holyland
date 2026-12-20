@@ -352,7 +352,7 @@ func _add_node(map: HolylandMap, folder: Node, node: Node3D) -> void:
 	undo.create_action("Add %s" % node.name.trim_prefix("New "), UndoRedo.MERGE_DISABLE, map)
 	undo.add_do_method(folder, "add_child", node, true)
 	undo.add_do_property(node, "owner", map)
-	for child in node.get_children(): # (a room comes with its walls)
+	for child in node.find_children("*", "", true, false): # (a room comes with its walls)
 		undo.add_do_property(child, "owner", map)
 	undo.add_do_reference(node)
 	undo.add_undo_method(folder, "remove_child", node)
@@ -481,6 +481,7 @@ func _mod_tab() -> Control:
 			say("%s/mod.json cannot be written." % ModFiles.folder()))
 	tab.add_child(_start)
 	_fill_starts()
+	tab.add_child(_button("Add Sample Maps", _add_samples))
 	tab.add_child(_button("Make Mod...", func() -> void:
 		var typed := {}
 		for detail: String in boxes:
@@ -490,6 +491,13 @@ func _mod_tab() -> Control:
 			return
 		_choose_file(EditorFileDialog.FILE_MODE_SAVE_FILE, ["*.hlmod ; Holyland mod"], _make_package)))
 	return tab
+
+
+func _add_samples() -> void:
+	var copied := OwnMapFiles.copy_samples()
+	_fill_maps()
+	say("The sample maps are here already." if copied.is_empty()
+			else "Added maps %s. Open and save each to put it in the mod." % ", ".join(copied.map(func(map: int) -> String: return "%03d" % map)))
 
 
 func _fill_starts() -> void:

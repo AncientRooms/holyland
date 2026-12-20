@@ -9,7 +9,8 @@ const PLACED: Array[String] = ["position", "rotation", "scale", "start_position"
 
 const FIRST_MAP := 99 # where the game starts: its lists stand for any map's (fields, room, items' names)
 
-static var _read := {} # map number -> MapData, shared by all that show it
+static var _read := {}  # map number -> MapData, shared by all that show it
+static var _tried := {} # map number -> true: taking it from the disc was tried
 
 var number := 0
 var title := ""
@@ -25,8 +26,11 @@ static func folder_of(map: int) -> String:
 	return "%s/%03d" % [CACHE, map]
 
 
-## A map of the disc. Its `problem` says when it could not be read.
+## A map of the disc, taken from it first if need be. Its `problem` says when it could not be read.
 static func of(map: int) -> RefCounted:
+	if not is_exported(map) and not _tried.has(map):
+		_tried[map] = true
+		load("res://addons/holyland/game.gd").export_map(map, PackedStringArray()) # (that script loads this one)
 	if not _read.has(map) or _read[map].problem != "":
 		_read[map] = new(map)
 	return _read[map]
@@ -35,6 +39,12 @@ static func of(map: int) -> RefCounted:
 ## (when a map was taken from the disc again)
 static func forget(map: int) -> void:
 	_read.erase(map)
+	_tried.erase(map)
+
+
+static func forget_all() -> void:
+	_read.clear()
+	_tried.clear()
 
 
 static func is_exported(map: int) -> bool:
@@ -44,7 +54,7 @@ static func is_exported(map: int) -> bool:
 func _init(map: int) -> void:
 	number = map
 	if not is_exported(map):
-		problem = "Map %03d has not been taken from your disc yet. Open it from the Holyland dock." % map
+		problem = "Map %03d could not be taken from your disc. Choose Holyland and the disc in the Holyland dock, then open this map again." % map
 		return
 	var text := FileAccess.get_file_as_string(folder_of(map) + "/map.json")
 	var read: Variant = JSON.parse_string(text)

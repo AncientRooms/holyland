@@ -88,6 +88,7 @@ Blob disc_file(std::string_view name) {
             put16(kinds, kind * 0x80 + 4, 0);
             put16(kinds, kind * 0x80 + 6, 0xFFFF);
         }
+        kinds[kBox * 0x80] = 4; // a chest
         return kinds;
     }
     if (name == "param/item_nam.prm") {
@@ -290,6 +291,8 @@ void changes() {
           same && same->plain_models.size() == 2 && same->objects.size() == 0x180 && own == 2);
     const auto drop = changed("099.map", R"({"enemies": [{"copy_of": 0, "drops_item": 1, "item": 3}]})", &own);
     check("what an enemy drops can be seen", drop && drop->item_models.size() == 1);
+    const auto held = changed("099.map", R"({"objects": [{"copy_of": 0, "params": [3, 0, 0, 0, 0, 0, 0, 0]}]})", &own);
+    check("what a chest holds can be seen", held && held->item_models.size() == 1);
     check("what is not there is refused", !changed("099.map", R"({"objects": [{"copy_of": [97, 0]}]})", &own));
 }
 

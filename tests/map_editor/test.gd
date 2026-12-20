@@ -120,7 +120,33 @@ func _own_maps(dock: Dock) -> void:
 	map.rooms()[0].link = "To Map 121"
 	EditorInterface.save_scene()
 	_check("  both are made", Game.check_maps(ModFiles.MODS, 120).size() == 1 and Game.check_maps(ModFiles.MODS, 121).size() == 1)
+	_check("  with one material for the rooms that share it", _materials_in(OwnMapFiles.folder(120) + "/map.glb") == ["Stone"])
+	await _samples(dock)
 	_check("a new game starts there", ModFiles.set_start_map(120) and ModFiles.start_map() == 120)
+
+
+func _samples(dock: Dock) -> void:
+	dock._add_samples()
+	for number: int in [60, 61, 62]:
+		dock.open_map(number)
+		await _frames(5)
+		var map := dock.current_map() as OwnMap
+		_check("sample map %d opens" % number, map != null and map.number == number)
+		_check("  names the disc's things without holding their data", map.records().all(
+				func(record: Record) -> bool: return not record.values.has("kind")))
+		EditorInterface.save_scene()
+	for number: int in [60, 61, 62]:
+		var made := Game.check_maps(ModFiles.MODS, number)
+		_check("  and the game makes map %d of it" % number, made.size() == 1 and made[0].contains("made from"))
+
+
+func _materials_in(path: String) -> Array:
+	var file := FileAccess.open(path, FileAccess.READ)
+	file.seek(12)
+	var size := file.get_32()
+	file.seek(20)
+	var gltf: Dictionary = JSON.parse_string(file.get_buffer(size).get_string_from_utf8())
+	return gltf.materials.map(func(material: Dictionary) -> String: return material.name)
 
 
 func _every_action(map: OwnMap) -> Array:

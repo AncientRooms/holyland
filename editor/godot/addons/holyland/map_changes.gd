@@ -117,6 +117,10 @@ static func difference_of(root: Node3D, record: Record) -> Dictionary:
 		if field.editable and not MapData.PLACED.has(field.name) and record.values.has(field.name) \
 				and not _same(record.values[field.name], disc[field.name]):
 			out[field.name] = record.values[field.name]
+	if record.from_map != Record.THIS_MAP: # (a copy from another map is there from the start unless this is said)
+		for field: String in ["starts_off", "start"]:
+			if disc.has(field):
+				out[field] = record.values.get(field, disc[field])
 	return out
 
 
