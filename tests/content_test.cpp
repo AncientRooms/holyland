@@ -1,0 +1,155 @@
+// Mods' items (port/content): numbers, the tables made longer, changes, shops, and what is wrong told and left out.
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+#include "content.hpp"
+
+using namespace port::content;
+
+static int failed, checks;
+
+static void check(bool ok, const char *what) {
+    checks++;
+    if (!ok) {
+        failed++;
+        std::printf("FAIL %s\n", what);
+    }
+}
+
+struct Game {
+    std::array<Bytes, 4> tables;
+    std::vector<std::string> problems, texts;
+    Tools tools;
+
+    Game() {
+        for (int t = 0; t < 4; t++) {
+            const TableInfo &info = table_info(static_cast<ItemTable>(t));
+            tables[t].resize(static_cast<std::size_t>(info.disc_rows) * info.record_size);
+            for (std::size_t i = 0; i < tables[t].size(); i++) {
+                tables[t][i] = static_cast<std::uint8_t>(i / info.record_size * 7 + i % info.record_size + t);
+            }
+        }
+        tools.add_message = [this](const char *text) { texts.push_back(text); return 8000 - static_cast<int>(texts.size()); };
+        tools.write_name = [](const char *name, std::uint8_t *to, std::size_t room) {
+            std::memset(to, 0xFF, room);
+            std::memcpy(to, name, std::min(std::strlen(name), room));
+        };
+        tools.problem = [this](const std::string &line) { problems.push_back(line); };
+    }
+    const std::uint8_t *row(ItemTable table, int item) const {
+        const TableInfo &info = table_info(table);
+        return tables[static_cast<std::size_t>(table)].data() + static_cast<std::size_t>(item - info.first_item) * info.record_size;
+    }
+    bool told(const char *part) const {
+        for (const std::string &line : problems) {
+            if (line.find(part) != std::string::npos) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+static int get16(const std::uint8_t *p) { return static_cast<std::int16_t>(p[0] | p[1] << 8); }
+
+static void items_are_made() {
+    Game game;
+    const Game before;
+    Content content;
+    content.add("b-mod", R"({"format": 1, "items": {"key": {"like": 47, "name": "Iron Key", "text": "Cold."}}})", game.tools);
+    content.add("a-mod", R"({"format": 1, "items": {
+        "sword": {"like": 183, "name": "Thirst", "attack": [40, 0, -5, 0, 0, 0, 0, 0, 1], "weight": 1.2, "reach": 320.5},
+        "helm": {"like": 273, "defence": [1, 2, 3, 4, 5, 6, 7, 8, 9]},
+        "herb": {"like": 6, "hp_heal": 300, "only_one": true, "after_use": 2, "turns_into": "b-mod/key"}}})", game.tools);
+    content.build(game.tables, game.tools);
+
+    check(game.problems.empty(), "nothing is wrong");
+    check(content.limit() == 384, "four items after the game's");
+    check(content.number("b-mod/key") == 380 && content.number("a-mod/helm") == 381 && content.number("a-mod/herb") == 382 &&
+              content.number("a-mod/sword") == 383, "mods in their order, items by name");
+    check(content.number("23") == 23 && content.number("380") == -1 && content.number("key") == -1, "the game's by number");
+    check(std::strcmp(content.name(383), "a-mod/sword") == 0 && content.name(23) == nullptr, "a number's name");
+    check(content.like(383) == 183 && content.like(23) == 23 && content.like(384) == -1 && content.like(-1) == -1, "what each is like");
+    check(content.text(380) == 7999 && content.text(381) == 0 && game.texts[0] == "Cold.", "the text is the game's message");
+
+    const std::uint8_t *sword = game.row(ItemTable::weapon, 383), *like = before.row(ItemTable::weapon, 183);
+    check(get16(sword) == 40 && get16(sword + 4) == -5 && get16(sword + 16) == 1, "its attack");
+    float reach = 0;
+    std::memcpy(&reach, sword + 0x74, 4);
+    check(reach == 320.5f, "its reach");
+    check(std::memcmp(sword + 0x12, like + 0x12, 0x74 - 0x12) == 0, "the rest of the weapon as the one it is like");
+    check(game.row(ItemTable::name, 383)[0x33] == 12, "1.2 kg in tenths");
+    check(std::memcmp(game.row(ItemTable::name, 383), "Thirst\xFF", 7) == 0, "its name");
+    check((game.row(ItemTable::name, 383)[0x32] & 0x0C) == 0x04, "it is there to be had");
+    check(get16(game.row(ItemTable::worn, 381) + 16) == 9, "the helmet's defence");
+    const std::uint8_t *herb = game.row(ItemTable::carried, 382);
+    check(get16(herb + 4) == 300 && (herb[0x0E] & 2) != 0 && herb[1] >> 4 == 2 && get16(herb + 2) == 380, "the herb's fields, and another mod's item");
+    for (int t = 0; t < 4; t++) {
+        check(std::memcmp(game.tables[t].data(), before.tables[t].data(), before.tables[t].size()) == 0, "the game's own rows are as they were");
+    }
+}
+
+static void changes_and_shops() {
+    Game game;
+    Content content;
+    content.add("one", R"({"format": 1, "changes": {"6": {"hp_heal": 80, "mp_heal": 5}},
+        "items": {"tea": {"like": 6}},
+        "shops": {"0": {"tea": {"stock": 3, "price": 40, "pays": 4}, "6": {"stock": "endless"}}}})", game.tools);
+    content.add("two", R"({"format": 1, "changes": {"6": {"hp_heal": 90}}, "shops": {"4": {"one/tea": {"price": 0}}}})", game.tools);
+    content.build(game.tables, game.tools);
+    check(game.problems.empty(), "nothing is wrong with them");
+    const std::uint8_t *herb = game.row(ItemTable::carried, 6);
+    check(get16(herb + 4) == 90 && get16(herb + 6) == 5, "two mods' changes to one item, field by field");
+    check(get16(game.row(ItemTable::carried, 380) + 4) == 90, "an item like it is like it as changed");
+    const auto &lines = content.shop_lines();
+    check(lines.size() == 3, "three lines");
+    check(lines.size() == 3 && lines[0].shop == 0 && lines[0].item == 380 && lines[0].stock == 3 && lines[0].price == 40 && lines[0].pays == 4, "a mod's own item in a shop");
+    check(lines.size() == 3 && lines[1].item == 6 && lines[1].stock == PORT_CONTENT_ENDLESS && lines[1].price == -1, "an endless one");
+    check(lines.size() == 3 && lines[2].shop == 4 && lines[2].item == 380 && lines[2].stock == -1 && lines[2].price == 0, "another mod's item");
+}
+
+static void what_is_wrong() {
+    Game game;
+    Content content;
+    check(!content.add("m", "{", game.tools) && !content.add("m", R"({"format": 2})", game.tools) && !content.add("m", "[]", game.tools), "not ours");
+    check(content.empty(), "and nothing taken");
+    game.problems.clear();
+    content.add("m", R"({"format": 1, "items": {
+        "Big": {"like": 6}, "123": {"like": 6}, "far": {"like": 380}, "none": {}, "word": 5,
+        "ok": {"like": 6, "attack": [1,2,3,4,5,6,7,8,9], "hp_heal": 70000, "mp_heal": "x", "cures": 64, "odd": 1, "turns_into": "nowhere"},
+        "blade": {"like": 160, "attack": [1, 2], "ammunition": 380}},
+        "changes": {"380": {}, "x": {}, "7": 3},
+        "shops": {"5": {}, "x": {}, "2": {"nothing": {}, "ok": {"stock": 100}, "6": 4}}})", game.tools);
+    content.build(game.tables, game.tools);
+    check(content.limit() == 382, "only the two good ones");
+    for (const char *part : {"m/Big is left out", "m/123 is left out", "m/far is left out", "m/none is left out", "m/word is left out",
+                             "m/ok: \"attack\"", "m/ok: \"hp_heal\"", "m/ok: \"mp_heal\"", "m/ok: \"cures\"", "m/ok: \"odd\"", "m/ok: \"turns_into\"",
+                             "m/blade: \"attack\"", "m/blade: \"ammunition\"", "item 380 is left out", "item x is left out", "item 7 is left out",
+                             "shop 2's \"nothing\"", "shop 2's \"ok\"", "shop 2's \"6\"", "a shop is left out"}) {
+        check(game.told(part), part);
+    }
+    check(content.shop_lines().empty(), "no line of a shop");
+}
+
+static void thousands() {
+    Game game;
+    Content content;
+    std::string json = R"({"format": 1, "items": {)";
+    for (int i = 0; i < 4000; i++) {
+        json += (i ? ", \"i" : "\"i") + std::to_string(i) + "\": {\"like\": " + std::to_string(i % 380) + "}";
+    }
+    content.add("many", json + "}}", game.tools);
+    content.build(game.tables, game.tools);
+    check(content.limit() == PORT_CONTENT_ITEM_ROOM, "as many as there is room for");
+    check(game.problems.size() == 4000 - (PORT_CONTENT_ITEM_ROOM - 380), "the rest told of");
+}
+
+int main() {
+    items_are_made();
+    changes_and_shops();
+    what_is_wrong();
+    thousands();
+    std::printf("%d of %d checks failed\n", failed, checks);
+    return failed != 0;
+}

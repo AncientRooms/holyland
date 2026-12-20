@@ -24,6 +24,12 @@ struct ModPlace {
     float rotation[3];
 };
 
+struct LyingItem {
+    std::string map, item; // "<mod>/<name>", or a number: the disc's
+    int trigger;           // -1: dropped
+    std::uint8_t record[PORT_MOD_SAVE_RECORD];
+};
+
 class ModSection {
 public:
     static constexpr std::uint32_t kVersion = 1;
@@ -45,6 +51,21 @@ public:
     std::vector<std::string> numbers() const;
     void forget_numbers(); // a save about to be written: no map is in play until set_map says so
 
+    std::string item_numbers() const; // "" none
+    void set_item_numbers(const std::string &hash);
+
+    std::optional<PortModItemState> item(const std::string &name) const;
+    void set_item(const std::string &name, const PortModItemState *state); // nullptr: no entry
+
+    std::string held(PortModHeld where) const; // "" nothing
+    void set_held(PortModHeld where, const std::string &item);
+    void forget_held();
+
+    std::vector<LyingItem> lying() const;
+    void set_lying(const std::vector<LyingItem> &lying);
+
+    void forget_idle_mods(); // those it has nothing of now
+
     std::optional<ModPlace> place() const;
     void set_place(const ModPlace *place); // nullptr: the image's
 
@@ -54,6 +75,7 @@ private:
     };
     explicit ModSection(cJSON *root) : root_(root) {}
     cJSON *object(const char *name); // the member, made when it is not there
+    bool has_things_of(const std::string &mod) const;
     std::unique_ptr<cJSON, Delete> root_;
 };
 

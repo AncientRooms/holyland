@@ -77,6 +77,31 @@ void replace(cJSON *object, const char *name, cJSON *item) {
     cJSON_AddItemToObject(object, name, item);
 }
 
+// an entry of a table, and the table when it was its last
+void forget(cJSON *object, const char *table, const char *name) {
+    cJSON *entries = cJSON_GetObjectItemCaseSensitive(object, table);
+    cJSON_DeleteItemFromObjectCaseSensitive(entries, name);
+    if (entries != nullptr && entries->child == nullptr)
+        cJSON_DeleteItemFromObjectCaseSensitive(object, table);
+}
+
+std::uint8_t byte_of(const cJSON *number) { // 0: not one
+    return cJSON_IsNumber(number) && number->valuedouble >= 0 && number->valuedouble <= 255 ? (std::uint8_t)number->valueint : 0;
+}
+
+std::string name_or_number(const cJSON *item) {
+    if (cJSON_IsNumber(item))
+        return std::to_string(item->valueint);
+    return cJSON_IsString(item) ? item->valuestring : "";
+}
+
+bool any_set(std::span<const std::uint8_t> bytes) {
+    return std::any_of(bytes.begin(), bytes.end(), [](std::uint8_t byte) { return byte != 0; });
+}
+
+constexpr const char *kHeld[PORT_MOD_HELD_COUNT] = {"weapon", "shield", "helm", "armor", "gauntlet",
+                                                    "boot", "ring", "bracelet", "amulet", "shortcut"};
+
 bool get_vector(const cJSON *object, const char *name, float out[3]) {
     const cJSON *list = cJSON_GetObjectItemCaseSensitive(object, name);
     if (!cJSON_IsArray(list) || cJSON_GetArraySize(list) != 3)
@@ -188,7 +213,7 @@ void ModSection::set_map(const std::string &name, int number, const PortModMapSt
         cJSON_AddTrueToObject(entry, "visited");
     for (const Table &table : kTables) {
         std::span<const std::uint8_t> row(bytes + table.offset, table.size);
-        if (std::any_of(row.begin(), row.end(), [](std::uint8_t byte) { return byte != 0; }))
+        if (any_set(row))
             cJSON_AddStringToObject(entry, table.name, to_hex(row).c_str());
     }
     replace(object("maps"), name.c_str(), entry);
@@ -210,6 +235,114 @@ void ModSection::forget_numbers() {
     cJSON *map;
     cJSON_ArrayForEach(map, cJSON_GetObjectItemCaseSensitive(root_.get(), "maps"))
         cJSON_DeleteItemFromObjectCaseSensitive(map, "number");
+}
+
+std::string ModSection::item_numbers() const {
+    return text_of(root_.get(), "item_numbers");
+}
+
+void ModSection::set_item_numbers(const std::string &hash) {
+    cJSON_DeleteItemFromObjectCaseSensitive(root_.get(), "item_numbers");
+    if (!hash.empty())
+        cJSON_AddStringToObject(root_.get(), "item_numbers", hash.c_str());
+}
+
+std::optional<PortModItemState> ModSection::item(const std::string &name) const {
+    const cJSON *entry =
+        cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(root_.get(), "items"), name.c_str());
+    if (!cJSON_IsObject(entry))
+        return std::nullopt;
+    PortModItemState state{};
+    const cJSON *shops = cJSON_GetObjectItemCaseSensitive(entry, "shops");
+    state.count = byte_of(cJSON_GetObjectItemCaseSensitive(entry, "count"));
+    for (int shop = 0; shop < PORT_MOD_SAVE_SHOPS; shop++)
+        state.shop_stock[shop] = byte_of(cJSON_GetArrayItem(shops, shop));
+    state.closed = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(entry, "closed"));
+    from_hex(cJSON_GetObjectItemCaseSensitive(entry, "level"), state.level);
+    return state;
+}
+
+void ModSection::set_item(const std::string &name, const PortModItemState *state) {
+    if (state == nullptr) {
+        forget(root_.get(), "items", name.c_str());
+        return;
+    }
+    cJSON *entry = cJSON_CreateObject();
+    if (state->count != 0)
+        cJSON_AddNumberToObject(entry, "count", state->count);
+    if (any_set(state->shop_stock)) {
+        cJSON *shops = cJSON_AddArrayToObject(entry, "shops");
+        for (std::uint8_t stock : state->shop_stock)
+            cJSON_AddItemToArray(shops, cJSON_CreateNumber(stock));
+    }
+    if (state->closed)
+        cJSON_AddTrueToObject(entry, "closed");
+    if (any_set(state->level))
+        cJSON_AddStringToObject(entry, "level", to_hex(state->level).c_str());
+    replace(object("items"), name.c_str(), entry);
+}
+
+std::string ModSection::held(PortModHeld where) const {
+    return text_of(cJSON_GetObjectItemCaseSensitive(root_.get(), "held"), kHeld[where]);
+}
+
+void ModSection::set_held(PortModHeld where, const std::string &item) {
+    replace(object("held"), kHeld[where], cJSON_CreateString(item.c_str()));
+}
+
+void ModSection::forget_held() {
+    cJSON_DeleteItemFromObjectCaseSensitive(root_.get(), "held");
+}
+
+std::vector<LyingItem> ModSection::lying() const {
+    std::vector<LyingItem> out;
+    const cJSON *entry;
+    cJSON_ArrayForEach(entry, cJSON_GetObjectItemCaseSensitive(root_.get(), "lying")) {
+        const cJSON *trigger = cJSON_GetObjectItemCaseSensitive(entry, "trigger");
+        LyingItem one{name_or_number(cJSON_GetObjectItemCaseSensitive(entry, "map")), text_of(entry, "item"),
+                      cJSON_IsNumber(trigger) ? byte_of(trigger) : -1, {}};
+        from_hex(cJSON_GetObjectItemCaseSensitive(entry, "record"), one.record);
+        if (!one.map.empty() && !one.item.empty())
+            out.push_back(one);
+    }
+    return out;
+}
+
+void ModSection::set_lying(const std::vector<LyingItem> &lying) {
+    cJSON_DeleteItemFromObjectCaseSensitive(root_.get(), "lying");
+    cJSON *list = lying.empty() ? nullptr : cJSON_AddArrayToObject(root_.get(), "lying");
+    for (const LyingItem &one : lying) {
+        cJSON *entry = cJSON_CreateObject();
+        cJSON_AddStringToObject(entry, "map", one.map.c_str());
+        cJSON_AddStringToObject(entry, "item", one.item.c_str());
+        if (one.trigger >= 0)
+            cJSON_AddNumberToObject(entry, "trigger", one.trigger);
+        else
+            cJSON_AddStringToObject(entry, "record", to_hex(one.record).c_str());
+        cJSON_AddItemToArray(list, entry);
+    }
+}
+
+bool ModSection::has_things_of(const std::string &mod) const {
+    const std::string start = mod + "/";
+    for (const char *table : {"maps", "items"}) {
+        const cJSON *entry;
+        cJSON_ArrayForEach(entry, cJSON_GetObjectItemCaseSensitive(root_.get(), table)) {
+            if (entry->string != nullptr && std::string_view(entry->string).starts_with(start))
+                return true;
+        }
+    }
+    const auto all = lying();
+    return std::any_of(all.begin(), all.end(), [&](const LyingItem &one) {
+        return one.map.starts_with(start) || one.item.starts_with(start);
+    });
+}
+
+void ModSection::forget_idle_mods() {
+    for (const ModName &mod : mods()) {
+        if (!has_things_of(mod.id))
+            forget(root_.get(), "mods", mod.id.c_str());
+    }
 }
 
 std::optional<ModPlace> ModSection::place() const {

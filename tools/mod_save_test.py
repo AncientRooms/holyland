@@ -5,10 +5,12 @@
   - a save made in a mod's own map loads there again, with what the map keeps
   - the old build loads that save too, in the disc's map where the player last stood
   - with the mod off the save loads, and saved again it still has the mod's part, which is back with the mod
+  - a mod's items carried, in hand and worn (port/include/port/content.h; a mod made here): the game's own part of the
+    save is that of a game that never had them, and they are all back under other numbers
 
   tools/mod_save_test.py --kf4 out/linux-clang/kf4 --old <older build>/kf4 --disc <image> --mods <a mods folder>
 
-The mods folder has one mod, with a map of its own that new games start on. About half a minute.
+The mods folder has one mod, with a map of its own that new games start on. About a quarter of a minute.
 """
 import argparse
 import json
@@ -77,6 +79,56 @@ def loaded(log):
     return (int(found[1], 16), float(found[2]), found[5]) if found else (None, 0, log[-600:])
 
 
+ARMS = {"format": 1, "items": {
+    "axe": {"like": 160, "name": "Test Axe", "text": "An axe.", "attack": [99, 0, 0, 0, 0, 0, 0, 0, 0]},
+    "hat": {"like": 255, "name": "Test Hat"},
+    "tea": {"like": 6, "name": "Test Tea", "hp_heal": 7}}}
+FIRST = {"format": 1, "items": {f"thing_{i}": {"like": i} for i in range(1, 300)}}  # its items push the others' numbers on
+
+
+def write_mod(mods, name, content):
+    (mods / name).mkdir(parents=True)
+    (mods / name / "mod.json").write_text(json.dumps({"name": name.title(), "version": "1"}))
+    (mods / name / "content.json").write_text(json.dumps(content))
+
+
+def items(work, now, old, disc):
+    """A mod's items through a save"""
+    alone, with_more = work / "alone", work / "with_more"
+    write_mod(alone, "arms", ARMS)
+    write_mod(with_more, "arms", ARMS)
+    write_mod(with_more, "a-first", FIRST)
+    walk = (ROOT / "tests/walk.pad").read_text()
+
+    def run(kf4, name, mods, options):
+        save = work / ("items-" + name)
+        log = play(kf4, disc, work / ("run-items-" + name), str(mods), walk, ["--quick-save-at", f"{PLAYED}:{save}", *options], PLAYED + 60)
+        return Save(save), log
+
+    gifts = ["--give", "+arms/axe,+arms/hat,arms/tea*3"]
+    with ThreadPoolExecutor(2) as pool:
+        never = pool.submit(run, now, "never", "none", [])
+        given = pool.submit(run, now, "given", alone, gifts)
+    (never, _), (given, log) = never.result(), given.result()
+    check("items given", log.count("event: give: arms/") == 3, log[-400:])
+    section = given.mods or {}
+    check("they are in the save by name", section.get("held") == {"weapon": "arms/axe", "helm": "arms/hat"} and
+          section["items"]["arms/tea"]["count"] == 3 and set(section["items"]) == {"arms/axe", "arms/hat", "arms/tea"}, str(section)[:300])
+    check("  and the game's own part is as if they had never been", given.image == never.image)
+
+    load = ["--quick-load", f"1900:{work / 'items-given'}"]
+    with ThreadPoolExecutor(3) as pool:
+        moved = pool.submit(run, now, "moved", with_more, load)
+        without = pool.submit(run, now, "without", "none", load)
+        on_old = pool.submit(run, old, "on-old", "none", load)
+    (moved, log), (without, _), (_, old_log) = moved.result(), without.result(), on_old.result()
+    same = lambda name: (moved.mods or {}).get(name) == section.get(name)
+    check("loaded with 299 items before them: all there", same("items") and same("held"), str(moved.mods)[:300] + log[-300:])
+    check("the old build loads it", loaded(old_log)[0] == 0x63, old_log[-300:])
+    check("without the mod: kept, but no more in hand", (without.mods or {}).get("items") == section.get("items") and
+          "held" not in (without.mods or {}), str(without.mods)[:300])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for name in ("kf4", "old", "disc", "mods"):
@@ -129,6 +181,7 @@ def main():
         back = Save(work / "back").mods["maps"]
         check("  and the mod's maps are as they were", {n: s.get("script_flags") for n, s in back.items()} ==
               {n: s.get("script_flags") for n, s in maps.items()})
+        items(work, now, old, args.disc)
         if failed:
             print("--- the runs' last lines")
             for log in sorted(work.glob("*/log.txt")):

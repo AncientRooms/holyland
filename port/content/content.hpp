@@ -1,0 +1,79 @@
+// Every mod's content.json together (port/content.h has the format): the numbers its items get, and the game's item
+// tables made longer by them. No files and no game here: the tables' bytes go in and come out. One thread at a time.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "cJSON.h"
+#include "item_fields.hpp"
+#include "port/content.h"
+
+namespace port::content {
+
+using Bytes = std::vector<std::uint8_t>;
+
+// What the tables are made with
+struct Tools {
+    // the number the game will have a text (UTF-8) by, 0: no room
+    std::function<int(const char *text)> add_message;
+    // an item's name as the game writes it, its end mark and the rest of the room filled: into `room` bytes
+    std::function<void(const char *name, std::uint8_t *to, std::size_t room)> write_name;
+    std::function<void(const std::string &line)> problem; // something left out, and why
+};
+
+class Content final : public ItemNames {
+public:
+    // One mod's file, the mods in their order; false, and a problem told, when it is none of ours
+    bool add(const std::string &mod, std::string_view json, const Tools &tools);
+
+    bool empty() const { return mods_.empty(); }
+
+    // Once all are in: gives the items their numbers and makes the tables, in ItemTable's order, longer
+    void build(std::array<Bytes, 4> &tables, const Tools &tools);
+
+    int limit() const { return PORT_CONTENT_DISC_ITEMS + static_cast<int>(items_.size()); }
+    int like(int item) const;
+    int text(int item) const;
+    const char *name(int item) const;
+    int number(std::string_view name) const override;
+    const std::vector<PortShopLine> &shop_lines() const { return shop_lines_; }
+
+private:
+    struct Delete {
+        void operator()(cJSON *item) const { cJSON_Delete(item); }
+    };
+    struct Mod {
+        std::string id;
+        std::unique_ptr<cJSON, Delete> root;
+    };
+    struct Item {
+        std::string name; // "<mod>/<name>"
+        std::size_t mod;
+        const cJSON *json;
+        int like;
+        int text = 0;
+    };
+    // names as one mod's file means them: its own without the mod's id too
+    struct NamesOf;
+
+    void number_items(const Tools &tools);
+    void make_item(int number, std::array<Bytes, 4> &tables, const Tools &tools);
+    void change_items(const Mod &mod, std::array<Bytes, 4> &tables, const Tools &tools);
+    void set_fields(const Mod &mod, const std::string &what, const cJSON *json, int item, int like,
+                    std::array<Bytes, 4> &tables, const Tools &tools) const;
+    void read_shops(const Mod &mod, const Tools &tools);
+
+    std::vector<Mod> mods_;
+    std::vector<Item> items_; // [0] is item 380
+    std::map<std::string, int, std::less<>> numbers_;
+    std::vector<PortShopLine> shop_lines_;
+};
+
+} // namespace port::content

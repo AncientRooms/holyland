@@ -13,6 +13,7 @@
 #endif
 
 #include "cJSON.h"
+#include "content_open.h"
 #include "custom_map.h"
 #include "map_changes.h"
 #include "port/mods.h"
@@ -26,6 +27,7 @@
 #include "port/settings.h"
 #endif
 
+#define CONTENT_MOST_BYTES (16u << 20)  /* of a content.json */
 #define MESSAGE_TABLE_WORDS 0x2000      /* font.txc: 0x2000 32-bit offsets, the first the table's own size */
 #define MESSAGE_TEXT_ROOM 0x5FC00       /* the room font.txc has: from 0x1A0400 to the end of the 2 MB menu heap */
 #define ITEM_RECORD 0x40                /* param/item_nam.prm */
@@ -854,6 +856,34 @@ static int add_map_message(const char *text) {
     return id;
 }
 
+/* ---- What the mods add to the items (port/include/port/content.h) ---- */
+
+static void write_item_name(const char *name, unsigned char *to, size_t room) {
+    char *one[1] = {(char *)name}; /* (read only: mods_put_names takes a table of them) */
+    int cut = 0;
+
+    mods_put_names(to, room, room, (int)(room / 2), one, 1, &cut);
+    if (cut) {
+        fprintf(stderr, "[mods] the item name \"%s\" is cut to %d characters\n", name, (int)(room / 2) - 1);
+    }
+}
+
+static void gather_content(const char *path, int mod) {
+    size_t size;
+    char *json = (char *)read_whole(path, &size, CONTENT_MOST_BYTES);
+
+    if (json != NULL) {
+        content_add(mod_id_at(mod), json, size);
+    }
+    free(json);
+}
+
+static void build_content(void) {
+    static const ContentGame game = {read_member, port_disc_replace_member, add_map_message, write_item_name};
+
+    content_build(&game);
+}
+
 /* All are made before any is put in: they take objects and sounds from the disc's maps, whatever numbers they have */
 static void build_own_maps(void) {
     static const CustomMapGame game = {read_member, add_map_message};
@@ -1382,7 +1412,10 @@ void port_mods_open(const char *folder) {
         }
         snprintf(part, sizeof(part), "%s/text.json", m->folder);
         read_text(part, i);
+        snprintf(part, sizeof(part), "%s/content.json", m->folder);
+        gather_content(part, i);
     }
+    build_content(); /* (first: the maps have the items in them) */
     build_own_maps();
     apply_all_map_changes();
     link_own_maps_back();

@@ -2,9 +2,10 @@
 
    The image is always a whole save the game without mods can load, and nothing a mod added is in it: where a map is
    a mod's own (port/map_file/custom_map.h), the image has what the disc's map of that number had, and a player who
-   stands in such a map is, in the image, where they last stood in one of the disc's. The section has the rest, by
-   name ("my-mod/060"), so it means the same whatever numbers the mods' things have the next time. What belongs to a
-   mod that is not there now is kept and written again with the next save.
+   stands in such a map is, in the image, where they last stood in one of the disc's; a hand that holds a mod's sword
+   is empty in the image. The section has the rest, by name ("my-mod/060", "my-mod/iron_key"), so it means the same
+   whatever numbers the mods' things have the next time. What belongs to a mod that is not there now is kept and
+   written again with the next save (but what was in hand or worn is then only carried).
 
    A save made with no mod's content in play, and none kept, has no section: its bytes are those of a save without
    mods.
@@ -19,7 +20,14 @@
            "maps": { "<mod>/<map>": { "number": 60, "visited": true, "script_flags": "<hex>", ... } },
                                      (PortModMapState's fields, one all zeros left out; "number": what it had when the
                                      save was made, none if its mod was not there then)
-           "place": { "map": "<mod>/<map>", "position": [x, y, z], "rotation": [x, y, z] } }   in a mod's map
+           "place": { "map": "<mod>/<map>", "position": [x, y, z], "rotation": [x, y, z] },   in a mod's map
+           "items": { "<mod>/<item>": { "count": 1, "shops": [0, 0, 3, 0, 0], "closed": true, "level": "<hex>" } },
+                                     (PortModItemState; one that is as in a new game has no entry)
+           "held": { "weapon": "<mod>/<item>", "helm": ..., "shortcut": ... },
+           "lying": [ { "map": 5, "item": "<mod>/<item>", "record": "<hex>" },
+                      { "map": "<mod>/<map>", "item": "135", "trigger": 200 } ],   (PortModLyingItem; a map or an item
+                                     of the disc's is its number)
+           "item_numbers": "<hex>" }  a hash of the mods' items and their numbers when the save was made
          A name it has that this build does not know is kept as it is.
    There is no checksum of its own: the file's covers it (port/save_files.h, port/quicksave.h).
 
@@ -53,6 +61,39 @@ typedef struct {
     float position[3], rotation[3];
 } PortModPlace;
 
+#define PORT_MOD_SAVE_SHOPS 5
+#define PORT_MOD_SAVE_LEVEL 0x22
+#define PORT_MOD_SAVE_RECORD 0x14
+
+/* What the game keeps of an item */
+typedef struct {
+    uint8_t count;                            /* carried */
+    uint8_t shop_stock[PORT_MOD_SAVE_SHOPS];
+    uint8_t closed;                           /* 1: a script has put it away (LevelDef.state bit 0 clear) */
+    uint8_t level[PORT_MOD_SAVE_LEVEL];       /* a weapon's or worn item's LevelRecord */
+} PortModItemState;
+
+typedef enum {
+    PORT_MOD_HELD_WEAPON,
+    PORT_MOD_HELD_SHIELD, /* then PlayerState.equipment's order */
+    PORT_MOD_HELD_HELM,
+    PORT_MOD_HELD_ARMOR,
+    PORT_MOD_HELD_GAUNTLET,
+    PORT_MOD_HELD_BOOT,
+    PORT_MOD_HELD_RING,
+    PORT_MOD_HELD_BRACELET,
+    PORT_MOD_HELD_AMULET,
+    PORT_MOD_HELD_SHORTCUT,
+    PORT_MOD_HELD_COUNT
+} PortModHeld;
+
+/* An item dropped in a map, or placed on one of its triggers, where the item or the map is a mod's */
+typedef struct {
+    int map, item; /* their numbers now */
+    int trigger;   /* TriggerItemRecord.trigger_id, -1: it lies where it was dropped */
+    uint8_t record[PORT_MOD_SAVE_RECORD]; /* then its DroppedItemRecord, whose `item` means nothing here */
+} PortModLyingItem;
+
 /* ---- The game's side (game/mod_save.c) -------------------------------------------------------------------- */
 /* A new game: nothing is kept from the one before */
 void port_mod_save_new_game(void);
@@ -64,6 +105,10 @@ int port_mod_save_is_mods_map(int map);
 void port_mod_save_begin(void);
 void port_mod_save_put_map(int map, const PortModMapState *state);
 void port_mod_save_put_place(const PortModPlace *place);
+/* A mod's item; NULL: it is as in a new game */
+void port_mod_save_put_item(int item, const PortModItemState *state);
+void port_mod_save_put_held(PortModHeld where, int item);
+void port_mod_save_put_lying(const PortModLyingItem *lying);
 void port_mod_save_done(void);
 
 /* The save being read: what was offered is now what is kept. Then a map's state (0, and zeros, when the save has none)
@@ -71,6 +116,10 @@ void port_mod_save_done(void);
 void port_mod_save_take(void);
 int port_mod_save_get_map(int map, PortModMapState *state);
 int port_mod_save_get_place(PortModPlace *place);
+int port_mod_save_get_item(int item, PortModItemState *state); /* 0: as in a new game */
+int port_mod_save_get_held(PortModHeld where);                 /* the item, -1: the image's */
+/* The one at `index` of those whose map and item are both there now; 0: no more */
+int port_mod_save_get_lying(int index, PortModLyingItem *lying);
 
 /* ---- The files' side -------------------------------------------------------------------------------------- */
 /* The section of the last image the game wrote; NULL, *size 0: it needs none. Good until the next is written. */
@@ -86,7 +135,7 @@ typedef enum {
 PortModSectionState port_mod_section_offer(const uint8_t *bytes, size_t size);
 /* The mods of the section last offered that are not there now, "a-mod, another"; "" none */
 const char *port_mod_section_missing(void);
-/* Whether the section last offered was made with the same mods' maps under the same numbers as now: if not, the exact
+/* Whether the section last offered was made with the same mods' maps and items under the same numbers as now: if not, the exact
    state beside a quick save has another game's numbers in it and is not to be used. */
 int port_mod_section_same_numbers(void);
 

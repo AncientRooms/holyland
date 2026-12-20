@@ -1,6 +1,7 @@
 // What mods add to a save (port/include/port/mod_save.h): the section written and read, kept for mods that are not
 // there, read after the mods' maps changed numbers, and damaged in every way a file can be. The mod list is made up.
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <random>
@@ -8,6 +9,7 @@
 #include <vector>
 
 #include "mod_section.hpp"
+#include "port/content.h"
 #include "port/mod_save.h"
 extern "C" {
 #include "port/mods.h"
@@ -43,6 +45,26 @@ const char *port_mods_map_mod(int map) {
 PortMod *port_mods_by_id(const char *id) {
     auto found = mods.find(id);
     return found != mods.end() ? &found->second : nullptr;
+}
+
+static std::vector<std::string> items; // the mods', from PORT_CONTENT_DISC_ITEMS on
+
+int port_content_item_limit(void) {
+    return PORT_CONTENT_DISC_ITEMS + (int)items.size();
+}
+
+const char *port_content_item_name(int item) {
+    return item >= PORT_CONTENT_DISC_ITEMS && item < port_content_item_limit()
+               ? items[item - PORT_CONTENT_DISC_ITEMS].c_str()
+               : nullptr;
+}
+
+int port_content_item_number(const char *name) {
+    for (std::size_t i = 0; i < items.size(); i++) {
+        if (items[i] == name)
+            return PORT_CONTENT_DISC_ITEMS + (int)i;
+    }
+    return std::strchr(name, '/') == nullptr ? std::atoi(name) : -1;
 }
 
 static PortModMapState state_of(int mark) {
@@ -166,6 +188,167 @@ static void unknown_kept() {
     check("a new game leaves it", save({}, -1).empty());
 }
 
+static PortModItemState item_of(int mark) {
+    PortModItemState state{};
+    state.count = (std::uint8_t)mark;
+    state.shop_stock[2] = (std::uint8_t)(mark + 1);
+    state.closed = mark & 1;
+    for (int i = 0; i < PORT_MOD_SAVE_LEVEL; i++)
+        state.level[i] = (std::uint8_t)(mark + i);
+    return state;
+}
+
+static bool item_is(const char *name, int mark) {
+    PortModItemState state, wanted = item_of(mark);
+    return port_mod_save_get_item(port_content_item_number(name), &state) && std::memcmp(&state, &wanted, sizeof(state)) == 0;
+}
+
+// the game saved with all the items there are in it, as `mark` on, and the first in hand
+static std::vector<std::uint8_t> save_items(int mark, const std::vector<PortModLyingItem> &lying) {
+    port_mod_save_begin();
+    for (int item = PORT_CONTENT_DISC_ITEMS; item < port_content_item_limit(); item++) {
+        PortModItemState state = item_of(mark++);
+        port_mod_save_put_item(item, &state);
+    }
+    if (!items.empty()) {
+        port_mod_save_put_held(PORT_MOD_HELD_WEAPON, PORT_CONTENT_DISC_ITEMS);
+        port_mod_save_put_held(PORT_MOD_HELD_AMULET, PORT_CONTENT_DISC_ITEMS);
+    }
+    for (const PortModLyingItem &one : lying)
+        port_mod_save_put_lying(&one);
+    for (const auto &[map, mod] : maps) {
+        PortModMapState state = state_of(1);
+        port_mod_save_put_map(map, &state);
+    }
+    port_mod_save_done();
+    return section();
+}
+
+static void items_by_name() {
+    PortModLyingItem found{};
+    PortModItemState state;
+
+    port_mod_save_new_game();
+    maps = {{60, "keep"}};
+    items = {"cave/axe", "keep/key"};
+    auto bytes = save_items(8, {{5, 381, -1, {1, 2, 3, 4}}, {60, 135, 200, {}}});
+    port_mod_save_new_game();
+    check("a new game has no item of it", !port_mod_save_get_item(380, &state) && port_mod_save_get_held(PORT_MOD_HELD_WEAPON) == -1);
+    check("items are read back", load(bytes) == PORT_MOD_SECTION_OK && item_is("cave/axe", 8) && item_is("keep/key", 9));
+    check("what is held too", port_mod_save_get_held(PORT_MOD_HELD_WEAPON) == 380 &&
+                                  port_mod_save_get_held(PORT_MOD_HELD_AMULET) == 380 && port_mod_save_get_held(PORT_MOD_HELD_HELM) == -1);
+    check("what lies in a map", port_mod_save_get_lying(0, &found) && found.map == 5 && found.item == 381 &&
+                                    found.trigger == -1 && found.record[3] == 4);
+    check("the disc's item on a mod's trigger", port_mod_save_get_lying(1, &found) && found.map == 60 && found.item == 135 &&
+                                                    found.trigger == 200);
+    check("no more", !port_mod_save_get_lying(2, &found));
+    check("its exact state is this game's", port_mod_section_same_numbers());
+
+    items = {"aaa/new", "cave/axe", "keep/key"};
+    check("under other numbers", load(bytes) == PORT_MOD_SECTION_OK && item_is("cave/axe", 8) && item_is("keep/key", 9) &&
+                                     port_mod_save_get_held(PORT_MOD_HELD_WEAPON) == 381 && port_mod_save_get_lying(0, &found) &&
+                                     found.item == 382);
+    check("the exact state is another game's", !port_mod_section_same_numbers());
+    check("one the save has none of is as it begins", !port_mod_save_get_item(380, &state));
+}
+
+static void items_missing() {
+    PortModLyingItem found{};
+
+    port_mod_save_new_game();
+    maps = {{60, "keep"}};
+    items = {"cave/axe", "keep/key"};
+    auto bytes = save_items(20, {{5, 380, -1, {9}}, {5, 381, -1, {7}}});
+    items = {"keep/key"};
+    mods["cave"].applied = 0;
+    check("the mod is told of", load(bytes) == PORT_MOD_SECTION_MISSING);
+    check("the hand is empty", port_mod_save_get_held(PORT_MOD_HELD_WEAPON) == -1);
+    check("only the other's item lies there", port_mod_save_get_lying(0, &found) && found.item == 380 && found.record[0] == 7 &&
+                                                  !port_mod_save_get_lying(1, &found));
+    for (int i = 0; i < 3; i++)
+        bytes = save_items(30 + i, {});
+    load(bytes);
+    check("three saves later there is nothing of the other's there", !port_mod_save_get_lying(0, &found));
+    mods["cave"].applied = 1;
+    items = {"cave/axe", "keep/key"};
+    check("and the missing mod's things are back", load(bytes) == PORT_MOD_SECTION_OK && item_is("cave/axe", 20) &&
+                                                       item_is("keep/key", 32) && port_mod_save_get_lying(0, &found) &&
+                                                       found.item == 380 && found.record[0] == 9);
+    // nothing of it any more: no entry, and its mod not asked for
+    port_mod_save_begin();
+    port_mod_save_put_item(380, nullptr);
+    port_mod_save_put_item(381, nullptr);
+    port_mod_save_done();
+    auto read = ModSection::read(section());
+    check("items as they begin take no room", read && !read->item("cave/axe") && read->mods().size() == 1 && read->mods()[0].id == "keep");
+    items.clear();
+    maps.clear();
+}
+
+// a section of any JSON: zlib with what it holds not packed
+static std::vector<std::uint8_t> section_of(const std::string &json) {
+    std::vector<std::uint8_t> out = {'H', 'L', 'M', 'O', 'D', 'S', 0, 0, 1, 0, 0, 0};
+    std::uint32_t a = 1, b = 0, size = (std::uint32_t)json.size();
+    auto put = [&](std::uint32_t v, int bytes) {
+        for (int i = 0; i < bytes; i++)
+            out.push_back((std::uint8_t)(v >> (8 * i)));
+    };
+    put(size, 4);
+    put(size + 11, 4);
+    put(0x0178, 2);
+    put(1, 1);
+    put(size, 2);
+    put(~size, 2);
+    for (char c : json) {
+        out.push_back((std::uint8_t)c);
+        a = (a + (std::uint8_t)c) % 65521;
+        b = (b + a) % 65521;
+    }
+    for (std::uint32_t sum : {b, a}) {
+        out.push_back((std::uint8_t)(sum >> 8));
+        out.push_back((std::uint8_t)sum);
+    }
+    return out;
+}
+
+// JSON that is JSON but not what is expected: every value replaced by one of another kind
+static void odd_json() {
+    const std::string whole = R"({"mods":{"cave":{"name":"C","version":"1"}},"maps":{"keep/060":{"number":60,"visited":true,"script_flags":"00"}},)"
+                              R"("items":{"cave/axe":{"count":3,"shops":[0,0,1,0,0],"closed":true,"level":"00ff"}},"held":{"weapon":"cave/axe"},)"
+                              R"("lying":[{"map":5,"item":"cave/axe","record":"0a"},{"map":"keep/060","item":"135","trigger":200}],)"
+                              R"("place":{"map":"keep/060","position":[1,2,3],"rotation":[0,0,0]},"item_numbers":"00"})";
+    maps = {{60, "keep"}};
+    items = {"cave/axe"};
+    PortModItemState state;
+    check("one made by hand is read", load(section_of(whole)) == PORT_MOD_SECTION_OK && port_mod_save_get_item(380, &state) &&
+                                          state.count == 3 && state.shop_stock[2] == 1 && state.closed);
+    int read = 0;
+    for (const char *odd : {"null", "[]", "{}", "-1", "1e99", "\"x\"", "\"99999999999\"", "[[[]]]", "true"}) {
+        for (std::size_t at = whole.find(':'); at != std::string::npos; at = whole.find(':', at + 1)) {
+            std::size_t end = at + 1;
+            for (int depth = 0; end < whole.size(); end++) {
+                char c = whole[end];
+                depth += (c == '{' || c == '[') - (c == '}' || c == ']');
+                if (depth < 0 || (depth == 0 && c == ','))
+                    break;
+            }
+            load(section_of(whole.substr(0, at + 1) + odd + whole.substr(end)));
+            PortModLyingItem lying;
+            PortModPlace place;
+            port_mod_save_get_item(380, &state);
+            port_mod_save_get_place(&place);
+            port_mod_save_get_held(PORT_MOD_HELD_WEAPON);
+            for (int i = 0; port_mod_save_get_lying(i, &lying); i++)
+                check("a lying item is in a map there is", lying.map >= 0 && lying.map < 128 && lying.item >= 0);
+            save_items(1, {});
+            read++;
+        }
+    }
+    check("odd ones are read for what they are", read > 100);
+    items.clear();
+    maps.clear();
+}
+
 // every bit flipped, every length: read or refused, never worse (the sanitizers watch)
 static void damaged() {
     port_mod_save_new_game();
@@ -197,6 +380,9 @@ int main() {
     missing_mod();
     unknown_kept();
     damaged();
+    items_by_name();
+    items_missing();
+    odd_json();
     std::printf("%d of %d checks failed\n", failed, checked);
     return failed != 0;
 }

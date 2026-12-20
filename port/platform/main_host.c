@@ -210,6 +210,9 @@
        --quick-load [VBLANK:]SLOT|FILE,...
                          load a quick save on the title screen, or in play once the run reaches VBLANK;
                          several, in vblank order, are loaded one after another
+       --give [+]ITEM[*COUNT],...
+                         once in play, the player is given these (port/cheats.h): items by number, mods' by
+                         "<mod>/<name>"; + puts it in hand or on
        --teleport [VBLANK:]MAP[:PLACE]
                          once in play (from VBLANK), put the player in that map at its PLACE-th place
                          (0, the map's start, when left out; VBLANK:MAP:PLACE with a vblank), keeping
@@ -352,7 +355,7 @@ static void usage(const char *program) {
             "          [--state-load [VBLANK:]SLOT|FILE] [--quick-save-at VBLANK[:SLOT|:FILE],...]\n"
             "          [--quick-load [VBLANK:]SLOT|FILE,...] [--widescreen[=SHAPE]] [--widescreen-hud-centred] [--fov N]\n"
             "          [--gs-capture-at VBLANK[:N],...] [--profile-at VBLANK:SECONDS:FILE] [--flash-recorder off|on|SECONDS[,HEIGHT]] [--myus-necklace] [--no-hit-jolt] [--auto-loot-gold] [--extended-stats] [--automap] [--automap-cheats] [--hands] [--show-fps] [--invincible] [--cinematic-camera] [--enemies-ignore] [--cheats LIST] [--fpu-round zero|nearest]\n"
-            "          [--teleport [VBLANK:]MAP[:PLACE]|MAP@X,Y,Z[,HEADING]] [--renderer scene|pc|gs]\n"
+            "          [--give [+]ITEM[*COUNT],...] [--teleport [VBLANK:]MAP[:PLACE]|MAP@X,Y,Z[,HEADING]] [--renderer scene|pc|gs]\n"
             "          [--presenter vulkan|sdl] [--native-scale auto|1-4] [--native-widescreen] [--no-native-widescreen]\n"
             "          [--antialias off|fxaa|smaa|smaa_t2x] [--flicker-filter]\n"
             "          [--screen-shader off|scanlines|crt|crt_curved|crt_hyllian|retro]\n"
@@ -903,6 +906,8 @@ static void parse_options(int argc, char **argv) {
             if (!parse_cheats(value)) {
                 usage(argv[0]);
             }
+        } else if (strcmp(option, "--give") == 0) {
+            port_cheat_give(value);
         } else if (strcmp(option, "--teleport") == 0) {
             port_options.teleport = value;
         } else if (strcmp(option, "--gs-capture-at") == 0) {

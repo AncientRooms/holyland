@@ -14,6 +14,7 @@
 
      <mod>/maps/NNN.json    changes to a map (port/map_file/map_changes.h)
      <mod>/maps/NNN/        a map of its own: map.json and map.glb (port/map_file/custom_map.h)
+     <mod>/content.json     items of its own, changes to the game's, shops (port/content.h)
      <mod>/mod.json's "start": { "map": NNN }   where a new game starts, instead of the game's own opening
 
    The new files are kept in memory and the disc reads them in place of the disc's (port_disc_replace_member).
