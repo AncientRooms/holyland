@@ -36,10 +36,13 @@ static func of_scene(root: HolylandMap, notes: PackedStringArray) -> Dictionary:
 	var added := {}
 	var seen := {}
 	for record in root.records():
-		var difference := _difference(data, root, record)
+		if record.source().problem != "":
+			notes.append("%s is left out: %s" % [record.name, record.source().problem])
+			continue
+		var difference := difference_of(root, record)
 		if record.index == Record.ADDED:
 			if data.grows(record.list):
-				difference["copy_of"] = record.copy_of
+				difference["copy_of"] = record.copy_of if record.from_map == Record.THIS_MAP else [record.from_map, record.copy_of]
 				added.get_or_add(record.list, []).append(difference)
 			continue
 		seen[[record.list, record.index]] = true
@@ -67,10 +70,13 @@ static func write(path: String, changes: Dictionary) -> bool:
 	if changes.is_empty():
 		return not FileAccess.file_exists(path) or DirAccess.remove_absolute(path) == OK
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	return write_json(path, changes)
+
+
+## As the game's side reads it. False when it cannot be written.
+static func write_json(path: String, what: Dictionary) -> bool:
 	var file := FileAccess.open(path, FileAccess.WRITE)
-	if file == null:
-		return false
-	return file.store_string(JSON.stringify(_whole(changes), "  ") + "\n")
+	return file != null and file.store_string(JSON.stringify(_whole(what), "  ") + "\n")
 
 
 static func _add_records(data: MapData, changes: Dictionary, list: String, folder: Node3D) -> void:
@@ -84,11 +90,14 @@ static func _add_records(data: MapData, changes: Dictionary, list: String, folde
 		record.take(data, changed.get(str(index), {}))
 		_put(record, folder)
 	for addition: Dictionary in changes.get("added", {}).get(list, []):
-		var of := int(addition.get("copy_of", -1))
-		if of >= 0 and of < data.count(list):
+		var of: Variant = addition.get("copy_of", -1)
+		var from := int(of[0]) if of is Array else Record.THIS_MAP
+		var source: MapData = data if from == Record.THIS_MAP else MapData.of(from)
+		var index := int(of[1] if of is Array else of)
+		if source.problem == "" and index >= 0 and index < source.count(list):
 			var record := Record.new()
-			record.set_up_added(data, list, of)
-			record.take(data, addition)
+			record.set_up_added(source, list, index, from)
+			record.take(source, addition)
 			_put(record, folder)
 
 
@@ -100,9 +109,10 @@ static func _put(record: Record, folder: Node3D) -> void:
 
 
 # The fields of a record that are not as it started
-static func _difference(data: MapData, root: Node3D, record: Record) -> Dictionary:
+static func difference_of(root: Node3D, record: Record) -> Dictionary:
+	var data := record.source()
 	var disc := record.disc_values()
-	var out := _moved(data, disc, _place_in(root, record), record.list)
+	var out := _moved(data, disc, place_in(root, record), record.list)
 	for field: Dictionary in data.fields(record.list).values():
 		if field.editable and not MapData.PLACED.has(field.name) and record.values.has(field.name) \
 				and not _same(record.values[field.name], disc[field.name]):
@@ -153,8 +163,8 @@ static func _near(a: Vector3, b: Vector3) -> bool:
 	return (a - b).abs()[(a - b).abs().max_axis_index()] <= NEAR
 
 
-# Where it is in the map, through whatever it was put under
-static func _place_in(root: Node3D, node: Node3D) -> Transform3D:
+## Where it is in the map, through whatever it was put under
+static func place_in(root: Node3D, node: Node3D) -> Transform3D:
 	var place := node.transform
 	var parent := node.get_parent()
 	while parent != null and parent != root:

@@ -31,9 +31,22 @@ static func details() -> Dictionary:
 static func set_details(to: Dictionary) -> bool:
 	var all := details()
 	all.merge(to, true)
+	for detail: String in to:
+		if to[detail] == null:
+			all.erase(detail)
 	DirAccess.make_dir_recursive_absolute(folder())
 	var file := FileAccess.open(folder() + "/mod.json", FileAccess.WRITE)
 	return file != null and file.store_string(JSON.stringify(all, "  ") + "\n")
+
+
+## The map a new game starts on, -1: the game's own start
+static func start_map() -> int:
+	var start: Variant = details().get("start")
+	return int(start.get("map", -1)) if start is Dictionary else -1
+
+
+static func set_start_map(map: int) -> bool:
+	return set_details({"start": {"map": map}} if map >= 0 else {"start": null})
 
 
 ## Zips the mod's folder as a .hlmod. What went wrong, "" when nothing did.

@@ -7,6 +7,10 @@ const Space := preload("map_space.gd")
 const CACHE := "res://.holyland" # (Godot leaves a folder with a dot alone)
 const PLACED: Array[String] = ["position", "rotation", "scale", "start_position", "start_heading"] # the node's transform
 
+const FIRST_MAP := 99 # where the game starts: its lists stand for any map's (fields, room, items' names)
+
+static var _read := {} # map number -> MapData, shared by all that show it
+
 var number := 0
 var title := ""
 var made_from := ""
@@ -19,6 +23,18 @@ var _fields := {}    # list -> its fields, by name
 
 static func folder_of(map: int) -> String:
 	return "%s/%03d" % [CACHE, map]
+
+
+## A map of the disc. Its `problem` says when it could not be read.
+static func of(map: int) -> RefCounted:
+	if not _read.has(map) or _read[map].problem != "":
+		_read[map] = new(map)
+	return _read[map]
+
+
+## (when a map was taken from the disc again)
+static func forget(map: int) -> void:
+	_read.erase(map)
 
 
 static func is_exported(map: int) -> bool:
@@ -79,7 +95,7 @@ func name_of(list: String, values: Dictionary) -> String:
 		"objects", "enemies":
 			var kind := str(int(values.kind))
 			var known: String = _json.names[list].get(kind, "")
-			return known if known != "" else "%s %s" % ["Object" if list == "objects" else "Creature", kind]
+			return known if known != "" else "%s %s" % [type_of(values) if list == "objects" else "Creature", kind]
 		"items":
 			return item_name(int(values.item))
 		"lights":
@@ -87,6 +103,11 @@ func name_of(list: String, values: Dictionary) -> String:
 		"rooms":
 			return "Room"
 	return "Map"
+
+
+## What an object does: "Door", "Chest", and "Object" for what only stands there
+func type_of(object: Dictionary) -> String:
+	return _json.names.get("object_types", {}).get(str(int(object.kind)), "Object")
 
 
 func item_name(item: int) -> String:

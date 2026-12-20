@@ -48,6 +48,22 @@ static func export_map(map: int, problems: PackedStringArray) -> bool:
 	return MapData.is_exported(map) or _export(str(map), MapData.folder_of(map), problems)
 
 
+## Has Holyland make the mod's maps, as it does when it starts: what it says about map `map`, and what is wrong
+static func check_maps(mods: String, map: int) -> PackedStringArray:
+	if missing() != "":
+		return []
+	var output := []
+	var failed := OS.execute(path(PROGRAM), ["--disc", path(DISC), "--mods", ProjectSettings.globalize_path(mods),
+			"--check-maps"], output, true) != 0
+	var out := PackedStringArray()
+	for line: String in "\n".join(output).split("\n"):
+		line = line.strip_edges()
+		if line.begins_with("[mods]") and (line.contains("map %03d" % map) or line.contains("%03d.map" % map)
+				or (failed and line.contains("left out"))):
+			out.append(line.trim_prefix("[mods]").strip_edges())
+	return out
+
+
 ## Forgets what was taken from the disc (another disc or program was chosen)
 static func forget_exports() -> void:
 	for name in DirAccess.get_directories_at(MapData.CACHE):

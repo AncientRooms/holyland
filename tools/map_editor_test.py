@@ -18,7 +18,7 @@ TIMEOUT_S = 60
 
 
 def copy_project(to: Path) -> None:
-    shutil.copytree(ROOT / "editor/godot", to, ignore=shutil.ignore_patterns(".godot", ".holyland", "maps", "my-mod"))
+    shutil.copytree(ROOT / "editor/godot", to, ignore=shutil.ignore_patterns(".godot", ".holyland", "maps", "my_maps", "my-mod"))
     shutil.copytree(ROOT / "tests/map_editor", to / "addons/holyland_test")
     project = to / "project.godot"
     plugin = '"res://addons/holyland/plugin.cfg"'

@@ -214,6 +214,38 @@ Problem add_item_models(Change &change) {
     return "";
 }
 
+std::size_t in_memory(std::size_t file_size) {
+    return (file_size + MapFile::kFileStep - 1) / MapFile::kFileStep * MapFile::kFileStep;
+}
+
+// Whether the map can grow so and be in memory with each map its rooms lead to. A neighbour may be changed as well, so
+// each takes at most half of what is left.
+bool fits_beside_neighbours(Change &change) {
+    constexpr std::size_t kLinkAt = 0x3A, kLinkSize = 0x10, kLinkMapAt = 0x0C, kNoLink = 0xFF;
+    const Blob file = change.map.write();
+    const std::size_t before = in_memory(change.original.write().size()), now = in_memory(file.size());
+    if (now <= before || now <= MapFile::kFileRoom) {
+        return true;
+    }
+    const auto parts = MapContents::read(file, nullptr);
+    if (!parts || now > MapFile::kLargestFile) {
+        return false;
+    }
+    for (std::size_t room = 0; room < change.map.count(ListId::rooms); room++) {
+        const std::size_t link = change.map.record(ListId::rooms, room)[kLinkAt];
+        if (link == kNoLink || (link + 1) * kLinkSize > parts->links.size()) {
+            continue;
+        }
+        std::array<char, 16> name{};
+        std::snprintf(name.data(), name.size(), "%03u.map", static_cast<unsigned>(get16(parts->links, link * kLinkSize + kLinkMapAt)));
+        const std::size_t beside = before + in_memory(change.disc.file(name.data()).size());
+        if (beside > MapFile::kFilesRoom || now - before > (MapFile::kFilesRoom - beside) / 2) {
+            return false;
+        }
+    }
+    return true;
+}
+
 Problem apply(Change &change, const std::string &fingerprint, const MapChanges &changes) {
     const Json root(cJSON_ParseWithLength(changes.json, changes.size), &cJSON_Delete);
     const cJSON *made_from = cJSON_GetObjectItemCaseSensitive(root.get(), "made_from");
@@ -242,9 +274,8 @@ Problem apply(Change &change, const std::string &fingerprint, const MapChanges &
     if (change.map.work_bytes() > MapFile::kWorkRoom) {
         return "more than the game has memory for";
     }
-    const std::size_t size = change.map.write().size(), before = change.original.write().size();
-    if (size > before && size > MapFile::kFileRoom) {
-        return "its new objects make the map larger than may be";
+    if (!fits_beside_neighbours(change)) {
+        return "its new objects make the map larger than the game has room for beside the next one";
     }
     return "";
 }

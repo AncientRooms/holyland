@@ -9,11 +9,21 @@ extends Node3D
 const Space := preload("map_space.gd")
 const MapData := preload("map_data.gd")
 const ADDED := -1
+const THIS_MAP := -1
+# What can happen to a thing, and the field with the script the game then starts
+const EVENTS := {
+	"objects": {"when_used": "use_script", "when_broken": "break_script", "when_an_item_is_used_on_it": "item_use_script"},
+	"enemies": {"when_killed": "death_script", "when_talked_to": "talk_script", "when_given_an_item": "item_script"},
+	"items": {"when_picked_up": "pickup_script"},
+}
 const SKY := 0x80000000 # a room's flag: the dome the sky is drawn on
 
 @export_storage var list := ""
 @export_storage var index := ADDED   ## its number in the map's list; ADDED: not on the disc
 @export_storage var copy_of := ADDED ## (added) the number of the one it is a copy of
+@export_storage var from_map := THIS_MAP ## (added) the disc's map it is a copy from, when that is another one
+@export_storage var actions := {}    ## (in a map of your own) event -> Array of HolylandAction
+@export_storage var only_by_actions := false ## (there) a door the player cannot open until an action has
 @export_storage var values := {}     ## field -> value as the game has it, those in the transform left out
 
 var _visual: Node3D
@@ -22,8 +32,8 @@ var _collision: Node3D
 
 ## The record as the map has it on the disc; an added one's as the game starts it: no scripts
 func disc_values() -> Dictionary:
-	var data := _data()
-	if data == null or data.problem != "":
+	var data := source()
+	if data.problem != "":
 		return {}
 	var out := data.record(list, copy_of if index == ADDED else index).duplicate(true)
 	if index == ADDED:
@@ -40,11 +50,12 @@ func set_up(data: MapData, in_list: String, number: int) -> void:
 	name = "%s %d" % [data.name_of(list, values), number]
 
 
-## Makes it a new thing, a copy of the disc's number `of`
-func set_up_added(data: MapData, in_list: String, of: int) -> void:
+## Makes it a new thing, a copy of the disc's number `of`, in this map or another
+func set_up_added(data: MapData, in_list: String, of: int, from := THIS_MAP) -> void:
 	list = in_list
 	index = ADDED
 	copy_of = of
+	from_map = from
 	take(data, data.record(list, of))
 	_drop_scripts()
 	name = "New %s" % data.name_of(list, values)
@@ -82,8 +93,8 @@ func refresh() -> void:
 			old.queue_free()
 	_visual = null
 	_collision = null
-	var data := _data()
-	if data == null or data.problem != "" or not is_inside_tree():
+	var data := source()
+	if data.problem != "" or not is_inside_tree():
 		return
 	set_meta("_edit_group_", true) # (a click on what is drawn picks this node)
 	var disc := disc_values()
@@ -130,9 +141,18 @@ func _map() -> Node:
 	return node
 
 
-func _data() -> MapData:
+## The disc's map whose thing it is, or is a copy of. Never null; its `problem` says when it cannot be read.
+func source() -> MapData:
 	var map := _map()
-	return map.map_data() if map != null else null
+	return MapData.of(from_map) if from_map != THIS_MAP or map == null else map.map_data()
+
+
+func _in_own_map() -> bool:
+	return _map() != null and _map().has_method("thing_names")
+
+
+func _events() -> Dictionary:
+	return EVENTS.get(list, {}) if _in_own_map() else {}
 
 
 # ---- What is drawn (nodes of ours alone: not in the scene's file, nor in its tree) -----------------------------------
@@ -199,12 +219,17 @@ func _body_shape() -> Mesh:
 
 func _get_property_list() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
-	var data := _data()
-	if data == null or data.problem != "" or list == "":
+	var data := source()
+	if data.problem != "" or list == "":
 		return out
 	out.append({"name": "what", "type": TYPE_STRING, "usage": PROPERTY_USAGE_EDITOR | PROPERTY_USAGE_READ_ONLY})
+	for event: String in _events():
+		out.append({"name": event, "type": TYPE_ARRAY, "usage": PROPERTY_USAGE_EDITOR, "hint": PROPERTY_HINT_TYPE_STRING,
+				"hint_string": "%d/%d:HolylandAction" % [TYPE_OBJECT, PROPERTY_HINT_RESOURCE_TYPE]})
+	if _in_own_map() and list == "objects" and data.type_of(disc_values()) == "Door":
+		out.append({"name": "only_opened_by_actions", "type": TYPE_BOOL, "usage": PROPERTY_USAGE_EDITOR})
 	for field: Dictionary in data.fields(list).values():
-		if field.editable and not MapData.PLACED.has(field.name):
+		if field.editable and not MapData.PLACED.has(field.name) and not _events().values().has(field.name):
 			out.append(_property(data, field))
 	return out
 
@@ -239,12 +264,24 @@ func _item_choices(data: MapData) -> Array:
 func _get(property: StringName) -> Variant:
 	if property == &"what":
 		var number := "new, a copy of %d" % copy_of if index == ADDED else "number %d" % index
-		return "%s (%s)" % [_data().name_of(list, values), number] if _data() != null else number
+		return "%s (%s)" % [source().name_of(list, values), number] if source().problem == "" else number
+	if _events().has(String(property)):
+		return actions.get(String(property), [])
+	if property == &"only_opened_by_actions":
+		return only_by_actions
 	var field := _field(property)
 	return null if field.is_empty() else _to_editor(field, _value(property))
 
 
 func _set(property: StringName, value: Variant) -> bool:
+	if _events().has(String(property)):
+		var all_actions := actions.duplicate()
+		all_actions[String(property)] = value
+		actions = all_actions
+		return true
+	if property == &"only_opened_by_actions":
+		only_by_actions = value
+		return true
 	var field := _field(property)
 	if field.is_empty():
 		return false
@@ -261,7 +298,7 @@ func _property_can_revert(property: StringName) -> bool:
 
 
 func _property_get_revert(property: StringName) -> Variant:
-	return _to_editor(_field(property), disc_values()[String(property)])
+	return null if _field(property).is_empty() else _to_editor(_field(property), disc_values()[String(property)])
 
 
 func _value(field: String) -> Variant:
@@ -272,8 +309,8 @@ func _value(field: String) -> Variant:
 func _field(property: StringName) -> Dictionary:
 	if list == "" or MapData.PLACED.has(String(property)):
 		return {}
-	var data := _data()
-	if data == null or data.problem != "":
+	var data := source()
+	if data.problem != "":
 		return {}
 	var field: Dictionary = data.fields(list).get(String(property), {})
 	return field if field.get("editable", false) else {}

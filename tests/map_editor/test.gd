@@ -8,6 +8,8 @@ const Game := preload("res://addons/holyland/game.gd")
 const HolylandMap := preload("res://addons/holyland/holyland_map.gd")
 const MapChanges := preload("res://addons/holyland/map_changes.gd")
 const ModFiles := preload("res://addons/holyland/mod_files.gd")
+const OwnMap := preload("res://addons/holyland/own/own_map.gd")
+const OwnMapFiles := preload("res://addons/holyland/own/own_map_files.gd")
 const Record := preload("res://addons/holyland/holyland_record.gd")
 
 var _failed := 0
@@ -27,15 +29,123 @@ func _run() -> void:
 	_check("the maps are listed", dock._all_maps.size() > 50)
 	for number in OS.get_environment("TEST_MAPS").split(","):
 		await _map(dock, int(number))
+	await _own_maps(dock)
 	if OS.get_environment("TEST_PLAY") != "":
 		await _play(dock)
 	var package := ProjectSettings.globalize_path("res://test.hlmod")
 	var problem := ModFiles.make_package(package)
 	var zip := ZIPReader.new()
 	_check("the mod is packed", problem == "" and zip.open(package) == OK
-			and zip.get_files().has("my-mod/mod.json") and zip.get_files().size() >= 2)
+			and zip.get_files().has("my-mod/mod.json") and zip.get_files().has("my-mod/maps/120/map.glb"))
 	print("%d of %d failed" % [_failed, _checked])
 	get_tree().quit(1 if _failed > 0 else 0)
+
+
+# Two maps of one's own, linked, with things from two of the disc's and an action of every kind
+func _own_maps(dock: Dock) -> void:
+	_check("a map of one's own is made", dock.new_map(120, "First Hall"))
+	await _frames(5)
+	var map := dock.current_map() as OwnMap
+	_check("  and opened", map != null and map.number == 120 and map.rooms().size() == 1 and dock._own_part.visible)
+	if map == null:
+		return
+	_check("  not over another", not dock.new_map(120, "Again"))
+	map.rooms()[0].link = "To Map 099"
+	var link := dock.add_link(99)
+	link.position = Vector3(0, 0, -200)
+	_check("  a link to a map of the disc", map.link_names() == ["To Map 099"])
+	link.free()
+	dock._choose_from_map(0)
+	var kinds := {}
+	for item in dock._what.item_count:
+		var choice: Dictionary = dock._what.get_item_metadata(item)
+		kinds.get_or_add(dock._what.get_item_text(item).get_slice(":", 0), choice)
+	_check("  things of another map to add", kinds.has_all(["Door", "Chest", "Container", "Enemy", "Item"]))
+	var door := dock.add_record(map, kinds["Door"], Vector3(0, 0, -4))
+	door.name = "Gate"
+	door.only_by_actions = true
+	var chest := dock.add_record(map, kinds["Chest"], Vector3(3, 0, 0))
+	var enemy := dock.add_record(map, kinds["Enemy"], Vector3(-3, 0, 0))
+	enemy.name = "Guard"
+	dock.add_record(map, kinds["Item"], Vector3(0, 0, 3))
+	await _frames(2)
+	_check("  with their models", chest._visual is MeshInstance3D and chest.source().number == 0)
+	dock._add_room()
+	dock._add_trigger()
+	await _frames(2)
+	chest.set("when_used", _every_action(map))
+	enemy.set("when_killed", [HolylandOpen.new()])
+	enemy.actions["when_killed"][0].target = "Gate"
+	map.triggers()[0].when_entered = [HolylandShowNotice.new()]
+	map.set("material/Stone/collision", 0)
+	map.set("material/Stone/sound", 2)
+	_check("  its materials have rules", map.get("material/Stone/sound") == 2 and map.rules_of("Stone").sound == 2)
+	EditorInterface.save_scene()
+	await _frames(2)
+
+	var json := MapChanges.read(OwnMapFiles.folder(120) + "/map.json")
+	_check("  it is in the mod", json.get("title") == "First Hall" and json.rooms.size() == 2)
+	_check("  things are said, not copied", json.objects.size() == 2 and json.objects[0].copy_of[0] == 0.0 and json.enemies.size() == 1)
+	_check("  the materials' rules", json.materials == {"Stone": {"sound": 2.0}})
+	_check("  the actions are in its script", json.objects[1].has("use_script") and json.enemies[0].has("death_script")
+			and json.script.contains("The last page") and json.script.contains("set_map_object_scripted 1 1"))
+	var said := Game.check_maps(ModFiles.MODS, 120)
+	_check("  the game makes a map of it", said.size() == 1 and said[0].contains("made from"))
+	if said.size() != 1 or not said[0].contains("made from"):
+		print("\n".join(said), "\n", json.script)
+
+	var path := map.scene_file_path
+	EditorInterface.reload_scene_from_path(path)
+	await _frames(5)
+	EditorInterface.save_scene()
+	_check("  opened and saved again, the same", _same(MapChanges.read(OwnMapFiles.folder(120) + "/map.json"), json))
+
+	map = dock.current_map() as OwnMap
+	_record_named(map, "Guard").actions["when_killed"][0].target = "Nobody"
+	var notes := PackedStringArray()
+	OwnMapFiles.save(map, notes)
+	_check("  an action about nothing is told", "\n".join(notes).contains("\"Nobody\""))
+	_record_named(map, "Guard").actions["when_killed"][0].target = "Gate"
+	EditorInterface.save_scene()
+	_check("a second map", dock.new_map(121, "Second Hall"))
+	await _frames(5)
+	map = dock.current_map() as OwnMap
+	dock.add_link(120).position = Vector3(0, 0, 20)
+	map.rooms()[0].link = "To Map 120"
+	EditorInterface.save_scene()
+	dock.open_map(120)
+	await _frames(5)
+	map = dock.current_map() as OwnMap
+	_check("  the link back to it stands where it fits", dock.add_link(121).position.is_equal_approx(Vector3(0, 0, -20)))
+	map.rooms()[0].link = "To Map 121"
+	EditorInterface.save_scene()
+	_check("  both are made", Game.check_maps(ModFiles.MODS, 120).size() == 1 and Game.check_maps(ModFiles.MODS, 121).size() == 1)
+	_check("a new game starts there", ModFiles.set_start_map(120) and ModFiles.start_map() == 120)
+
+
+func _every_action(map: OwnMap) -> Array:
+	var message := HolylandShowMessage.new()
+	message.text = "A \"quoted\" line\nand another"
+	var talk := HolylandDialogue.new()
+	talk.pages = ["The first page", "The last page"] as Array[String]
+	var open := HolylandOpen.new()
+	open.target = "Gate"
+	open.what = 2
+	var appear := HolylandAppear.new()
+	appear.target = "Guard"
+	var move := HolylandMoveRoom.new()
+	move.room = map.rooms()[1].name
+	var lines := HolylandScriptLines.new()
+	lines.lines = "set_entity_flags @Guard 0 0"
+	return [HolylandOnce.new(), HolylandNeedItem.new(), message, talk, HolylandGiveItem.new(), open, appear, move,
+			HolylandPlaySound.new(), HolylandWait.new(), lines]
+
+
+func _record_named(map: HolylandMap, name: String) -> Record:
+	for record in map.records():
+		if record.name == name:
+			return record
+	return null
 
 
 # The game itself, in a window, with the mod on

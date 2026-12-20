@@ -16,19 +16,15 @@ var show_collision := false:
 		for record in records():
 			record.set_collision_shown(shown)
 
-static var _read := {} # map number -> MapData, shared by all its records
 
-
-## The disc's map. Its `problem` says when it could not be read.
+## What the map is on the disc. Its `problem` says when it could not be read.
 func map_data() -> MapData:
-	if not _read.has(number) or _read[number].problem != "":
-		_read[number] = MapData.new(number)
-	return _read[number]
+	return MapData.of(number)
 
 
-## (the dock, when the map was taken from the disc again)
-static func forget(map: int) -> void:
-	_read.erase(map)
+## How far along a ray (Godot's space) the rooms are first met; INF when they are not
+func distance_along(from: Vector3, direction: Vector3) -> float:
+	return map_data().distance_along(from, direction)
 
 
 ## Every record's node, wherever in the scene it was put
