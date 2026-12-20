@@ -11,8 +11,8 @@
 #include <utility>
 
 #include "cJSON.h"
+#include "map_export.hpp"
 #include "map_file.hpp"
-#include "port/sha256.hpp"
 
 namespace port::map {
 namespace {
@@ -227,12 +227,6 @@ Problem apply(MapFile &map, const MapFile &original, const std::string &fingerpr
     return "";
 }
 
-std::string fingerprint_of(std::span<const std::uint8_t> bytes) {
-    Sha256Hasher hasher;
-    hasher.add({reinterpret_cast<const char *>(bytes.data()), bytes.size()});
-    return to_hex(hasher.finish());
-}
-
 // Which earlier mods changed what `mod` did
 std::uint64_t replaced_by(const Touched &before, const Touched &after, std::uint64_t mod) {
     std::uint64_t replaced = 0;
@@ -259,7 +253,7 @@ unsigned char *map_changes_apply(const unsigned char *map, size_t size, MapChang
         std::fprintf(stderr, "[mods] the map cannot be changed: %s\n", error.c_str());
         return nullptr;
     }
-    const std::string fingerprint = fingerprint_of(bytes);
+    const std::string fingerprint = map_fingerprint(bytes);
     MapFile changed = *original;
     Touched touched;
     bool any = false;

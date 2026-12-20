@@ -303,12 +303,19 @@ if(NOT MSVC)
 endif()
 # a map of the game taken apart and put together, mods' changes to maps and the map editor's export
 # (docs/port/MAP_EDITOR.md): C++20
-add_library(kf4_map_file STATIC port/map_file/map_file.cpp port/map_file/map_changes.cpp)
-target_include_directories(kf4_map_file PUBLIC port/map_file PRIVATE port/include third_party/cjson)
-target_link_libraries(kf4_map_file PRIVATE kf4_mod_link) # (sha256.cpp)
-set_target_properties(kf4_map_file PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+add_library(kf4_map_file STATIC port/map_file/map_file.cpp port/map_file/map_changes.cpp
+            port/map_file/map_textures.cpp port/map_file/map_models.cpp port/map_file/map_export.cpp)
+target_include_directories(kf4_map_file PUBLIC port/map_file
+                           PRIVATE port/include third_party/cjson third_party/libchdr)
+target_link_libraries(kf4_map_file PRIVATE kf4_mod_link kf4_gsn_vram kf4_chdr) # (sha256.cpp; textures; miniz's PNGs)
+# (kf4 --map-export: an object library for its C++20, part of kf4_port, whose disc and names it reads)
+add_library(kf4_map_export_disc OBJECT port/platform/map_export_disc.cpp)
+target_include_directories(kf4_map_export_disc PRIVATE port/map_file port/include third_party/cjson)
+target_sources(kf4_port PRIVATE $<TARGET_OBJECTS:kf4_map_export_disc>)
+set_target_properties(kf4_map_file kf4_map_export_disc PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 if(NOT MSVC)
     target_compile_options(kf4_map_file PRIVATE -Wall -Wextra -Wshadow)
+    target_compile_options(kf4_map_export_disc PRIVATE -Wall -Wextra -Wshadow)
 endif()
 target_link_libraries(kf4_port PRIVATE kf4_map_file)
 # the plain GS types the PC renderer and the port share (port/gs/shared/gsn.h, gs_api.h includes it)
@@ -1111,10 +1118,10 @@ if(KF4_HOOK_FLAGS AND NOT WIN32)
     set_target_properties(mod_hooks_test PROPERTIES ENABLE_EXPORTS ON INTERPROCEDURAL_OPTIMIZATION OFF)
 endif()
 
-# A map's file taken apart and put together, and mods' changes to it (port/map_file), on a made-up map
-foreach(name map_file map_changes)
+# A map's file taken apart and put together, and mods' changes to it, and the map editor's export (port/map_file), on a made-up map
+foreach(name map_file map_changes map_export)
     add_executable(${name}_test tests/${name}_test.cpp third_party/cjson/cJSON.c)
-    target_include_directories(${name}_test PRIVATE port/include)
+    target_include_directories(${name}_test PRIVATE port/include third_party/cjson)
     target_link_libraries(${name}_test PRIVATE kf4_map_file kf4_mod_link)
     set_target_properties(${name}_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
     if(NOT MSVC)

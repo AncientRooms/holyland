@@ -6,6 +6,8 @@
 #include <limits>
 #include <utility>
 
+#include "little_endian.hpp"
+
 namespace port::map {
 namespace {
 
@@ -34,15 +36,6 @@ constexpr std::array<std::size_t, 12> kOffsetsAt = {0x04, 0x08, 0x0C, 0x10, 0x14
 // the sound bank's own two offsets from the start of the file
 constexpr std::array<std::size_t, 2> kSoundBankOffsets = {0x04, 0x0C};
 
-std::uint16_t get16(std::span<const std::uint8_t> b, std::size_t at) {
-    return static_cast<std::uint16_t>(b[at] | b[at + 1] << 8);
-}
-std::uint32_t get32(std::span<const std::uint8_t> b, std::size_t at) {
-    return get16(b, at) | static_cast<std::uint32_t>(get16(b, at + 2)) << 16;
-}
-std::uint64_t get64(std::span<const std::uint8_t> b, std::size_t at) {
-    return get32(b, at) | static_cast<std::uint64_t>(get32(b, at + 4)) << 32;
-}
 void put(std::span<std::uint8_t> b, std::size_t at, std::uint64_t value, std::size_t size) {
     for (std::size_t i = 0; i < size; i++) {
         b[at + i] = static_cast<std::uint8_t>(value >> (8 * i));
@@ -195,12 +188,7 @@ double field_get(std::span<const std::uint8_t> record, const Field &field, std::
     case u16: return get16(record, at);
     case s16: return static_cast<std::int16_t>(get16(record, at));
     case bits: return static_cast<double>(get64(record, at) >> field.shift & ((std::uint64_t{1} << field.width) - 1));
-    case f32: {
-        const std::uint32_t word = get32(record, at);
-        float value;
-        std::memcpy(&value, &word, sizeof(value));
-        return value;
-    }
+    case f32: return get_float(record, at);
     }
     return 0.0;
 }

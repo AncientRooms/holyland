@@ -192,6 +192,9 @@
        --mods DIR        the folder of mods: replacement game files and text, one folder each (by default
                          mods in the data folder; port/include/port/mods.h); "none": no mods. A run with
                          --headless or --input has none unless --mods names a folder (or KF4_READ_SETTINGS=1)
+       --map-export MAP:DIR
+                         write the map editor's files of a map (99:DIR) or of which maps there are (list:DIR)
+                         into the folder, and exit (docs/port/MAP_EDITOR.md): the game's data, not to be shared
        --record-input F  write what the pad and keyboard send as a pad script, to replay with --input
                          with the turns mouse look, the run key and twin-stick give the game (the
                          sound follows the game's clock); replay from the same start: --clock,
@@ -252,6 +255,7 @@
 #include "port/play_priority.h"
 #include "port/thread_name.h"
 #include "port/version.h"
+#include "port/map_export.h"
 #include "port/mods.h"
 #include "port/mod_api.h"
 #include "port/frame_profiler.h"
@@ -341,7 +345,7 @@ static void usage(const char *program) {
             "usage: %s --disc <image.iso|image.chd|folder> [--fast] [--door-speed N] [--game-speed N] [--frames N] [--input FILE] [--log FILE|-]\n"
             "          [--clock YYYY-MM-DDTHH:MM:SS] [--headless] [--no-gs] [--ps2-scanout] [--host-dir DIR]\n"
             "          [--dump-frames N,N,...] [--dump-dir DIR] [--stats]\n"
-            "          [--audio-dump FILE] [--no-audio] [--saves DIR|none] [--import-card FILE] [--mods DIR|none]\n"
+            "          [--audio-dump FILE] [--no-audio] [--saves DIR|none] [--import-card FILE] [--mods DIR|none] [--map-export MAP|list:DIR]\n"
             "          [--record-input FILE] [--state-save-at VBLANK[:SLOT|:FILE],...]\n"
             "          [--state-load [VBLANK:]SLOT|FILE] [--quick-save-at VBLANK[:SLOT|:FILE],...]\n"
             "          [--quick-load [VBLANK:]SLOT|FILE,...] [--widescreen[=SHAPE]] [--widescreen-hud-centred] [--fov N]\n"
@@ -377,6 +381,7 @@ static void parse_clock(const char *text) {
 
 static const char *gs_capture_at; /* --gs-capture-at (port/debug/gs_capture.c) */
 static const char *import_card;   /* --import-card: a memory card image whose saves are copied in (port/platform/card_import.c) */
+static const char *map_export;    /* --map-export: the map editor's files are written instead of playing (port/map_export.h) */
 
 /* --flash-recorder off|on|SECONDS[,HEIGHT] */
 static int parse_flash_recorder(const char *value) {
@@ -870,6 +875,8 @@ static void parse_options(int argc, char **argv) {
             port_options.saves = value;
         } else if (strcmp(option, "--import-card") == 0) {
             import_card = value;
+        } else if (strcmp(option, "--map-export") == 0) {
+            map_export = value;
         } else if (strcmp(option, "--mods") == 0) {
             port_options.mods = value;
         } else if (strcmp(option, "--controls") == 0) {
@@ -1299,6 +1306,9 @@ int main(int argc, char **argv) {
                                           ? port_options.language
                                           : system_language());
     port_disc_fixes_apply(); /* another release's data made the USA release's where it is not language */
+    if (map_export != NULL) {
+        exit(port_map_export(map_export) ? 0 : 1);
+    }
     port_mods_open(port_options.mods); /* replacement files and text, read in place of the disc's */
     port_state_take_build_id(); /* (before the plugins' hooks change the game's code: port/include/port/savestate.h) */
     port_mod_plugins_load(); /* the mods' plugins (port/include/port/mod_api.h) */
