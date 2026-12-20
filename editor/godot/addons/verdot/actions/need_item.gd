@@ -4,7 +4,7 @@ class_name HolylandNeedItem
 extends HolylandAction
 
 @export var item := 6
-## One of the mod's own items instead (drag it here from res://items)
+## One of the mod's own items instead (drag it here from the mod's items/)
 @export var mod_item: HolylandItem
 ## Take it from the player
 @export var take := false

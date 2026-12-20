@@ -4,7 +4,7 @@ class_name HolylandGiveItem
 extends HolylandAction
 
 @export var item := 6
-## One of the mod's own items instead (drag it here from res://items)
+## One of the mod's own items instead (drag it here from the mod's items/)
 @export var mod_item: HolylandItem
 @export_range(1, 99) var count := 1
 ## Shown on the screen; nothing when it is empty

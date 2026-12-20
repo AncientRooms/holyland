@@ -1,7 +1,7 @@
 ## An item of the mod's: a new one, made like one of the game's, or a change to one of the game's. The fields are the
 ## game's (port/include/port/content.h says what each does); one left at -1, or empty, stays that of the item it is like.
-## Kept as a .tres in res://items, which stays in the project: Holyland reads content.json, made from these
-## (content_files.gd). A carried item; HolylandWeapon and HolylandWorn are the others.
+## Kept as a .tres in the mod's items/: Holyland reads content.json, made from these (content_files.gd), and a mod's
+## scripts may preload them. A carried item; HolylandWeapon and HolylandWorn are the others.
 @tool
 class_name HolylandItem
 extends Resource
@@ -19,6 +19,9 @@ extends Resource
 @export_multiline var text := ""
 ## A glTF file (.glb) of its look, made as port/map_file/item_model.hpp says; empty: the look of the item it is like
 @export_file("*.glb") var model := ""
+## What it does in the game: a script in the mod's folder that extends HolylandItemBehavior (a weapon's
+## HolylandWeaponBehavior, a worn item's HolylandWornBehavior)
+@export var behaviour: Script
 @export_range(-1, 25.5, 0.1, "suffix:kg") var weight := -1.0
 
 @export_group("When Used")
@@ -46,8 +49,10 @@ func given_in_use() -> bool:
 
 func _validate_property(property: Dictionary) -> void:
 	if property.name == "like":
-		const MapData := preload("../map_data.gd")
-		var data := MapData.of(MapData.FIRST_MAP)
+		if not Engine.is_editor_hint():
+			return
+		var MapData: GDScript = load("res://addons/verdot/map_data.gd") # (the game's scripts have no maps)
+		var data = MapData.of(MapData.FIRST_MAP)
 		if data.problem == "":
 			var choices := PackedStringArray()
 			for item in range(like_range().x, like_range().y + 1):

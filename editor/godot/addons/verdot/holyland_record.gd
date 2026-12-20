@@ -89,7 +89,7 @@ func take(data: MapData, from: Dictionary) -> void:
 			continue
 		match field:
 			"item" when from[field] is String: # (one of the mod's, by name)
-				item_of_mod = load("%s/%s.tres" % [ContentFiles.FOLDER, from[field].get_slice("/", 1)]) as HolylandItem
+				item_of_mod = load("%s/%s.tres" % [ContentFiles.folder(), from[field].get_slice("/", 1)]) as HolylandItem
 			"position", "start_position":
 				position = Space.position_to_godot(from[field])
 			"rotation":

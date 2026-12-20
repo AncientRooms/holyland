@@ -204,9 +204,9 @@ std::string version_by(const char *version, const char *author) {
 std::string about(const PortMod *mod) {
     std::string text = mod->description;
     add_line(text, version_by(mod->version, mod->author));
-    if (mod->has_plugin) {
+    if (mod->has_plugin || mod->has_scripts) {
         add_line(text, code_warning);
-        if (!mod->plugin[0]) {
+        if (mod->has_plugin && !mod->plugin[0]) {
             add_line(text, "Its code isn't available for this system, so only its files and text are used.");
         }
     }
@@ -258,7 +258,7 @@ std::string size_text(long long bytes) {
 std::string package_about(const PortModPackage &p) {
     std::string text = p.description;
     add_line(text, version_by(p.version, p.author));
-    if (p.has_plugin) {
+    if (p.has_plugin || p.has_scripts) {
         add_line(text, code_warning);
     }
     add_line(text, port_own_format("Size: %s.", size_text(p.bytes).c_str()));

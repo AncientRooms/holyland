@@ -196,6 +196,7 @@
                          write the map editor's files of a map (99:DIR) or of which maps there are (list:DIR)
                          into the folder, and exit: the game's data, not to be shared
        --check-maps      make the mods' maps, say what is wrong with them, and exit: 1 when one was left out
+       --verdot-watch    once a second, look for mods' scripts changed on disk, and reload them (Verdot's Play Here)
        --record-input F  write what the pad and keyboard send as a pad script, to replay with --input
                          with the turns mouse look, the run key and twin-stick give the game (the
                          sound follows the game's clock); replay from the same start: --clock,
@@ -244,6 +245,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "port/verdot.h"
 #include "port/antialias.h"
 #include "port/screen_shader.h"
 #include "port/automap.h"
@@ -350,7 +352,7 @@ static void usage(const char *program) {
             "usage: %s --disc <image.iso|image.chd|folder> [--fast] [--door-speed N] [--game-speed N] [--frames N] [--input FILE] [--log FILE|-]\n"
             "          [--clock YYYY-MM-DDTHH:MM:SS] [--headless] [--no-gs] [--ps2-scanout] [--host-dir DIR]\n"
             "          [--dump-frames N,N,...] [--dump-dir DIR] [--stats]\n"
-            "          [--audio-dump FILE] [--no-audio] [--saves DIR|none] [--import-card FILE] [--mods DIR|none] [--map-export MAP|list:DIR] [--check-maps]\n"
+            "          [--audio-dump FILE] [--no-audio] [--saves DIR|none] [--import-card FILE] [--mods DIR|none] [--map-export MAP|list:DIR] [--check-maps] [--verdot-watch]\n"
             "          [--record-input FILE] [--state-save-at VBLANK[:SLOT|:FILE],...]\n"
             "          [--state-load [VBLANK:]SLOT|FILE] [--quick-save-at VBLANK[:SLOT|:FILE],...]\n"
             "          [--quick-load [VBLANK:]SLOT|FILE,...] [--widescreen[=SHAPE]] [--widescreen-hud-centred] [--fov N]\n"
@@ -542,6 +544,10 @@ static void parse_options(int argc, char **argv) {
         }
         if (strcmp(option, "--check-maps") == 0) {
             check_maps = 1;
+            continue;
+        }
+        if (strcmp(option, "--verdot-watch") == 0) {
+            port_verdot_watch_scripts();
             continue;
         }
         if (strcmp(option, "--invincible") == 0) {
@@ -1327,6 +1333,9 @@ int main(int argc, char **argv) {
     }
     port_state_take_build_id(); /* (before the plugins' hooks change the game's code: port/include/port/savestate.h) */
     port_mod_plugins_load(); /* the mods' plugins (port/include/port/mod_api.h) */
+    if (port_verdot_start()) { /* the mods' scripts (port/include/port/verdot.h) */
+        atexit(port_verdot_stop);
+    }
     open_save_folder();
     port_kernel_init();
     port_dmac_start();

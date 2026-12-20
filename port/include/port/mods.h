@@ -17,6 +17,7 @@
      <mod>/maps/NNN/        a map of its own: map.json and map.glb (port/map_file/custom_map.h)
      <mod>/content.json     items of its own, changes to the game's, shops (port/content.h)
      <mod>/mod.json's "start": { "map": NNN }   where a new game starts, instead of the game's own opening
+     <mod>/.../NAME.gd, mod.json's "script"   scripts (port/verdot.h): code, so the mod starts off, as one with a plugin
 
    The new files are kept in memory and the disc reads them in place of the disc's (port_disc_replace_member).
    A mod folder whose name starts with "." or "_" is skipped (a quick way to turn one off). */
@@ -70,6 +71,8 @@ typedef struct {
     int api;                  /* the API major it needs, 0 none (a data mod) */
     char plugin[1100];        /* its plugin for this system, "" none */
     int has_plugin;           /* it names a plugin for some system */
+    int has_scripts;          /* it has scripts (port/verdot.h): code, as a plugin is */
+    char script[256];         /* mod.json's "script": its main script, a path in its folder; "" none */
     int on;                   /* the player's choice (or the default) */
     int applied;              /* on at this start: its files and text applied, its plugin loaded if any */
     int start_map;            /* mod.json's "start": { "map": NNN }, -1 none */

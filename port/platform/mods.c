@@ -26,6 +26,7 @@
 #include "port/host.h"
 #include "port/platform.h"
 #include "port/settings.h"
+#include "port/verdot.h"
 #endif
 
 #define CONTENT_MOST_BYTES (16u << 20)  /* of a content.json */
@@ -753,7 +754,7 @@ static void gather_map_changes(const char *folder, int mod) {
         } else if (own_map_folder(name)) {
             snprintf(path, sizeof(path), "%s/%s", folder, name);
             gather_own_map(path, atoi(name), mod);
-        } else {
+        } else if (name[0] != '.') { /* (Verdot's .gdignore, a system's own hidden files) */
             fprintf(stderr, "[mods]   maps/%s is neither changes to a map (NNN.json) nor a map (NNN/); left out\n", name);
         }
         free(names[i]);
@@ -1324,6 +1325,7 @@ static void read_manifest(PortMod *mod) {
     copy_string(mod->author, sizeof(mod->author), root, "author");
     copy_string(mod->description, sizeof(mod->description), root, "description");
     mod->api = json_int(root, "api", 0);
+    copy_string(mod->script, sizeof(mod->script), root, "script");
     mod->start_map = json_int(cJSON_GetObjectItemCaseSensitive(root, "start"), "map", -1);
     mod->need_count = read_ids(cJSON_GetObjectItemCaseSensitive(root, "needs"), mod->needs);
     mod->after_count = read_ids(cJSON_GetObjectItemCaseSensitive(root, "after"), mod->after);
@@ -1384,7 +1386,8 @@ void port_mods_scan(const char *folder) {
             snprintf(m->id, sizeof(m->id), "%s", names[i]);
             snprintf(m->folder, sizeof(m->folder), "%s", mod);
             read_manifest(m);
-            m->on = !m->has_plugin; /* (a mod with code starts off) */
+            m->has_scripts = port_verdot_folder_has_scripts(m->folder);
+            m->on = !m->has_plugin && !m->has_scripts; /* (a mod with code starts off) */
         }
         free(names[i]);
     }

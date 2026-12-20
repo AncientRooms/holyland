@@ -117,6 +117,7 @@ static func save(map: OwnMap, notes: PackedStringArray) -> bool:
 	if glb.is_empty():
 		notes.append("The map has no room with anything in it: it is not in the mod yet.")
 		return false
+	ModFiles.built("maps")
 	DirAccess.make_dir_recursive_absolute(folder(map.number))
 	var file := FileAccess.open(folder(map.number) + "/map.glb", FileAccess.WRITE)
 	if file == null or not file.store_buffer(glb) or not MapChanges.write_json(folder(map.number) + "/map.json", json):

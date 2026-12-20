@@ -110,7 +110,7 @@ void Content::number_items(const Tools &tools) {
 
 void Content::set_fields(const Mod &mod, const std::string &what, const cJSON *json, int item, int like,
                          std::array<Bytes, 4> &tables, const Tools &tools) const {
-    static constexpr const char *kNotFields[] = {"like", "name", "text", "model"};
+    static constexpr const char *kNotFields[] = {"like", "name", "text", "model", "behaviour"};
     const NamesOf names(*this, mod.id);
     for (const cJSON *value = json->child; value != nullptr; value = value->next) {
         const std::string_view name = value->string;
@@ -172,6 +172,30 @@ void Content::make_item(int number, std::array<Bytes, 4> &tables, const Tools &t
     }
     set_fields(mods_[item.mod], item.name, item.json, number, item.like, tables, tools);
     set_model(mods_[item.mod], item.name, item.json, number, item.like, tables, tools);
+    set_behaviour(mods_[item.mod], item.name, item.json, number, tools);
+}
+
+// A path in the mod's folder of the files a script is, with no way out of it
+static bool script_path(std::string_view path) {
+    return path.size() > 3 && path.size() < 200 && path.ends_with(".gd") && path.front() != '/' &&
+           path.find('\\') == path.npos && path.find(':') == path.npos && path.find("..") == path.npos;
+}
+
+void Content::set_behaviour(const Mod &mod, const std::string &what, const cJSON *json, int item, const Tools &tools) {
+    const cJSON *path = get(json, "behaviour");
+    if (path == nullptr) {
+        return;
+    }
+    if (!cJSON_IsString(path) || !script_path(path->valuestring)) {
+        tools.problem(what + ": its behaviour is left out: \"behaviour\" is not a script's path in the mod's folder");
+        return;
+    }
+    behaviours_[item] = mod.id + "/" + path->valuestring; // (a later mod's change has the last word)
+}
+
+const char *Content::behaviour(int item) const {
+    const auto it = behaviours_.find(item);
+    return it != behaviours_.end() ? it->second.c_str() : nullptr;
 }
 
 void Content::change_items(const Mod &mod, std::array<Bytes, 4> &tables, const Tools &tools) {
@@ -199,6 +223,7 @@ void Content::change_items(const Mod &mod, std::array<Bytes, 4> &tables, const T
         }
         set_fields(mod, what, json, item, item, tables, tools);
         set_model(mod, what, json, item, item, tables, tools);
+        set_behaviour(mod, what, json, item, tools);
     }
 }
 

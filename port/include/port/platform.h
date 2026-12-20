@@ -281,6 +281,11 @@ typedef struct PortFiber PortFiber;
 PortFiber *port_fiber_main(void);
 /* A fiber that will run entry(arg) when first switched to. entry must not return. */
 PortFiber *port_fiber_create(size_t stack_size, void (*entry)(void *), void *arg);
+/* A fiber of the host's own beside the EE threads' (mods' scripts, port/verdot.h): it runs in the host's float mode and
+   is in no save state. One at most. */
+PortFiber *port_fiber_create_host(size_t stack_size, void (*entry)(void *), void *arg);
+/* The fiber running now */
+PortFiber *port_fiber_running(void);
 /* Frees a fiber that is not running. */
 void port_fiber_delete(PortFiber *fiber);
 /* Saves the running fiber in from and runs to. */

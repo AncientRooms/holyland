@@ -107,6 +107,10 @@ const char *port_content_item_name(int item) {
     return open().content.name(item);
 }
 
+const char *port_content_item_behaviour(int item) {
+    return open().content.behaviour(item);
+}
+
 int port_content_item_number(const char *name) {
     return open().content.number(name);
 }

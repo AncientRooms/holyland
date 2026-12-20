@@ -323,7 +323,27 @@ void ModSection::set_lying(const std::vector<LyingItem> &lying) {
     }
 }
 
+std::string ModSection::scripts() const {
+    const cJSON *all = cJSON_GetObjectItemCaseSensitive(root_.get(), "scripts");
+    if (!cJSON_IsObject(all) || all->child == nullptr)
+        return {};
+    std::unique_ptr<char, decltype(&cJSON_free)> text(cJSON_PrintUnformatted(all), &cJSON_free);
+    return text != nullptr ? std::string(text.get()) : std::string();
+}
+
+void ModSection::set_scripts(const std::string &json) {
+    cJSON_DeleteItemFromObjectCaseSensitive(root_.get(), "scripts");
+    cJSON *all = json.empty() ? nullptr : cJSON_ParseWithLength(json.data(), json.size());
+    if (all != nullptr && cJSON_IsObject(all) && all->child != nullptr) {
+        cJSON_AddItemToObject(root_.get(), "scripts", all);
+    } else {
+        cJSON_Delete(all);
+    }
+}
+
 bool ModSection::has_things_of(const std::string &mod) const {
+    if (cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(root_.get(), "scripts"), mod.c_str()) != nullptr)
+        return true;
     const std::string start = mod + "/";
     for (const char *table : {"maps", "items"}) {
         const cJSON *entry;

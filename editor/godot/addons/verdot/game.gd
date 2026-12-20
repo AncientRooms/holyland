@@ -3,6 +3,7 @@
 extends RefCounted
 
 const MapData := preload("map_data.gd")
+const ModFiles := preload("mod_files.gd")
 const PROGRAM := "holyland/program"
 const DISC := "holyland/disc"
 
@@ -82,7 +83,7 @@ func play(map: int, position: Array, heading: float, mods: String, give := "") -
 	# (found first: the launcher's disc and build are in the person's own data folder, not the one set below)
 	var program := path(PROGRAM)
 	var arguments := ["--disc", path(DISC), "--mods", ProjectSettings.globalize_path(mods), "--teleport", place,
-			"--invincible", "--saves", "none"]
+			"--invincible", "--saves", "none", "--verdot-watch"]
 	if give != "":
 		arguments.append_array(["--give", give])
 	# settings like the person's own, but quick saves, explored maps and the rest kept apart from theirs
@@ -150,7 +151,26 @@ static func _play_folder() -> String:
 		if FileAccess.file_exists(theirs) and (not FileAccess.file_exists(ours)
 				or FileAccess.get_modified_time(theirs) > FileAccess.get_modified_time(ours)):
 			DirAccess.copy_absolute(theirs, ours)
+	_turn_mods_on(folder.path_join("settings.json"))
 	return folder
+
+
+# The project's mods on in the play folder's settings: a mod with scripts is off until it is turned on
+static func _turn_mods_on(settings_file: String) -> void:
+	var text := FileAccess.get_file_as_string(settings_file)
+	var settings: Variant = JSON.parse_string(text) if text != "" else {}
+	if not settings is Dictionary:
+		return
+	if not settings.get("mod_list") is Dictionary:
+		settings["mod_list"] = {}
+	for id in DirAccess.get_directories_at(ModFiles.MODS):
+		if not id.begins_with("."):
+			var choice: Variant = settings["mod_list"].get(id)
+			settings["mod_list"][id] = choice if choice is Dictionary else {}
+			settings["mod_list"][id]["on"] = true
+	var out := FileAccess.open(settings_file, FileAccess.WRITE)
+	if out != null:
+		out.store_string(JSON.stringify(settings, "  "))
 
 
 static func _write_note() -> void:

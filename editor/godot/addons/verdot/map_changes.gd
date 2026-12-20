@@ -7,6 +7,7 @@ const Space := preload("map_space.gd")
 const MapData := preload("map_data.gd")
 const HolylandMap := preload("holyland_map.gd")
 const Record := preload("holyland_record.gd")
+const ModFiles := preload("mod_files.gd")
 const NEAR := 0.00005 # what a float and a scene's file lose: 0.005 cm
 
 
@@ -69,6 +70,8 @@ static func read(path: String) -> Dictionary:
 static func write(path: String, changes: Dictionary) -> bool:
 	if changes.is_empty():
 		return not FileAccess.file_exists(path) or DirAccess.remove_absolute(path) == OK
+	if path.begins_with(ModFiles.folder().path_join("maps")):
+		ModFiles.built("maps")
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 	return write_json(path, changes)
 

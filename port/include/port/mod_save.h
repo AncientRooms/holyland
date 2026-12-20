@@ -27,6 +27,7 @@
            "lying": [ { "map": 5, "item": "<mod>/<item>", "record": "<hex>" },
                       { "map": "<mod>/<map>", "item": "135", "trigger": 200 } ],   (PortModLyingItem; a map or an item
                                      of the disc's is its number)
+           "scripts": { "<mod>": { ... } },   each mod's scripts' `save` (port/verdot.h), those of mods not there kept
            "item_numbers": "<hex>" }  a hash of the mods' items and their numbers when the save was made
          A name it has that this build does not know is kept as it is.
    There is no checksum of its own: the file's covers it (port/save_files.h, port/quicksave.h).

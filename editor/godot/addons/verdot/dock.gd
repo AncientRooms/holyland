@@ -7,6 +7,7 @@ const HolylandMap := preload("holyland_map.gd")
 const MapChanges := preload("map_changes.gd")
 const MapData := preload("map_data.gd")
 const ContentFiles := preload("content/content_files.gd")
+const BehaviourFiles := preload("content/behaviour_files.gd")
 const ModFiles := preload("mod_files.gd")
 const OwnMap := preload("own/own_map.gd")
 const OwnMapFiles := preload("own/own_map_files.gd")
@@ -493,6 +494,13 @@ func _content_tab() -> Control:
 		more.add_child(button)
 	more.get_child(1).tooltip_text = "Starts Holyland where the view is, with the chosen item in hand, worn or carried"
 	tab.add_child(more)
+	var scripts := HBoxContainer.new()
+	for button: Button in [_button("Item's Behaviour", _item_behaviour), _button("Mod's Script", _mod_script)]:
+		button.size_flags_horizontal = SIZE_EXPAND_FILL
+		scripts.add_child(button)
+	scripts.get_child(0).tooltip_text = "Opens the chosen item's script, made first when it has none"
+	scripts.get_child(1).tooltip_text = "Opens the script that runs for the whole mod, made first when there is none"
+	tab.add_child(scripts)
 	tab.visibility_changed.connect(fill_items)
 	return tab
 
@@ -511,6 +519,7 @@ func write_content() -> void:
 	var notes := PackedStringArray()
 	if not ContentFiles.write(notes):
 		say("%s/content.json cannot be written." % ModFiles.folder())
+	BehaviourFiles.check(notes)
 	for note in notes:
 		say(note)
 	if not ContentFiles.all().is_empty() and not FileAccess.file_exists(ModFiles.folder() + "/mod.json"):
@@ -555,6 +564,31 @@ func _ask_change() -> void:
 		if path != "":
 			fill_items()
 			EditorInterface.edit_resource(load(path)))
+
+
+func _item_behaviour() -> void:
+	var chosen := _items.get_selected_items()
+	if chosen.is_empty():
+		say("Choose an item first.")
+		return
+	var notes := PackedStringArray()
+	_open_script(BehaviourFiles.make_for(load(_items.get_item_metadata(chosen[0])) as HolylandItem, notes), notes)
+
+
+func _mod_script() -> void:
+	var notes := PackedStringArray()
+	_open_script(BehaviourFiles.make_main(notes), notes)
+
+
+func _open_script(path: String, notes: PackedStringArray) -> void:
+	for note in notes:
+		say(note)
+	if path == "":
+		return
+	say("A mod with scripts runs code: players turn it on themselves, and Play Here turns it on for you.")
+	write_content()
+	EditorInterface.edit_script(load(path))
+	EditorInterface.set_main_screen_editor("Script")
 
 
 func _try_item() -> void:

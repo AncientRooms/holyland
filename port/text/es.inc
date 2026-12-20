@@ -407,6 +407,7 @@
 {"%d fields of the game's items", "%d campos de los objetos del juego"},
 {"Needs another mod", "Necesita otro mod"},
 {"It needs %s, which is not on.", "Necesita %s, que no está activado."},
+{"A script of %s stopped after %d errors.", "Un script de %s se detuvo tras %d errores."},
 {"%s and %s", "%s y %s"},
 {"%s changes the same %s.", "%s cambia los mismos %s."},
 {"This mod's are used, not %s's.", "Se usan los de este mod, no los de %s."},

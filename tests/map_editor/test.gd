@@ -7,6 +7,7 @@ const Dock := preload("res://addons/verdot/dock.gd")
 const Game := preload("res://addons/verdot/game.gd")
 const HolylandMap := preload("res://addons/verdot/holyland_map.gd")
 const MapChanges := preload("res://addons/verdot/map_changes.gd")
+const BehaviourFiles := preload("res://addons/verdot/content/behaviour_files.gd")
 const ContentFiles := preload("res://addons/verdot/content/content_files.gd")
 const ModFiles := preload("res://addons/verdot/mod_files.gd")
 const OldScenes := preload("res://addons/verdot/old_scenes.gd")
@@ -145,8 +146,8 @@ func _items(dock: Dock) -> void:
 	var sword_path := ContentFiles.make(HolylandWeapon, "Test Sword", notes)
 	var key_path := ContentFiles.make(HolylandItem, "Bone Key", notes)
 	var herb_path := ContentFiles.make_change(6, notes)
-	_check("a weapon, an item and a change to the game's are made", sword_path == "res://items/test_sword.tres"
-			and key_path == "res://items/bone_key.tres" and herb_path == "res://items/change_006.tres")
+	_check("a weapon, an item and a change to the game's are made", sword_path == "res://mods/my-mod/items/test_sword.tres"
+			and key_path == "res://mods/my-mod/items/bone_key.tres" and herb_path == "res://mods/my-mod/items/change_006.tres")
 	_check("  not twice", ContentFiles.make(HolylandItem, "Bone Key", notes) == "")
 	var sword := load(sword_path) as HolylandWeapon
 	sword.model = _sword_model()
@@ -207,6 +208,34 @@ func _items(dock: Dock) -> void:
 	_check("an item taken away takes its model with it", not FileAccess.file_exists(ModFiles.folder() + "/models/test_sword.glb"))
 	ResourceSaver.save(sword, sword_path)
 	ContentFiles.write(notes)
+	_scripts(sword, key)
+
+
+# The sword's behaviour and the mod's script, made from their templates and named where the game reads them
+func _scripts(sword: HolylandWeapon, key: HolylandItem) -> void:
+	var notes := PackedStringArray()
+	var behaviour := BehaviourFiles.make_for(sword, notes)
+	_check("a weapon's behaviour is made", behaviour == "res://mods/my-mod/scripts/test_sword.gd" and notes.is_empty()
+			and FileAccess.get_file_as_string(behaviour).begins_with("extends HolylandWeaponBehavior")
+			and (load(sword.resource_path) as HolylandWeapon).behaviour.resource_path == behaviour)
+	FileAccess.open(behaviour, FileAccess.WRITE).store_string("extends HolylandWeaponBehavior\n\n\nfunc on_hit(hit: HolylandHit) -> void:\n\thit.attacker.heal(5)\n\tgame.give(preload(\"%s\"))\n" % key.resource_path)
+	var main := BehaviourFiles.make_main(notes)
+	_check("  and the mod's script", main == "res://mods/my-mod/scripts/main.gd" and ModFiles.details().get("script") == "scripts/main.gd")
+	ContentFiles.write(notes)
+	BehaviourFiles.check(notes)
+	var content: Dictionary = MapChanges.read(ModFiles.folder() + "/content.json")
+	_check("  content.json names it", content.items.test_sword.get("behaviour") == "scripts/test_sword.gd" and notes.is_empty())
+	if not notes.is_empty():
+		print("\n".join(notes))
+	FileAccess.open(ModFiles.folder() + "/scripts/named.gd", FileAccess.WRITE).store_string("extends HolylandModBehavior\nclass_name Named\n")
+	notes.clear()
+	BehaviourFiles.check(notes)
+	_check("  a class_name is told", notes.size() == 1 and notes[0].contains("class_name"))
+	DirAccess.remove_absolute(ModFiles.folder() + "/scripts/named.gd")
+	var wrong := Game.check_maps(ModFiles.MODS, -1)
+	_check("  the game takes the mod with them", wrong.is_empty())
+	if not wrong.is_empty():
+		print("\n".join(wrong))
 
 
 # A sword of two boxes standing up, its hand and edge marked, as a .glb

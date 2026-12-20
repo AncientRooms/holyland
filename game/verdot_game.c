@@ -1,0 +1,392 @@
+/* verdot_game.c: PC-only. The game as mods' scripts see it (port/include/port/verdot.h): the functions they may ask
+   (port_verdot_game_functions) and what happens, told to them. The game's thread; each function runs in the EE's
+   float mode, as the game's code does. */
+#include <stdio.h>
+#include <string.h>
+
+#include "common.h"
+#include "content.h"
+#include "core/game.h"
+#include "entity/entity.h"
+#include "item/item.h"
+#include "map/map.h"
+#include "player/player.h"
+#include "port/content.h"
+#include "port/platform.h"
+#include "port/verdot.h"
+#include "verdot_game.h"
+
+#define POOL_SLOTS 2
+#define POOL_ENTITIES 0x80
+#define ENTITIES (POOL_SLOTS * POOL_ENTITIES)
+#define METRES 0.01f /* a game unit (map_space.gd's METRES); the game's y and z point the other way */
+
+extern Entity entity_pool[POOL_SLOTS][POOL_ENTITIES]; /* entity/entity_pools.c */
+extern int current_map_slot;
+extern PlayerState player_state;
+extern MapSlot map_slots[2];
+extern u8 item_counts[];
+const char *Quick_WhyNotInPlay(void);
+
+/* ---- Enemies' handles: (its life << 16) | its place in entity_pool ----------------------------------------------- */
+static u16 lives[ENTITIES];   /* how many times the place has been taken */
+static u8 present[ENTITIES];  /* in the active list when last looked */
+
+static int place_of(const Entity *entity) {
+    ptrdiff_t place = entity - &entity_pool[0][0]; /* (in the pool: one array of ENTITIES) */
+
+    return place >= 0 && place < (ptrdiff_t)ENTITIES ? (int)place : -1;
+}
+
+/* Each place newly in the active list starts a new life */
+static void count_lives(void) {
+    u8 now[ENTITIES] = {0};
+    const Entity *entity;
+    int i, guard = 0;
+
+    for (entity = active_entities_head; entity != NULL && guard < ENTITIES; entity = entity->next, guard++) {
+        int place = place_of(entity);
+
+        if (place >= 0) {
+            now[place] = 1;
+        }
+    }
+    for (i = 0; i < ENTITIES; i++) {
+        if (now[i] && !present[i]) {
+            lives[i]++;
+        }
+        present[i] = now[i];
+    }
+}
+
+int64_t Verdot_EnemyHandle(Entity *entity) {
+    int place = place_of(entity);
+
+    if (place < 0) {
+        return -1;
+    }
+    count_lives();
+    return ((int64_t)lives[place] << 16) | place;
+}
+
+/* The entity of a handle still in its life, NULL when it is gone */
+static Entity *enemy_of(int64_t handle) {
+    int place = (int)(handle & 0xFFFF);
+
+    if (handle < 0 || place >= ENTITIES) {
+        return NULL;
+    }
+    count_lives();
+    return present[place] && lives[place] == (u16)(handle >> 16) ? &entity_pool[0][0] + place : NULL;
+}
+
+/* ---- The functions ----------------------------------------------------------------------------------------------- */
+static void put_int(PortVerdotValue *result, int64_t number) {
+    result->type = PORT_VERDOT_INT;
+    result->number = number;
+}
+
+static void put_bool(PortVerdotValue *result, int yes) {
+    result->type = PORT_VERDOT_BOOL;
+    result->number = yes != 0;
+}
+
+static void put_place(PortVerdotValue *result, f32 x, f32 y, f32 z) {
+    result->type = PORT_VERDOT_VECTOR3;
+    result->vector[0] = x * METRES;
+    result->vector[1] = -y * METRES;
+    result->vector[2] = -z * METRES;
+}
+
+static int takes_ints(const PortVerdotValue *args, int count, int wanted) {
+    int i;
+
+    if (count != wanted) {
+        return 0;
+    }
+    for (i = 0; i < count; i++) {
+        if (args[i].type != PORT_VERDOT_INT) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int clamp_int(int64_t value, int low, int high) {
+    return value < low ? low : value > high ? high : (int)value;
+}
+
+static const char *player_hp(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    (void)args;
+    put_int(result, player_state.hp_now);
+    return count == 0 ? NULL : "player_hp takes nothing";
+}
+
+static const char *player_max_hp(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    (void)args;
+    put_int(result, player_state.hp_max);
+    return count == 0 ? NULL : "player_max_hp takes nothing";
+}
+
+static const char *player_mp(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    (void)args;
+    put_int(result, player_state.mp_now);
+    return count == 0 ? NULL : "player_mp takes nothing";
+}
+
+static const char *player_max_mp(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    (void)args;
+    put_int(result, player_state.mp_max);
+    return count == 0 ? NULL : "player_max_mp takes nothing";
+}
+
+static const char *player_set_hp(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    (void)result;
+    if (!takes_ints(args, count, 1)) {
+        return "player_set_hp takes a number";
+    }
+    player_state.hp_now = clamp_int(args[0].number, 0, player_state.hp_max);
+    return NULL;
+}
+
+static const char *player_set_mp(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    (void)result;
+    if (!takes_ints(args, count, 1)) {
+        return "player_set_mp takes a number";
+    }
+    player_state.mp_now = clamp_int(args[0].number, 0, player_state.mp_max);
+    return NULL;
+}
+
+static const char *player_hurt(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    (void)result;
+    if (!takes_ints(args, count, 1)) {
+        return "player_hurt takes a number";
+    }
+    player_state.hp_now = clamp_int((int64_t)player_state.hp_now - args[0].number, 0, player_state.hp_max);
+    return NULL;
+}
+
+static const char *player_position(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    (void)args;
+    put_place(result, player_state.position.x, player_state.position.y, player_state.position.z);
+    return count == 0 ? NULL : "player_position takes nothing";
+}
+
+/* The names of what is in hand or worn, joined by commas */
+static const char *player_worn(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    static char names[8 * 72];
+    size_t at = 0;
+    int slot;
+
+    (void)args;
+    names[0] = 0;
+    for (slot = 0; slot < 8; slot++) {
+        int item = player_state.equipment[slot] + ITEM_WORN_FIRST;
+        const char *name = port_content_item_name(item);
+        char number[16];
+
+        if (Item_Kind(item) == ITEM_KIND_NONE || item_counts[item] == 0) {
+            continue;
+        }
+        snprintf(number, sizeof(number), "%d", item);
+        at += (size_t)snprintf(names + at, sizeof(names) - at, "%s%s", at > 0 ? "," : "", name != NULL ? name : number);
+        if (at >= sizeof(names)) {
+            break;
+        }
+    }
+    result->type = PORT_VERDOT_TEXT;
+    result->text = names;
+    return count == 0 ? NULL : "player_worn takes nothing";
+}
+
+static const char *player_weapon(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    static char number[16];
+    int item = player_state.weapon + ITEM_WEAPON_FIRST;
+    const char *name = port_content_item_name(item);
+
+    (void)args;
+    snprintf(number, sizeof(number), "%d", item);
+    result->type = PORT_VERDOT_TEXT;
+    result->text = Item_IsWeapon(item) && item_counts[item] != 0 ? (name != NULL ? name : number) : "";
+    return count == 0 ? NULL : "player_weapon takes nothing";
+}
+
+/* An item named by a script: its number, -1 none */
+static int named_item(const PortVerdotValue *name) {
+    return name->type == PORT_VERDOT_TEXT ? port_content_item_number(name->text) : -1;
+}
+
+static const char *give(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    int item;
+
+    if (count != 2 || args[0].type != PORT_VERDOT_TEXT || args[1].type != PORT_VERDOT_INT) {
+        return "give takes an item's name and a count";
+    }
+    item = named_item(&args[0]);
+    put_bool(result, item >= 0);
+    if (item >= 0) {
+        int most = Item_IsEquipment(item) ? 1 : 99;
+
+        item_counts[item] = (u8)clamp_int((int64_t)item_counts[item] + args[1].number, 0, most);
+    }
+    return NULL;
+}
+
+static const char *count_of(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    int item;
+
+    if (count != 1 || args[0].type != PORT_VERDOT_TEXT) {
+        return "count_of takes an item's name";
+    }
+    item = named_item(&args[0]);
+    put_int(result, item >= 0 ? item_counts[item] : 0);
+    return NULL;
+}
+
+static const char *current_map(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    (void)args;
+    put_int(result, map_slots[current_map_slot & 1].loaded ? map_slots[current_map_slot & 1].tag : -1);
+    return count == 0 ? NULL : "map takes nothing";
+}
+
+static const char *enemy_alive(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    const Entity *enemy;
+
+    if (!takes_ints(args, count, 1)) {
+        return "enemy_alive takes an enemy";
+    }
+    enemy = enemy_of(args[0].number);
+    put_bool(result, enemy != NULL && enemy->hit_points > 0);
+    return NULL;
+}
+
+/* The enemy of a handle in args[0], or NULL with the problem */
+static Entity *enemy_asked(const PortVerdotValue *args, int count, int wanted, const char **problem) {
+    Entity *enemy;
+
+    if (!takes_ints(args, count, wanted)) {
+        *problem = "an enemy's function takes the enemy (and a number to set)";
+        return NULL;
+    }
+    enemy = enemy_of(args[0].number);
+    *problem = enemy == NULL ? "the enemy is gone (HolylandEnemy.alive says so)" : NULL;
+    return enemy;
+}
+
+static const char *enemy_hp(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    const char *problem;
+    const Entity *enemy = enemy_asked(args, count, 1, &problem);
+
+    if (enemy != NULL) {
+        put_int(result, enemy->hit_points);
+    }
+    return problem;
+}
+
+static const char *enemy_set_hp(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    const char *problem;
+    Entity *enemy = enemy_asked(args, count, 2, &problem);
+
+    (void)result;
+    if (enemy != NULL) {
+        enemy->hit_points = (u16)clamp_int(args[1].number, 0, enemy->params->hit_points);
+    }
+    return problem;
+}
+
+static const char *enemy_max_hp(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    const char *problem;
+    const Entity *enemy = enemy_asked(args, count, 1, &problem);
+
+    if (enemy != NULL) {
+        put_int(result, enemy->params->hit_points);
+    }
+    return problem;
+}
+
+static const char *enemy_kind(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    const char *problem;
+    const Entity *enemy = enemy_asked(args, count, 1, &problem);
+
+    if (enemy != NULL) {
+        put_int(result, enemy->spawn_info->type_id);
+    }
+    return problem;
+}
+
+static const char *enemy_position(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    const char *problem;
+    const Entity *enemy = enemy_asked(args, count, 1, &problem);
+
+    if (enemy != NULL) {
+        put_place(result, enemy->model->position[0], enemy->model->position[1], enemy->model->position[2]);
+    }
+    return problem;
+}
+
+const PortVerdotFunction port_verdot_game_functions[] = {
+    {"player_hp", player_hp},
+    {"player_max_hp", player_max_hp},
+    {"player_mp", player_mp},
+    {"player_max_mp", player_max_mp},
+    {"player_set_hp", player_set_hp},
+    {"player_set_mp", player_set_mp},
+    {"player_hurt", player_hurt},
+    {"player_position", player_position},
+    {"player_worn", player_worn},
+    {"player_weapon", player_weapon},
+    {"give", give},
+    {"count_of", count_of},
+    {"map", current_map},
+    {"enemy_alive", enemy_alive},
+    {"enemy_hp", enemy_hp},
+    {"enemy_set_hp", enemy_set_hp},
+    {"enemy_max_hp", enemy_max_hp},
+    {"enemy_kind", enemy_kind},
+    {"enemy_position", enemy_position},
+    {NULL, NULL},
+};
+
+/* ---- What happens ------------------------------------------------------------------------------------------------ */
+void Verdot_Poll(void) {
+    static uint64_t last_vblank;
+    static int last_map = -1;
+    uint64_t vblank = port_vblank_count();
+    int64_t frames = last_vblank != 0 && vblank > last_vblank ? (int64_t)(vblank - last_vblank) : 1;
+    int64_t map_now;
+
+    last_vblank = vblank;
+    if (Quick_WhyNotInPlay() != NULL) {
+        return;
+    }
+    map_now = map_slots[current_map_slot & 1].tag;
+    if (map_now != last_map) {
+        last_map = (int)map_now;
+        port_verdot_event(PORT_VERDOT_MAP_ENTERED, &map_now, 1);
+    }
+    frames = frames > 30 ? 30 : frames; /* (after a pause or a load, a frame's worth, not the time away) */
+    port_verdot_event(PORT_VERDOT_FRAME, &frames, 1);
+}
+
+void Verdot_ItemUsed(int item) {
+    int64_t arg = item;
+
+    port_verdot_event(PORT_VERDOT_ITEM_USED, &arg, 1);
+}
+
+void Verdot_WeaponHit(Entity *enemy, int damage) {
+    int64_t args[4];
+
+    args[0] = player_state.weapon + ITEM_WEAPON_FIRST;
+    args[1] = Verdot_EnemyHandle(enemy);
+    args[2] = damage;
+    args[3] = enemy->hit_points == 0;
+    port_verdot_event(PORT_VERDOT_WEAPON_HIT, args, 4);
+}
+
+void Verdot_PlayerHit(int damage) {
+    int64_t arg = damage;
+
+    port_verdot_event(PORT_VERDOT_PLAYER_HIT, &arg, 1);
+}

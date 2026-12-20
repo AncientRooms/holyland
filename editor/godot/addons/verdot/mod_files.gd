@@ -14,6 +14,25 @@ static func folder() -> String:
 	return MODS.path_join("my-mod")
 
 
+## A folder of the mod's that the editor writes and Godot is not to import (maps/, models/): made, with its .gdignore.
+## The rest of the mod's folder is the project's own, where its items (items/) and scripts are.
+static func built(sub: String) -> String:
+	var at := folder().path_join(sub)
+	DirAccess.make_dir_recursive_absolute(at)
+	if not FileAccess.file_exists(at.path_join(".gdignore")):
+		FileAccess.open(at.path_join(".gdignore"), FileAccess.WRITE)
+	return at
+
+
+## When the project opens: res://mods was kept out of Godot's import whole until scripts came to live in it
+static func tidy() -> void:
+	if FileAccess.file_exists(MODS.path_join(".gdignore")):
+		DirAccess.remove_absolute(MODS.path_join(".gdignore"))
+	for sub in ["maps", "models"]:
+		if DirAccess.dir_exists_absolute(folder().path_join(sub)):
+			built(sub)
+
+
 static func map_file(map: int) -> String:
 	return "%s/maps/%03d.json" % [folder(), map]
 
@@ -52,8 +71,8 @@ static func set_start_map(map: int) -> bool:
 ## Zips the mod's folder as a .hlmod. What went wrong, "" when nothing did.
 static func make_package(to: String) -> String:
 	var files := _files_in(folder())
-	if not Array(files).any(func(file: String) -> bool: return file.begins_with("maps/") or file == "content.json"):
-		return "There is nothing in the mod yet: change a map and save it, or make an item."
+	if not Array(files).any(func(file: String) -> bool: return file.begins_with("maps/") or file == "content.json" or file.ends_with(".gd")):
+		return "There is nothing in the mod yet: change a map and save it, make an item or write a script."
 	var zip := ZIPPacker.new()
 	var error := zip.open(to)
 	for file in files:
@@ -72,7 +91,7 @@ static func make_package(to: String) -> String:
 static func _files_in(at: String, inside := "") -> PackedStringArray:
 	var out := PackedStringArray()
 	for file in DirAccess.get_files_at(at.path_join(inside)):
-		if not file.begins_with("."):
+		if not file.begins_with(".") and file.get_extension() not in ["uid", "import"]:
 			out.append(inside.path_join(file))
 	for name in DirAccess.get_directories_at(at.path_join(inside)):
 		if not name.begins_with("."):

@@ -1,21 +1,26 @@
-## The mod's items (res://items/*.tres, HolylandItem) as Holyland reads them: <mod>/content.json, and each model copied
-## to <mod>/models/<id>.glb. The .tres files stay in the project; only what is made here is in the mod.
+## The mod's items (<mod>/items/*.tres, HolylandItem) as Holyland reads them: <mod>/content.json, and each model copied
+## to <mod>/models/<id>.glb. The .tres files go with the mod, for its scripts (port/include/port/verdot.h); the game
+## reads only content.json.
 @tool
 extends RefCounted
 
 const ModFiles := preload("../mod_files.gd")
-const FOLDER := "res://items"
 const MOST_NAME := 48 # (port/content/content.cpp: an item's name)
 
 
 ## Every item of the mod's, by file
 static func all() -> Array[HolylandItem]:
 	var out: Array[HolylandItem] = []
-	for file in _files(FOLDER):
+	for file in _files(folder()):
 		var item := ResourceLoader.load(file, "", ResourceLoader.CACHE_MODE_REUSE) as HolylandItem
 		if item != null:
 			out.append(item)
 	return out
+
+
+## Where the mod's items are
+static func folder() -> String:
+	return ModFiles.folder().path_join("items")
 
 
 ## Its name in the mod's files: the file's
@@ -40,7 +45,7 @@ static func id_from(typed: String) -> String:
 ## A new item of a kind (HolylandItem, HolylandWeapon or HolylandWorn), saved: its path, "" with a note when it cannot be
 static func make(kind: GDScript, typed_name: String, notes: PackedStringArray) -> String:
 	var id := id_from(typed_name)
-	var path := "%s/%s.tres" % [FOLDER, id]
+	var path := "%s/%s.tres" % [folder(), id]
 	if id == "":
 		notes.append("An item's name needs a letter: \"%s\" has none." % typed_name)
 		return ""
@@ -49,7 +54,7 @@ static func make(kind: GDScript, typed_name: String, notes: PackedStringArray) -
 		return ""
 	var item: HolylandItem = kind.new()
 	item.shown_name = typed_name.strip_edges()
-	DirAccess.make_dir_recursive_absolute(FOLDER)
+	DirAccess.make_dir_recursive_absolute(folder())
 	var error := ResourceSaver.save(item, path)
 	if error != OK:
 		notes.append("%s cannot be written: %s" % [path, error_string(error)])
@@ -60,13 +65,13 @@ static func make(kind: GDScript, typed_name: String, notes: PackedStringArray) -
 ## A change to one of the game's items: its path
 static func make_change(game_s: int, notes: PackedStringArray) -> String:
 	var kind: GDScript = HolylandWorn if game_s >= 220 else HolylandWeapon if game_s >= 150 else HolylandItem
-	var path := "%s/change_%03d.tres" % [FOLDER, game_s]
+	var path := "%s/change_%03d.tres" % [folder(), game_s]
 	if FileAccess.file_exists(path):
 		return path
 	var item: HolylandItem = kind.new()
 	item.like = game_s
 	item.changes_the_game_s = true
-	DirAccess.make_dir_recursive_absolute(FOLDER)
+	DirAccess.make_dir_recursive_absolute(folder())
 	var error := ResourceSaver.save(item, path)
 	if error != OK:
 		notes.append("%s cannot be written: %s" % [path, error_string(error)])
@@ -82,8 +87,11 @@ static func write(notes: PackedStringArray) -> bool:
 	for item in all():
 		var fields := item.fields(name_of)
 		_check(item, notes)
+		if item.behaviour != null:
+			_behaviour(item, fields, notes)
 		if item.model != "":
 			var to := "models/%s.glb" % id_of(item)
+			ModFiles.built("models")
 			if _copy(item.model, ModFiles.folder().path_join(to)):
 				fields["model"] = to
 				models.append(to.get_file())
@@ -121,8 +129,19 @@ static func _check(item: HolylandItem, notes: PackedStringArray) -> void:
 		notes.append("%s: the text of the game's own items is in text.json: its text is left out." % id_of(item))
 	if id_from(id_of(item)) != id_of(item):
 		notes.append("%s: the game takes only small letters, digits and _ in an item's file name." % id_of(item))
-	if item.turns_into != null and not item.turns_into.resource_path.begins_with(FOLDER):
-		notes.append("%s: it turns into an item that is not one of the mod's (in %s)." % [id_of(item), FOLDER])
+	if item.turns_into != null and not item.turns_into.resource_path.begins_with(folder()):
+		notes.append("%s: it turns into an item that is not one of the mod's (in %s)." % [id_of(item), folder()])
+
+
+# Its script, by its path in the mod's folder: one outside it does not go with the mod
+static func _behaviour(item: HolylandItem, fields: Dictionary, notes: PackedStringArray) -> void:
+	var path := item.behaviour.resource_path
+	if not path.begins_with(ModFiles.folder() + "/"):
+		notes.append("%s: its behaviour %s is not in the mod's folder (%s): it is left out." % [id_of(item), path, ModFiles.folder()])
+	elif item.behaviour.source_code.contains("\nclass_name ") or item.behaviour.source_code.begins_with("class_name "):
+		notes.append("%s: its behaviour %s says class_name, which the game refuses (the names are one list for every mod: preload instead)." % [id_of(item), path])
+	else:
+		fields["behaviour"] = path.trim_prefix(ModFiles.folder() + "/")
 
 
 static func _copy(from: String, to: String) -> bool:

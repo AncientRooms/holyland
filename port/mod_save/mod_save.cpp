@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -12,6 +13,7 @@
 
 extern "C" {
 #include "port/mods.h"
+#include "port/verdot.h"
 }
 
 using port::saves::LyingItem;
@@ -117,6 +119,7 @@ void list_missing() {
 
 void port_mod_save_new_game(void) {
     saves().kept = {};
+    port_verdot_load_json(nullptr);
 }
 
 int port_mod_save_is_mods_map(int map) {
@@ -176,6 +179,17 @@ void port_mod_save_put_lying(const PortModLyingItem *lying) {
 }
 
 void port_mod_save_done(void) {
+    if (char *scripts = port_verdot_save_json(); scripts != nullptr) { // (else, no scripts run: what the save had)
+        saves().writing.set_scripts(scripts);
+        std::free(scripts);
+        const std::string all = saves().writing.scripts();
+        cJSON *parsed = cJSON_Parse(all.c_str());
+        const cJSON *mod;
+        cJSON_ArrayForEach(mod, parsed) {
+            note_mod_of(std::string(mod->string) + "/");
+        }
+        cJSON_Delete(parsed);
+    }
     saves().writing.forget_idle_mods();
     saves().writing.set_item_numbers(item_numbers_now());
     if (!saves().kept.unread.empty()) { // (what is in it cannot be added to: it is kept whole)
@@ -189,6 +203,8 @@ void port_mod_save_done(void) {
 
 void port_mod_save_take(void) {
     saves().kept = saves().offered.copy();
+    const std::string scripts = saves().kept.section.scripts();
+    port_verdot_load_json(scripts.c_str());
 }
 
 int port_mod_save_get_map(int map, PortModMapState *state) {

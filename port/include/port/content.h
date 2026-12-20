@@ -17,6 +17,7 @@
             "model" is a glTF file in the mod's folder, made into the models the game has of an item: on the ground, in
             the menus, a weapon's in the hand and a weapon's or shield's on the doll (port/map_file/item_model.hpp says
             how it is to be). What it cannot give, such as armour on the doll, stays that of the item it is like.
+            "behaviour" is a script in the mod's folder (port/verdot.h), for this item and for a change alike.
    changes  the game's own items by number: only the fields given change. Two mods may change one item; where they
             change one field, the later mod's is used.
    shops    by the number a script opens it with (open_trade), 0 to 4: what the shop has of an item when a game begins ("endless":
@@ -51,6 +52,8 @@ int port_content_item_like(int item);
 int port_content_item_text(int item);
 /* "<mod>/<name>" of a mod's item, NULL: not one */
 const char *port_content_item_name(int item);
+/* "<mod>/<path in its folder>" of the script that is its behaviour (port/verdot.h), NULL: none */
+const char *port_content_item_behaviour(int item);
 /* The number of "<mod>/<name>", or of "23" for one of the game's own; -1: there is none now */
 int port_content_item_number(const char *name);
 

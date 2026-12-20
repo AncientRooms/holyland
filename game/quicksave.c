@@ -716,6 +716,7 @@ int Quick_StartAtPlace(void) {
 void Cheat_Poll(void);
 void Automap_Poll(void);
 void Hands_Poll(void);
+void Verdot_Poll(void);
 
 void Quick_PollGame(void) {
     int wanted = port_quick_wanted();
@@ -724,6 +725,7 @@ void Quick_PollGame(void) {
     Automap_Poll(); /* the automap mod (game/automap.c) */
     Hands_Poll(); /* the hands mod (game/hands.c) */
     ModSave_Poll(); /* where a save has the player while they are in a mod's own map (game/mod_save.h) */
+    Verdot_Poll(); /* mods' scripts (game/verdot_game.h) */
 
     if (wanted == PORT_QUICK_SAVE) {
         quick_save();

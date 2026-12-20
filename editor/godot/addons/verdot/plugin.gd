@@ -5,12 +5,14 @@ extends EditorPlugin
 const Dock := preload("dock.gd")
 const HolylandMap := preload("holyland_map.gd")
 const OldScenes := preload("old_scenes.gd")
+const ModFiles := preload("mod_files.gd")
 
 var _dock: Dock
 
 
 func _enter_tree() -> void:
 	OldScenes.rename_in()
+	ModFiles.tidy()
 	_dock = Dock.new()
 	_dock.undo = get_undo_redo()
 	add_control_to_dock(DOCK_SLOT_LEFT_UR, _dock)

@@ -407,6 +407,7 @@
 {"%d fields of the game's items", "ゲームのアイテムの項目 %d件"},
 {"Needs another mod", "別のMODが必要"},
 {"It needs %s, which is not on.", "%s が必要ですが、ONになっていません。"},
+{"A script of %s stopped after %d errors.", "%s のスクリプトが %d 回のエラーで停止しました。"},
 {"%s and %s", "%sと%s"},
 {"%s changes the same %s.", "%sが同じ%sを変更します。"},
 {"This mod's are used, not %s's.", "このMODのものが使われ、%sのものは使われません。"},

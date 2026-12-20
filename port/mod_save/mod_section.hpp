@@ -64,6 +64,10 @@ public:
     std::vector<LyingItem> lying() const;
     void set_lying(const std::vector<LyingItem> &lying);
 
+    // the mods' scripts' saves, {"<mod>": {...}} as JSON text; "" none
+    std::string scripts() const;
+    void set_scripts(const std::string &json); // "" or not an object: none
+
     void forget_idle_mods(); // those it has nothing of now
 
     std::optional<ModPlace> place() const;

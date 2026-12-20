@@ -407,6 +407,7 @@
 {"%d fields of the game's items", "%d Felder der Gegenstände des Spiels"},
 {"Needs another mod", "Braucht eine andere Mod"},
 {"It needs %s, which is not on.", "Sie braucht %s, die nicht eingeschaltet ist."},
+{"A script of %s stopped after %d errors.", "Ein Skript von %s wurde nach %d Fehlern angehalten."},
 {"%s and %s", "%s und %s"},
 {"%s changes the same %s.", "%s ändert dieselben %s."},
 {"This mod's are used, not %s's.", "Die dieses Mods werden verwendet, nicht die von %s."},

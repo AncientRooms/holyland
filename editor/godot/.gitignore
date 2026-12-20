@@ -4,9 +4,7 @@
 maps/
 # your own maps and your mod
 my_maps/
-items/
 mods/*
-!mods/.gdignore
 *.hlmod
 *.uid
 *.import

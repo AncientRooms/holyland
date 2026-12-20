@@ -13,6 +13,7 @@
 #include "port/mod_save.h"
 extern "C" {
 #include "port/mods.h"
+#include "port/verdot.h"
 }
 
 using port::saves::ModSection;
@@ -65,6 +66,18 @@ int port_content_item_number(const char *name) {
             return PORT_CONTENT_DISC_ITEMS + (int)i;
     }
     return std::strchr(name, '/') == nullptr ? std::atoi(name) : -1;
+}
+
+// ---- the mods' scripts (port/verdot.h): their saves as the test says, and what a load gave them
+static bool scripts_run;
+static std::string scripts_save, scripts_loaded = "(none)";
+
+char *port_verdot_save_json(void) {
+    return scripts_run ? strdup(scripts_save.c_str()) : nullptr;
+}
+
+void port_verdot_load_json(const char *json) {
+    scripts_loaded = json != nullptr ? json : "(new game)";
 }
 
 static PortModMapState state_of(int mark) {
@@ -173,6 +186,28 @@ static void missing_mod() {
     mods["cave"].applied = 0;
     check("one turned off is missing too", load(kept) == PORT_MOD_SECTION_MISSING);
     mods["cave"].applied = 1;
+}
+
+static void scripts_saves() {
+    port_mod_save_new_game();
+    check("a new game tells the scripts so", scripts_loaded == "(new game)");
+    add_mod("drain", "Drain");
+    maps.clear();
+    scripts_run = true;
+    scripts_save = R"({"drain":{"sated":true,"count":3}})";
+    auto bytes = save({}, -1);
+    check("the scripts' saves make a section", !bytes.empty());
+    scripts_save = "";
+    load(bytes);
+    check("and come back to them as they were", scripts_loaded == R"({"drain":{"sated":true,"count":3}})");
+    scripts_run = false;
+    auto again = save({}, -1);
+    load(again);
+    check("a start with no scripts keeps them", scripts_loaded == R"({"drain":{"sated":true,"count":3}})");
+    scripts_run = true;
+    scripts_save = "";
+    check("scripts that keep nothing now have no section", save({}, -1).empty());
+    scripts_run = false;
 }
 
 static void unknown_kept() {
@@ -379,6 +414,7 @@ int main() {
     renumbered();
     missing_mod();
     unknown_kept();
+    scripts_saves();
     damaged();
     items_by_name();
     items_missing();

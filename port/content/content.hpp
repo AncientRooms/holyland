@@ -54,6 +54,8 @@ public:
     int like(int item) const;
     int text(int item) const;
     const char *name(int item) const;
+    // "<mod>/<path in its folder>" of its script (content.json's "behaviour"), nullptr: none
+    const char *behaviour(int item) const;
     int number(std::string_view name) const override;
     const std::vector<PortShopLine> &shop_lines() const { return shop_lines_; }
 
@@ -83,12 +85,14 @@ private:
     void set_model(const Mod &mod, const std::string &what, const cJSON *json, int item, int like,
                    std::array<Bytes, 4> &tables, const Tools &tools);
     void read_shops(const Mod &mod, const Tools &tools);
+    void set_behaviour(const Mod &mod, const std::string &what, const cJSON *json, int item, const Tools &tools);
 
     std::vector<Mod> mods_;
     std::vector<Item> items_; // [0] is item 380
     std::map<std::string, int, std::less<>> numbers_;
     std::vector<PortShopLine> shop_lines_;
     int models_ = 0; // made so far
+    std::map<int, std::string> behaviours_; // item -> "<mod>/<path>"
     std::map<std::pair<int, std::string>, std::string> changed_by_; // the game's item and field -> the last mod to change it
 };
 

@@ -133,13 +133,15 @@ bool ignored_name(std::string_view name) {
 
 // A mod's top: what only a mod's folder has
 bool mod_top_entry(std::string_view rest) {
-    return rest == "mod.json" || rest == "text.json" || rest.substr(0, 6) == "files/" || rest.substr(0, 5) == "maps/";
+    return rest == "mod.json" || rest == "text.json" || rest == "content.json" || rest.substr(0, 6) == "files/" ||
+           rest.substr(0, 5) == "maps/";
 }
 
 struct Layout {
     std::string prefix;  // "" (the mod at the top) or "<folder>/"
     std::string folder;  // that folder's name, or ""
     int manifest = -1;   // mod.json's entry, or -1
+    bool scripts = false; // it has .gd files (port/include/port/verdot.h)
     std::uint64_t bytes = 0;
 };
 
@@ -208,6 +210,7 @@ std::optional<Layout> find_layout(Package &package, PortModPackageResult *result
         if (!names[i].empty() && names[i] == layout.prefix + "mod.json") {
             layout.manifest = int(i);
         }
+        layout.scripts = layout.scripts || (names[i].size() > 3 && names[i].compare(names[i].size() - 3, 3, ".gd") == 0);
     }
     return layout;
 }
@@ -311,6 +314,7 @@ std::optional<Layout> look_inside(Package &package, const char *path, const char
     std::snprintf(out->id, sizeof(out->id), "%s", id.c_str());
     std::snprintf(out->name, sizeof(out->name), "%s", id.c_str());
     out->bytes = (long long)layout->bytes;
+    out->has_scripts = layout->scripts;
     if (!read_manifest(package, *layout, out)) {
         *result = PORT_MOD_PACKAGE_UNREADABLE;
         return std::nullopt;
