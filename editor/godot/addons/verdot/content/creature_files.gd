@@ -5,6 +5,7 @@ extends RefCounted
 
 const ModFiles := preload("../mod_files.gd")
 const ContentFiles := preload("content_files.gd")
+const Game := preload("../game.gd")
 
 
 static func folder() -> String:
@@ -54,12 +55,46 @@ static func make_change(game_s: int, notes: PackedStringArray) -> String:
 	return _save(creature, path, notes)
 
 
-## Into `content` ("creatures", "creature_changes"); what is wrong goes in `notes`
+## A new kind with the body of one of the game's (`game_s`, 0 to 255) as a glTF file of the mod's, to change in Blender,
+## and the actions that play its animations: its path, "" with a note when it cannot be
+static func copy_game_s(typed_name: String, game_s: int, notes: PackedStringArray) -> String:
+	var path := make(typed_name, notes)
+	if path == "":
+		return ""
+	var stem := "creature_%03d" % game_s
+	var to := folder().path_join(id_of(load(path)))
+	if not Game.export_creature(game_s, to, notes):
+		DirAccess.remove_absolute(path)
+		return ""
+	var read: Variant = JSON.parse_string(FileAccess.get_file_as_string(to.path_join(stem + ".json")))
+	var creature := load(path) as HolylandCreature
+	creature.like = game_s
+	creature.model = to.path_join(stem + ".glb")
+	var actions: Dictionary = read.get("actions", {}) if read is Dictionary else {}
+	for action: String in actions:
+		creature.actions[int(action)] = actions[action]
+	DirAccess.remove_absolute(to.path_join(stem + ".json"))
+	return _save(creature, path, notes)
+
+
+## Into `content` ("creatures", "creature_changes"), each model copied to <mod>/bodies/<id>.glb; what is wrong goes in
+## `notes`
 static func put_in(content: Dictionary, notes: PackedStringArray) -> void:
 	var creatures := {}
 	var changes := {}
+	var bodies := PackedStringArray()
 	for creature in all():
 		var fields := creature.fields(ContentFiles.name_of)
+		if creature.model != "" and creature.changes_the_game_s:
+			notes.append("%s: a change to the game's creature keeps its body: its model is left out." % id_of(creature))
+		elif creature.model != "":
+			var to := "bodies/%s.glb" % id_of(creature)
+			ModFiles.built("bodies")
+			if ContentFiles.copy_file(creature.model, ModFiles.folder().path_join(to)):
+				fields["model"] = to
+				bodies.append(to.get_file())
+			else:
+				notes.append("%s: its model %s cannot be read." % [id_of(creature), creature.model])
 		if creature.behaviour != null:
 			var path := creature.behaviour.resource_path
 			if path.begins_with(ModFiles.folder() + "/"):
@@ -76,6 +111,7 @@ static func put_in(content: Dictionary, notes: PackedStringArray) -> void:
 			changes[str(creature.like)] = fields
 		else:
 			creatures[id_of(creature)] = fields
+	ContentFiles.remove_old_files("bodies", bodies)
 	if not creatures.is_empty():
 		content["creatures"] = creatures
 	if not changes.is_empty():

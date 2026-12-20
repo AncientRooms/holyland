@@ -13,6 +13,7 @@ extends Resource
 @export var changes_the_game_s := false
 ## What each creature of the kind does in the game: a script in the mod's folder that extends HolylandCreatureBehavior
 @export var behaviour: Script
+
 @export_range(-1, 65535) var hit_points := -1
 @export_range(-1, 65535) var experience := -1
 ## Percent of the size of the kind it is like
@@ -41,6 +42,15 @@ extends Resource
 ## Frames it waits after an attack before the next
 @export_range(-1, 255) var attack_delay := -1
 
+@export_group("Body")
+## A glTF file (.glb) of a body of its own: skeleton, skin, points and animations, made as
+## port/map_file/creature_gltf.hpp says ("Copy a Game's Creature" gives one to start from); empty: the body of the kind
+## it is like. Not for a change to the game's kind.
+@export_file("*.glb") var model := ""
+## Which of the model's animations, by name, each of the game's actions plays (0 to 31, as the kind it is like asks for
+## them): {3: "Walk"}. An action left out plays the like's motion of that number, or the model's first.
+@export var actions: Dictionary[int, String] = {}
+
 
 ## The fields content.json has for it; `names` gives a mod's item's name
 func fields(names: Callable) -> Dictionary:
@@ -60,4 +70,9 @@ func fields(names: Callable) -> Dictionary:
 		out["drop"] = drop_the_game_s
 	if resistances.size() == 9:
 		out["resistances"] = Array(resistances)
+	if model != "" and not changes_the_game_s and not actions.is_empty():
+		var named := {}
+		for action: int in actions:
+			named[str(action)] = actions[action]
+		out["actions"] = named
 	return out

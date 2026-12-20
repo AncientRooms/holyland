@@ -107,7 +107,7 @@ func _own_maps(dock: Dock) -> void:
 	_check("  the materials' rules", json.materials == {"Stone": {"sound": 2.0}})
 	_check("  the actions are in its script", json.objects[1].has("use_script") and json.enemies[0].has("death_script")
 			and json.script.contains("The last page") and json.script.contains("set_map_object_scripted 1 1"))
-	var said := Game.check_maps(ModFiles.MODS, 120)
+	var said: PackedStringArray = Game.check_maps(ModFiles.MODS, 120)
 	_check("  the game makes a map of it", said.size() == 1 and said[0].contains("made from"))
 	if said.size() != 1 or not said[0].contains("made from"):
 		print("\n".join(said), "\n", json.script)
@@ -199,7 +199,7 @@ func _items(dock: Dock) -> void:
 	var json := MapChanges.read(OwnMapFiles.folder(120) + "/map.json")
 	_check("a mod's item lies in the map by name", json.items.any(func(item: Dictionary) -> bool: return str(item.item) == "my-mod/test_sword"))
 	_check("  and an action gives one by name", json.script.contains("add_item my-mod/bone_key 1"))
-	var said := Game.check_maps(ModFiles.MODS, 120)
+	var said: PackedStringArray = Game.check_maps(ModFiles.MODS, 120)
 	var made := "\n".join(said).contains("made from")
 	_check("  the game makes the map with them", made)
 	if not made:
@@ -285,9 +285,26 @@ func _creatures(dock: Dock) -> void:
 			and made.get("resistances", []).size() == 9 and content.get("creature_changes", {}).has("56") and notes.is_empty())
 	if not notes.is_empty():
 		print("\n".join(notes))
+	# one with a body of its own, copied from the game's
+	var copied := CreatureFiles.copy_game_s("Pale Miner", 3, notes)
+	var miner := load(copied) as HolylandCreature if copied != "" else null
+	_check("a game's creature is copied, its body a glTF file of the mod's", miner != null and miner.like == 3
+			and FileAccess.file_exists(miner.model) and miner.actions.get(3) == "Motion 01" and notes.is_empty())
+	if not notes.is_empty():
+		print("\n".join(notes))
+	notes.clear()
+	ContentFiles.write(notes)
+	content = MapChanges.read(ModFiles.folder() + "/content.json")
+	var body: Dictionary = content.get("creatures", {}).get("pale_miner", {})
+	_check("  content.json has its model and actions", body.get("model") == "bodies/pale_miner.glb"
+			and FileAccess.file_exists(ModFiles.folder().path_join("bodies/pale_miner.glb")) and body.get("actions", {}).get("3") == "Motion 01")
+	var told := Game.check_maps(ModFiles.MODS, -1)
+	_check("  the game makes its body", not "\n".join(told).contains("pale_miner"))
+	if not told.is_empty():
+		print("\n".join(told))
 	var json := MapChanges.read(OwnMapFiles.folder(120) + "/map.json")
 	_check("  and the map's enemy is of its kind, by name", json.enemies.any(func(e: Dictionary) -> bool: return str(e.get("kind")) == "my-mod/bone_lord"))
-	var said := Game.check_maps(ModFiles.MODS, 120)
+	var said: PackedStringArray = Game.check_maps(ModFiles.MODS, 120)
 	var game_made := "\n".join(said).contains("made from")
 	_check("  the game makes the map with it", game_made)
 	if not game_made:
@@ -342,7 +359,7 @@ func _magic_and_objects(dock: Dock) -> void:
 	await _frames(2)
 	var json := MapChanges.read(OwnMapFiles.folder(120) + "/map.json")
 	_check("  the map's object has it", json.objects.any(func(o: Dictionary) -> bool: return o.get("behaviour") == "scripts/object_120_gate.gd"))
-	var said := Game.check_maps(ModFiles.MODS, 120)
+	var said: PackedStringArray = Game.check_maps(ModFiles.MODS, 120)
 	_check("  the game makes the map with it", "\n".join(said).contains("made from"))
 	EditorInterface.reload_scene_from_path(map.scene_file_path)
 	await _frames(5)

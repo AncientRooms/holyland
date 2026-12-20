@@ -94,7 +94,7 @@ static func write(notes: PackedStringArray) -> bool:
 		if item.model != "":
 			var to := "models/%s.glb" % id_of(item)
 			ModFiles.built("models")
-			if _copy(item.model, ModFiles.folder().path_join(to)):
+			if copy_file(item.model, ModFiles.folder().path_join(to)):
 				fields["model"] = to
 				models.append(to.get_file())
 			else:
@@ -108,7 +108,7 @@ static func write(notes: PackedStringArray) -> bool:
 			notes.append("%s: two of the mod's items have this name, in two folders: the second is left out." % item.resource_path)
 		else:
 			items[id_of(item)] = fields
-	_remove_old_models(models)
+	remove_old_files("models", models)
 	var file := ModFiles.folder().path_join("content.json")
 	var content := {"format": 1}
 	if not items.is_empty():
@@ -148,7 +148,8 @@ static func _behaviour(item: HolylandItem, fields: Dictionary, notes: PackedStri
 		fields["behaviour"] = path.trim_prefix(ModFiles.folder() + "/")
 
 
-static func _copy(from: String, to: String) -> bool:
+## Copies a file into the mod; false when it cannot be read or written
+static func copy_file(from: String, to: String) -> bool:
 	var bytes := FileAccess.get_file_as_bytes(from)
 	if bytes.is_empty():
 		return false
@@ -159,9 +160,9 @@ static func _copy(from: String, to: String) -> bool:
 	return out != null and out.store_buffer(bytes)
 
 
-# Models of items that are no more
-static func _remove_old_models(kept: PackedStringArray) -> void:
-	var folder := ModFiles.folder().path_join("models")
+## Models in a folder of the mod's (models/, bodies/) of items or creatures that are no more
+static func remove_old_files(of: String, kept: PackedStringArray) -> void:
+	var folder := ModFiles.folder().path_join(of)
 	for file in DirAccess.get_files_at(folder) if DirAccess.dir_exists_absolute(folder) else PackedStringArray():
 		if file.ends_with(".glb") and not kept.has(file):
 			DirAccess.remove_absolute(folder.path_join(file))

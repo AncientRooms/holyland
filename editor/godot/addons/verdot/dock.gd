@@ -491,7 +491,8 @@ func _content_tab() -> Control:
 		kinds.add_child(button)
 	tab.add_child(kinds)
 	var creatures := HBoxContainer.new()
-	for button: Button in [_button("New Creature...", _ask_new_creature), _button("Change a Game's Creature...", _ask_change_creature)]:
+	for button: Button in [_button("New Creature...", _ask_new_creature), _button("Copy a Game's Creature...", _ask_copy_creature),
+			_button("Change a Game's Creature...", _ask_change_creature)]:
 		button.size_flags_horizontal = SIZE_EXPAND_FILL
 		creatures.add_child(button)
 	tab.add_child(creatures)
@@ -623,6 +624,20 @@ func _ask_new_creature() -> void:
 	_ask("New Creature", "Create", {"Name": typed}, func() -> void:
 		var notes := PackedStringArray()
 		var path := CreatureFiles.make(typed.text, notes)
+		_made_content(path, notes))
+
+
+func _ask_copy_creature() -> void:
+	var typed := LineEdit.new()
+	typed.placeholder_text = "Pale Miner"
+	var which := SpinBox.new()
+	which.max_value = 255
+	which.value = 56
+	_ask("Copy a Game's Creature", "Copy", {"Name": typed, "Kind (a map's enemies' kind)": which}, func() -> void:
+		var notes := PackedStringArray()
+		var path := CreatureFiles.copy_game_s(typed.text, int(which.value), notes)
+		if path != "":
+			say("Its body is %s: open it in Blender to change it, and keep the joints, the \"Point\" nodes and the animations' names." % (load(path) as HolylandCreature).model)
 		_made_content(path, notes))
 
 

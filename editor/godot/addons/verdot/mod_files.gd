@@ -28,7 +28,7 @@ static func built(sub: String) -> String:
 static func tidy() -> void:
 	if FileAccess.file_exists(MODS.path_join(".gdignore")):
 		DirAccess.remove_absolute(MODS.path_join(".gdignore"))
-	for sub in ["maps", "models"]:
+	for sub in ["maps", "models", "bodies"]:
 		if DirAccess.dir_exists_absolute(folder().path_join(sub)):
 			built(sub)
 

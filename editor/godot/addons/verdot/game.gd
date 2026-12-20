@@ -49,6 +49,11 @@ static func export_map(map: int, problems: PackedStringArray) -> bool:
 	return MapData.is_exported(map) or _export(str(map), MapData.folder_of(map), problems)
 
 
+## Takes one of the game's kinds of creature from the disc: `to`/creature_NNN.glb and .json (port/include/port/map_export.h)
+static func export_creature(kind: int, to: String, problems: PackedStringArray) -> bool:
+	return _export("creature%d" % kind, to, problems)
+
+
 ## Has Holyland make the mod's maps and items, as it does when it starts: what it says about map `map`, and what is
 ## wrong; map -1: what is wrong with anything
 static func check_maps(mods: String, map: int) -> PackedStringArray:
@@ -137,7 +142,7 @@ static func _export(what: String, to: String, problems: PackedStringArray) -> bo
 			ProjectSettings.globalize_path(to)]], output, true) == 0:
 		return true
 	var lines := "\n".join(output).strip_edges().split("\n")
-	problems.append("Holyland could not read the map: %s" % lines[-1])
+	problems.append("Holyland could not read it from the disc: %s" % lines[-1])
 	return false
 
 
