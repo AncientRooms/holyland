@@ -301,6 +301,16 @@ set_target_properties(kf4_mod_link PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUI
 if(NOT MSVC)
     target_compile_options(kf4_mod_link PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wshadow>)
 endif()
+# a map of the game taken apart and put together, mods' changes to maps and the map editor's export
+# (docs/port/MAP_EDITOR.md): C++20
+add_library(kf4_map_file STATIC port/map_file/map_file.cpp port/map_file/map_changes.cpp)
+target_include_directories(kf4_map_file PUBLIC port/map_file PRIVATE port/include third_party/cjson)
+target_link_libraries(kf4_map_file PRIVATE kf4_mod_link) # (sha256.cpp)
+set_target_properties(kf4_map_file PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+if(NOT MSVC)
+    target_compile_options(kf4_map_file PRIVATE -Wall -Wextra -Wshadow)
+endif()
+target_link_libraries(kf4_port PRIVATE kf4_map_file)
 # the plain GS types the PC renderer and the port share (port/gs/shared/gsn.h, gs_api.h includes it)
 target_include_directories(kf4_port PRIVATE port/gs/shared)
 # native draw's renderer core (port/include/port/render.h): the game's side hands it draws, the PC renderer
@@ -1099,12 +1109,26 @@ if(KF4_HOOK_FLAGS AND NOT WIN32)
     set_target_properties(mod_hooks_test PROPERTIES ENABLE_EXPORTS ON INTERPROCEDURAL_OPTIMIZATION OFF)
 endif()
 
+# A map's file taken apart and put together, and mods' changes to it (port/map_file), on a made-up map
+foreach(name map_file map_changes)
+    add_executable(${name}_test tests/${name}_test.cpp third_party/cjson/cJSON.c)
+    target_include_directories(${name}_test PRIVATE port/include)
+    target_link_libraries(${name}_test PRIVATE kf4_map_file kf4_mod_link)
+    set_target_properties(${name}_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    if(NOT MSVC)
+        target_compile_options(${name}_test PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wshadow>)
+    endif()
+    if(KF4_TESTS)
+        add_test(NAME ${name} COMMAND ${name}_test)
+    endif()
+endforeach()
+
 # Mods (port/platform/mods.c): the text code, the rebuilt message table and name records, and a small extracted
 # disc whose KF4.DAT members a mods folder replaces, read back as the game reads them (with port/platform/disc.c)
 add_executable(mods_test tests/mods_test.c port/platform/mods.c port/platform/disc.c port/platform/disc_release.c port/platform/disc_image.c
                port/platform/iso9660.c port/platform/signs.c third_party/cjson/cJSON.c)
 target_include_directories(mods_test PRIVATE port/include third_party/cjson)
-target_link_libraries(mods_test PRIVATE kf4_mods_install kf4_chdr Threads::Threads)
+target_link_libraries(mods_test PRIVATE kf4_map_file kf4_mod_link kf4_mods_install kf4_chdr Threads::Threads)
 if(NOT WIN32)
     target_compile_options(mods_test PRIVATE -Wall -Wextra -Wshadow)
 endif()
