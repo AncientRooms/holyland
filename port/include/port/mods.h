@@ -111,6 +111,9 @@ int port_mods_start_map(void);
    (--check-maps, which the map editor runs) */
 int port_mods_map_problems(void);
 
+/* The mod (its id) that made map `map` whole (maps/NNN/), NULL: it is the disc's, or there is none */
+const char *port_mods_map_mod(int map);
+
 /* The title a mod gave a map it made or replaced whole (maps/NNN/map.json), NULL: none */
 const char *port_mods_map_title(int map);
 

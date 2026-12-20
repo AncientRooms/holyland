@@ -1,0 +1,233 @@
+#include "mod_section.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstring>
+#include <string_view>
+
+#include "deps/miniz-3.1.2/miniz.h"
+
+namespace port::saves {
+namespace {
+
+constexpr std::array<std::uint8_t, 8> kMagic = {'H', 'L', 'M', 'O', 'D', 'S', 0, 0};
+constexpr std::size_t kHeader = 20;
+
+std::uint32_t get32(const std::uint8_t *p) {
+    return (std::uint32_t)p[0] | (std::uint32_t)p[1] << 8 | (std::uint32_t)p[2] << 16 | (std::uint32_t)p[3] << 24;
+}
+
+void put32(std::uint8_t *p, std::size_t v) {
+    for (int i = 0; i < 4; i++)
+        p[i] = (std::uint8_t)(v >> (8 * i));
+}
+
+// PortModMapState's tables, by the names the JSON has them by
+struct Table {
+    const char *name;
+    std::size_t offset, size;
+};
+#define TABLE(field) {#field, offsetof(PortModMapState, field), sizeof(PortModMapState::field)}
+constexpr Table kTables[] = {
+    TABLE(script_flags),  TABLE(object_flags),  TABLE(death_counts),
+    TABLE(pickup_counts), TABLE(dropped_items), TABLE(object_marks),
+};
+#undef TABLE
+
+std::string to_hex(std::span<const std::uint8_t> bytes) {
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string text;
+    text.reserve(bytes.size() * 2);
+    for (std::uint8_t byte : bytes) {
+        text += digits[byte >> 4];
+        text += digits[byte & 15];
+    }
+    return text;
+}
+
+int hex_digit(char c) {
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    return c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+// all of `out`, or (text of another length, or not hex) nothing
+void from_hex(const cJSON *item, std::span<std::uint8_t> out) {
+    const char *text = cJSON_GetStringValue(item);
+    if (text == nullptr || std::strlen(text) != out.size() * 2)
+        return;
+    std::vector<std::uint8_t> bytes(out.size());
+    for (std::size_t i = 0; i < bytes.size(); i++) {
+        int high = hex_digit(text[i * 2]), low = hex_digit(text[i * 2 + 1]);
+        if (high < 0 || low < 0)
+            return;
+        bytes[i] = (std::uint8_t)(high << 4 | low);
+    }
+    std::copy(bytes.begin(), bytes.end(), out.begin());
+}
+
+std::string text_of(const cJSON *object, const char *name) {
+    const char *text = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(object, name));
+    return text != nullptr ? text : "";
+}
+
+void replace(cJSON *object, const char *name, cJSON *item) {
+    cJSON_DeleteItemFromObjectCaseSensitive(object, name);
+    cJSON_AddItemToObject(object, name, item);
+}
+
+bool get_vector(const cJSON *object, const char *name, float out[3]) {
+    const cJSON *list = cJSON_GetObjectItemCaseSensitive(object, name);
+    if (!cJSON_IsArray(list) || cJSON_GetArraySize(list) != 3)
+        return false;
+    for (int i = 0; i < 3; i++) {
+        const cJSON *value = cJSON_GetArrayItem(list, i);
+        if (!cJSON_IsNumber(value) || !(value->valuedouble > -1e7 && value->valuedouble < 1e7))
+            return false;
+        out[i] = (float)value->valuedouble;
+    }
+    return true;
+}
+
+} // namespace
+
+ModSection::ModSection() : root_(cJSON_CreateObject()) {}
+
+std::optional<ModSection> ModSection::read(std::span<const std::uint8_t> bytes) {
+    if (bytes.size() < kHeader || !std::equal(kMagic.begin(), kMagic.end(), bytes.begin()) ||
+        get32(&bytes[8]) != kVersion)
+        return std::nullopt;
+    std::size_t unpacked = get32(&bytes[12]), packed = get32(&bytes[16]);
+    if (packed != bytes.size() - kHeader || unpacked == 0 || unpacked > kMostUnpacked)
+        return std::nullopt;
+    std::string text(unpacked, '\0');
+    mz_ulong got = (mz_ulong)unpacked;
+    if (mz_uncompress((unsigned char *)text.data(), &got, &bytes[kHeader], (mz_ulong)packed) != MZ_OK || got != unpacked)
+        return std::nullopt;
+    cJSON *root = cJSON_ParseWithLength(text.data(), text.size());
+    if (!cJSON_IsObject(root)) {
+        cJSON_Delete(root);
+        return std::nullopt;
+    }
+    return ModSection(root);
+}
+
+std::vector<std::uint8_t> ModSection::bytes() const {
+    char *text = cJSON_PrintUnformatted(root_.get());
+    if (text == nullptr)
+        return {};
+    std::size_t size = std::strlen(text);
+    mz_ulong packed = mz_compressBound((mz_ulong)size);
+    std::vector<std::uint8_t> out(kHeader + packed);
+    bool ok = size <= kMostUnpacked &&
+              mz_compress2(&out[kHeader], &packed, (const unsigned char *)text, (mz_ulong)size, MZ_BEST_COMPRESSION) == MZ_OK;
+    cJSON_free(text);
+    if (!ok)
+        return {};
+    std::copy(kMagic.begin(), kMagic.end(), out.begin());
+    put32(&out[8], kVersion);
+    put32(&out[12], size);
+    put32(&out[16], packed);
+    out.resize(kHeader + packed);
+    return out;
+}
+
+ModSection ModSection::copy() const {
+    return ModSection(cJSON_Duplicate(root_.get(), 1));
+}
+
+bool ModSection::empty() const {
+    return root_->child == nullptr;
+}
+
+cJSON *ModSection::object(const char *name) {
+    cJSON *item = cJSON_GetObjectItemCaseSensitive(root_.get(), name);
+    if (!cJSON_IsObject(item)) {
+        item = cJSON_CreateObject();
+        replace(root_.get(), name, item);
+    }
+    return item;
+}
+
+std::vector<ModName> ModSection::mods() const {
+    std::vector<ModName> out;
+    const cJSON *mod;
+    cJSON_ArrayForEach(mod, cJSON_GetObjectItemCaseSensitive(root_.get(), "mods")) {
+        if (mod->string != nullptr)
+            out.push_back({mod->string, text_of(mod, "name"), text_of(mod, "version")});
+    }
+    return out;
+}
+
+void ModSection::set_mod(const ModName &mod) {
+    cJSON *entry = cJSON_CreateObject();
+    cJSON_AddStringToObject(entry, "name", mod.name.c_str());
+    cJSON_AddStringToObject(entry, "version", mod.version.c_str());
+    replace(object("mods"), mod.id.c_str(), entry);
+}
+
+std::optional<PortModMapState> ModSection::map(const std::string &name) const {
+    const cJSON *maps = cJSON_GetObjectItemCaseSensitive(root_.get(), "maps");
+    const cJSON *entry = cJSON_GetObjectItemCaseSensitive(maps, name.c_str());
+    if (!cJSON_IsObject(entry))
+        return std::nullopt;
+    PortModMapState state{};
+    auto *bytes = reinterpret_cast<std::uint8_t *>(&state);
+    state.visited = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(entry, "visited"));
+    for (const Table &table : kTables)
+        from_hex(cJSON_GetObjectItemCaseSensitive(entry, table.name), {bytes + table.offset, table.size});
+    return state;
+}
+
+void ModSection::set_map(const std::string &name, int number, const PortModMapState &state) {
+    const auto *bytes = reinterpret_cast<const std::uint8_t *>(&state);
+    cJSON *entry = cJSON_CreateObject();
+    cJSON_AddNumberToObject(entry, "number", number);
+    if (state.visited)
+        cJSON_AddTrueToObject(entry, "visited");
+    for (const Table &table : kTables) {
+        std::span<const std::uint8_t> row(bytes + table.offset, table.size);
+        if (std::any_of(row.begin(), row.end(), [](std::uint8_t byte) { return byte != 0; }))
+            cJSON_AddStringToObject(entry, table.name, to_hex(row).c_str());
+    }
+    replace(object("maps"), name.c_str(), entry);
+}
+
+std::vector<std::string> ModSection::numbers() const {
+    std::vector<std::string> out;
+    const cJSON *map;
+    cJSON_ArrayForEach(map, cJSON_GetObjectItemCaseSensitive(root_.get(), "maps")) {
+        const cJSON *number = cJSON_GetObjectItemCaseSensitive(map, "number");
+        if (map->string != nullptr && cJSON_IsNumber(number))
+            out.push_back(std::string(map->string) + "=" + std::to_string(number->valueint));
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+void ModSection::forget_numbers() {
+    cJSON *map;
+    cJSON_ArrayForEach(map, cJSON_GetObjectItemCaseSensitive(root_.get(), "maps"))
+        cJSON_DeleteItemFromObjectCaseSensitive(map, "number");
+}
+
+std::optional<ModPlace> ModSection::place() const {
+    const cJSON *entry = cJSON_GetObjectItemCaseSensitive(root_.get(), "place");
+    ModPlace place{text_of(entry, "map"), {}, {}};
+    if (place.map.empty() || !get_vector(entry, "position", place.position) || !get_vector(entry, "rotation", place.rotation))
+        return std::nullopt;
+    return place;
+}
+
+void ModSection::set_place(const ModPlace *place) {
+    cJSON_DeleteItemFromObjectCaseSensitive(root_.get(), "place");
+    if (place == nullptr)
+        return;
+    cJSON *entry = object("place");
+    cJSON_AddStringToObject(entry, "map", place->map.c_str());
+    cJSON_AddItemToObject(entry, "position", cJSON_CreateFloatArray(place->position, 3));
+    cJSON_AddItemToObject(entry, "rotation", cJSON_CreateFloatArray(place->rotation, 3));
+}
+
+} // namespace port::saves

@@ -668,6 +668,7 @@ typedef struct {
     CustomMap source;     /* (points at the two) */
     unsigned char *file;  /* what was made of them, NULL: something is wrong with them */
     size_t size;
+    int in_game;          /* the game has it (from here on: the rest is forgotten once all are in) */
     char title[128];
 } OwnMap;
 
@@ -886,6 +887,7 @@ static void build_own_maps(void) {
             forget_own_map(map);
             continue;
         }
+        map->in_game = 1;
         custom_map_title(map->source.json, map->source.json_size, map->title, sizeof(map->title));
         fprintf(stderr, "[mods] %s made from %s (%.1f of %.1f MB)\n", member, mod_id_at(map->mod), (double)map->size / 0x100000,
                 (double)CUSTOM_MAP_MOST_BYTES / 0x100000);
@@ -928,6 +930,10 @@ static void forget_own_maps(void) { /* (but not their titles) */
     for (i = 0; i < CUSTOM_MAP_NUMBERS; i++) {
         forget_own_map(&own_maps[i]);
     }
+}
+
+const char *port_mods_map_mod(int map) {
+    return map >= 0 && map < CUSTOM_MAP_NUMBERS && own_maps[map].in_game ? mod_id_at(own_maps[map].mod) : NULL;
 }
 
 const char *port_mods_map_title(int map) {

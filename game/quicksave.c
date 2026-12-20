@@ -46,6 +46,8 @@
 #include "port/teleport.h"
 #include "port/update_offer.h"
 
+#include "mod_save.h"
+
 #define SAVE_IMAGE_SIZE 0x20000
 #define SAVE_IMAGE_MAGIC 0x15400
 #define MAP_ORIGIN_COUNT 32 /* MapSlot.origins: 0x200 bytes of the map file (Map_ParseFile) */
@@ -721,6 +723,7 @@ void Quick_PollGame(void) {
     Cheat_Poll(); /* the debug cheats (game/cheats.c) */
     Automap_Poll(); /* the automap mod (game/automap.c) */
     Hands_Poll(); /* the hands mod (game/hands.c) */
+    ModSave_Poll(); /* where a save has the player while they are in a mod's own map (game/mod_save.h) */
 
     if (wanted == PORT_QUICK_SAVE) {
         quick_save();

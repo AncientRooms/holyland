@@ -61,7 +61,7 @@ extern "C" {
 #endif
 
 #define CUSTOM_MAP_LINKS 32
-#define CUSTOM_MAP_NUMBERS 128 /* the saves have room for as many */
+#define CUSTOM_MAP_NUMBERS 128 /* the game keeps a row for as many (port/mod_save.h saves the mods') */
 #define CUSTOM_MAP_MOST_BYTES 0x480000 /* of its file (MapFile::kFileRoom) */
 
 typedef struct {
