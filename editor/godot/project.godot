@@ -14,17 +14,17 @@ compatibility/default_parent_skeleton_in_mesh_instance_3d=true
 
 [application]
 
-config/name="Holyland Map Editor"
+config/name="Verdot"
 config/description="Edits King's Field IV's maps and makes a Holyland mod of the changes"
 config/features=PackedStringArray("4.7")
 
 [dotnet]
 
-project/assembly_name="Holyland Map Editor"
+project/assembly_name="Verdot"
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/holyland/plugin.cfg")
+enabled=PackedStringArray("res://addons/verdot/plugin.cfg")
 
 [rendering]
 

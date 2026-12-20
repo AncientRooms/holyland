@@ -67,7 +67,7 @@ static func new_map(number: int, title: String) -> OwnMap:
 static func starting_room(name: String) -> HolylandRoom:
 	var room := HolylandRoom.new()
 	room.name = name
-	room.add_child(walls(Vector3(10, 4, 10), load("res://addons/holyland/own/stone.tres")))
+	room.add_child(walls(Vector3(10, 4, 10), load("res://addons/verdot/own/stone.tres")))
 	return room
 
 

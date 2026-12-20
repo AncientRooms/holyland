@@ -1,4 +1,4 @@
-## The Holyland dock: which maps there are, what to add to the one open, playing it, and making the mod.
+## The Verdot dock: which maps there are, what to add to the one open, playing it, and making the mod.
 @tool
 extends VBoxContainer
 
@@ -32,7 +32,7 @@ var _all_maps := []
 
 
 func _init() -> void:
-	name = "Holyland"
+	name = "Verdot"
 	var tabs := TabContainer.new()
 	tabs.size_flags_vertical = SIZE_EXPAND_FILL
 	add_child(tabs)

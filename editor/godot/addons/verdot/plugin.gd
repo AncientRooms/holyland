@@ -1,14 +1,16 @@
-## The Holyland map editor: the dock, and the mod's changes written when a map's scene is saved
+## Verdot, the Holyland mod editor: the dock, and the mod's changes written when a map's scene is saved
 @tool
 extends EditorPlugin
 
 const Dock := preload("dock.gd")
 const HolylandMap := preload("holyland_map.gd")
+const OldScenes := preload("old_scenes.gd")
 
 var _dock: Dock
 
 
 func _enter_tree() -> void:
+	OldScenes.rename_in()
 	_dock = Dock.new()
 	_dock.undo = get_undo_redo()
 	add_control_to_dock(DOCK_SLOT_LEFT_UR, _dock)

@@ -3,14 +3,15 @@
 @tool
 extends EditorPlugin
 
-const Dock := preload("res://addons/holyland/dock.gd")
-const Game := preload("res://addons/holyland/game.gd")
-const HolylandMap := preload("res://addons/holyland/holyland_map.gd")
-const MapChanges := preload("res://addons/holyland/map_changes.gd")
-const ModFiles := preload("res://addons/holyland/mod_files.gd")
-const OwnMap := preload("res://addons/holyland/own/own_map.gd")
-const OwnMapFiles := preload("res://addons/holyland/own/own_map_files.gd")
-const Record := preload("res://addons/holyland/holyland_record.gd")
+const Dock := preload("res://addons/verdot/dock.gd")
+const Game := preload("res://addons/verdot/game.gd")
+const HolylandMap := preload("res://addons/verdot/holyland_map.gd")
+const MapChanges := preload("res://addons/verdot/map_changes.gd")
+const ModFiles := preload("res://addons/verdot/mod_files.gd")
+const OldScenes := preload("res://addons/verdot/old_scenes.gd")
+const OwnMap := preload("res://addons/verdot/own/own_map.gd")
+const OwnMapFiles := preload("res://addons/verdot/own/own_map_files.gd")
+const Record := preload("res://addons/verdot/holyland_record.gd")
 
 var _failed := 0
 var _checked := 0
@@ -23,12 +24,13 @@ func _ready() -> void:
 func _run() -> void:
 	await _frames(20)
 	Game.choose_path(Game.PROGRAM, OS.get_environment("TEST_KF4"))
-	var dock: Dock = EditorInterface.get_base_control().find_children("Holyland", "VBoxContainer", true, false)[0]
+	var dock: Dock = EditorInterface.get_base_control().find_children("Verdot", "VBoxContainer", true, false)[0]
 	dock._list_maps()
 	_check("the maps are listed", dock._all_maps.size() > 50)
 	for number in OS.get_environment("TEST_MAPS").split(","):
 		await _map(dock, int(number))
 	await _own_maps(dock)
+	_old_scene()
 	if OS.get_environment("TEST_PLAY") != "":
 		await _play(dock)
 	var package := ProjectSettings.globalize_path("res://test.hlmod")
@@ -38,6 +40,16 @@ func _run() -> void:
 			and zip.get_files().has("my-mod/mod.json") and zip.get_files().has("my-mod/maps/120/map.glb"))
 	print("%d of %d failed" % [_failed, _checked])
 	get_tree().quit(1 if _failed > 0 else 0)
+
+
+# A sample as it was when the plugin's folder had its old name
+func _old_scene() -> void:
+	var path := "res://my_maps/old.tscn"
+	var now := FileAccess.get_file_as_string("res://samples/061.tscn")
+	FileAccess.open(path, FileAccess.WRITE).store_string(now.replace("addons/verdot/", "addons/holyland/"))
+	_check("a scene with the plugin's old name is found", OldScenes.rename_in() == PackedStringArray([path]))
+	_check("  and is as one made now", FileAccess.get_file_as_string(path) == now and load(path).instantiate() is OwnMap)
+	DirAccess.remove_absolute(path)
 
 
 # Two maps of one's own, linked, with things from two of the disc's and an action of every kind

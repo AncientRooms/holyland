@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests the map editor (editor/godot) in Godot itself, without a window: opens maps, changes them, saves, opens
+"""Tests Verdot, the mod editor (editor/godot), in Godot itself, without a window: opens maps, changes them, saves, opens
 them again (tests/map_editor/test.gd). Works on a copy in a temporary folder with Godot settings of its own.
 
   tools/map_editor_test.py --godot <Godot 4.4 or newer> --kf4 out/linux-clang/kf4 --disc <image> [--maps 99,0]
@@ -20,12 +20,12 @@ TIMEOUT_S = 60
 
 def copy_project(to: Path) -> None:
     shutil.copytree(ROOT / "editor/godot", to, ignore=shutil.ignore_patterns(".godot", ".holyland", "maps", "my_maps", "my-mod"))
-    shutil.copytree(ROOT / "tests/map_editor", to / "addons/holyland_test")
+    shutil.copytree(ROOT / "tests/map_editor", to / "addons/verdot_test")
     project = to / "project.godot"
-    plugin = '"res://addons/holyland/plugin.cfg"'
+    plugin = '"res://addons/verdot/plugin.cfg"'
     text = project.read_text()
     assert plugin in text
-    project.write_text(text.replace(plugin, plugin + ', "res://addons/holyland_test/plugin.cfg"'))
+    project.write_text(text.replace(plugin, plugin + ', "res://addons/verdot_test/plugin.cfg"'))
 
 
 def read(log: Path) -> str:

@@ -30,7 +30,7 @@ static func folder_of(map: int) -> String:
 static func of(map: int) -> RefCounted:
 	if not is_exported(map) and not _tried.has(map):
 		_tried[map] = true
-		load("res://addons/holyland/game.gd").export_map(map, PackedStringArray()) # (that script loads this one)
+		load("res://addons/verdot/game.gd").export_map(map, PackedStringArray()) # (that script loads this one)
 	if not _read.has(map) or _read[map].problem != "":
 		_read[map] = new(map)
 	return _read[map]
