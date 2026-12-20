@@ -36,6 +36,8 @@ struct Tools {
     // an item's model made into the game's files, under a new number; "" when done, else what is wrong with it
     std::function<std::string(const ModelOfItem &model)> make_model;
     std::function<void(const std::string &line)> problem; // something left out, and why
+    // two mods change one field of one of the game's items: the later mod's is used ("item 6's hp_heal"); may be empty
+    std::function<void(const std::string &earlier_mod, const std::string &later_mod, const std::string &what)> overlap;
 };
 
 class Content final : public ItemNames {
@@ -87,6 +89,7 @@ private:
     std::map<std::string, int, std::less<>> numbers_;
     std::vector<PortShopLine> shop_lines_;
     int models_ = 0; // made so far
+    std::map<std::pair<int, std::string>, std::string> changed_by_; // the game's item and field -> the last mod to change it
 };
 
 } // namespace port::content

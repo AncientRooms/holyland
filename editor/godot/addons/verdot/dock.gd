@@ -6,6 +6,7 @@ const Game := preload("game.gd")
 const HolylandMap := preload("holyland_map.gd")
 const MapChanges := preload("map_changes.gd")
 const MapData := preload("map_data.gd")
+const ContentFiles := preload("content/content_files.gd")
 const ModFiles := preload("mod_files.gd")
 const OwnMap := preload("own/own_map.gd")
 const OwnMapFiles := preload("own/own_map_files.gd")
@@ -28,6 +29,8 @@ var _counts := Label.new()
 var _collision := CheckBox.new()
 var _play := Button.new()
 var _said := RichTextLabel.new()
+var _items := ItemList.new()
+var _item_filter := LineEdit.new()
 var _all_maps := []
 
 
@@ -37,6 +40,7 @@ func _init() -> void:
 	tabs.size_flags_vertical = SIZE_EXPAND_FILL
 	add_child(tabs)
 	tabs.add_child(_maps_tab())
+	tabs.add_child(_content_tab())
 	tabs.add_child(_mod_tab())
 	tabs.add_child(_setup_tab())
 	_said.custom_minimum_size.y = 90
@@ -442,17 +446,19 @@ func _ahead(map: HolylandMap) -> Vector3:
 
 # ---- Playing ---------------------------------------------------------------------------------------------------------
 
-func _play_here() -> void:
+func _play_here(give := "") -> void:
 	var map := current_map()
 	if map == null:
+		say("Open a map to play in.")
 		return
 	EditorInterface.save_scene()
+	write_content()
 	var camera := EditorInterface.get_editor_viewport_3d().get_camera_3d().global_transform
 	var missing := Game.missing()
 	if missing != "":
 		say(missing)
 	elif game.play(map.number, Space.position_to_game(camera.origin),
-			Space.heading_to_game(camera.basis.get_euler().y), ModFiles.MODS):
+			Space.heading_to_game(camera.basis.get_euler().y), ModFiles.MODS, give):
 		say("Starting Holyland in map %03d." % map.number)
 	else:
 		say("%s did not start." % Game.path(Game.PROGRAM))
@@ -461,6 +467,104 @@ func _play_here() -> void:
 func _game_stopped() -> void:
 	if not game.is_running(): # (not the one before, closed for a new start)
 		say("Holyland was closed.")
+
+
+# ---- Content: the mod's items -----------------------------------------------------------------------------------------
+
+func _content_tab() -> Control:
+	var tab := VBoxContainer.new()
+	tab.name = "Content"
+	_item_filter.placeholder_text = "Filter Items"
+	_item_filter.clear_button_enabled = true
+	_item_filter.text_changed.connect(func(_text: String) -> void: fill_items())
+	tab.add_child(_item_filter)
+	_items.size_flags_vertical = SIZE_EXPAND_FILL
+	_items.item_activated.connect(func(item: int) -> void: EditorInterface.edit_resource(load(_items.get_item_metadata(item))))
+	tab.add_child(_items)
+	var kinds := HBoxContainer.new()
+	for kind: Array in [["New Item...", HolylandItem], ["New Weapon...", HolylandWeapon], ["New Armour...", HolylandWorn]]:
+		var button := _button(kind[0], _ask_new_item.bind(kind[1], kind[0].trim_suffix("...")))
+		button.size_flags_horizontal = SIZE_EXPAND_FILL
+		kinds.add_child(button)
+	tab.add_child(kinds)
+	var more := HBoxContainer.new()
+	for button: Button in [_button("Change a Game's Item...", _ask_change), _button("Try It", _try_item)]:
+		button.size_flags_horizontal = SIZE_EXPAND_FILL
+		more.add_child(button)
+	more.get_child(1).tooltip_text = "Starts Holyland where the view is, with the chosen item in hand, worn or carried"
+	tab.add_child(more)
+	tab.visibility_changed.connect(fill_items)
+	return tab
+
+
+func fill_items() -> void:
+	_items.clear()
+	for item in ContentFiles.all():
+		var kind := "Weapon" if item is HolylandWeapon else "Worn" if item is HolylandWorn else "Item"
+		var line := "%s  (%s%s)" % [ContentFiles.id_of(item), "changes the game's " if item.changes_the_game_s else "", kind]
+		if _item_filter.text == "" or line.containsn(_item_filter.text) or item.shown_name.containsn(_item_filter.text):
+			_items.set_item_metadata(_items.add_item(line), item.resource_path)
+
+
+## Writes content.json and the items' models into the mod, and says what is wrong
+func write_content() -> void:
+	var notes := PackedStringArray()
+	if not ContentFiles.write(notes):
+		say("%s/content.json cannot be written." % ModFiles.folder())
+	for note in notes:
+		say(note)
+	if not ContentFiles.all().is_empty() and not FileAccess.file_exists(ModFiles.folder() + "/mod.json"):
+		ModFiles.set_details({})
+
+
+## (the plugin, when an item was saved) checks it in Holyland as the game will read it
+func item_saved() -> void:
+	write_content()
+	fill_items()
+	for line in Game.check_maps(ModFiles.MODS, -1):
+		say(line)
+
+
+func _ask_new_item(kind: GDScript, title: String) -> void:
+	var typed := LineEdit.new()
+	typed.placeholder_text = "Iron Key"
+	_ask(title, "Create", {"Name": typed}, func() -> void:
+		var notes := PackedStringArray()
+		var path := ContentFiles.make(kind, typed.text, notes)
+		for note in notes:
+			say(note)
+		if path != "":
+			EditorInterface.get_resource_filesystem().update_file(path)
+			fill_items()
+			EditorInterface.edit_resource(load(path)))
+
+
+func _ask_change() -> void:
+	if not _take_first_map():
+		return
+	var data := MapData.of(MapData.FIRST_MAP)
+	var which := OptionButton.new()
+	for item in range(0, 380):
+		which.add_item("%03d  %s" % [item, data.item_name(item)])
+		which.set_item_metadata(-1, item)
+	_ask("Change a Game's Item", "Change", {"Item": which}, func() -> void:
+		var notes := PackedStringArray()
+		var path := ContentFiles.make_change(which.get_selected_metadata(), notes)
+		for note in notes:
+			say(note)
+		if path != "":
+			fill_items()
+			EditorInterface.edit_resource(load(path)))
+
+
+func _try_item() -> void:
+	var chosen := _items.get_selected_items()
+	if chosen.is_empty():
+		say("Choose an item to try.")
+		return
+	var item := load(_items.get_item_metadata(chosen[0])) as HolylandItem
+	var word := str(item.like) if item.changes_the_game_s else ContentFiles.name_of(item)
+	_play_here(("+" if item.given_in_use() else "") + word)
 
 
 # ---- The mod ---------------------------------------------------------------------------------------------------------
@@ -514,6 +618,7 @@ func _fill_starts() -> void:
 func _make_package(to: String) -> void:
 	if EditorInterface.get_edited_scene_root() is HolylandMap:
 		EditorInterface.save_scene()
+	write_content()
 	var problem := ModFiles.make_package(to)
 	say(problem if problem != "" else "Made %s. Drop it on Holyland's window to install it." % to)
 

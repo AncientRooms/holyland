@@ -98,7 +98,12 @@ static void changes_and_shops() {
         "items": {"tea": {"like": 6}},
         "shops": {"0": {"tea": {"stock": 3, "price": 40, "pays": 4}, "6": {"stock": "endless"}}}})", game.tools);
     content.add("two", R"({"format": 1, "changes": {"6": {"hp_heal": 90}}, "shops": {"4": {"one/tea": {"price": 0}}}})", game.tools);
+    std::vector<std::string> overlaps;
+    game.tools.overlap = [&overlaps](const std::string &earlier, const std::string &later, const std::string &what) {
+        overlaps.push_back(earlier + " " + later + " " + what);
+    };
     content.build(game.tables, game.tools);
+    check(overlaps == std::vector<std::string>{"one two item 6's hp_heal"}, "the one field both change is told of");
     check(game.problems.empty(), "nothing is wrong with them");
     const std::uint8_t *herb = game.row(ItemTable::carried, 6);
     check(get16(herb + 4) == 90 && get16(herb + 6) == 5, "two mods' changes to one item, field by field");

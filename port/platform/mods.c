@@ -280,6 +280,7 @@ static int same_member(const char *a, const char *b) {
 }
 
 static const char *mod_id_at(int index); /* (the mod list, below) */
+static int mod_count = -1;          /* -1: not scanned yet */
 
 /* The overlap of earlier with later, made if new (under overlap_lock); NULL when the list is full */
 static PortModOverlap *overlap_of(int earlier, int later) {
@@ -905,9 +906,30 @@ unsigned char *port_content_lying_model(int kind, size_t *size) {
     return map_item_model(read_member, kind, size);
 }
 
+/* (content.json) two mods change one field of the game's item */
+static void item_field_overlap(const char *earlier_mod, const char *later_mod, const char *what) {
+    int earlier = -1, later = -1, i;
+    PortModOverlap *o;
+
+    for (i = 0; i < mod_count; i++) {
+        earlier = strcmp(mod_id_at(i), earlier_mod) == 0 ? i : earlier;
+        later = strcmp(mod_id_at(i), later_mod) == 0 ? i : later;
+    }
+    if (earlier < 0 || later < 0) {
+        return;
+    }
+    fprintf(stderr, "[mods]   %s is %s's, not %s's\n", what, later_mod, earlier_mod);
+    pthread_mutex_lock(&overlap_lock);
+    o = overlap_of(earlier, later);
+    if (o != NULL) {
+        o->item_fields++;
+    }
+    pthread_mutex_unlock(&overlap_lock);
+}
+
 static void build_content(void) {
     static const ContentGame game = {read_member, port_disc_replace_member, add_map_message, write_item_name,
-                                     port_disc_add_member, read_mod_file};
+                                     port_disc_add_member, read_mod_file, item_field_overlap};
 
     content_build(&game);
 }
@@ -1088,7 +1110,6 @@ int port_mods_active(const char *name) {
 #define MOD_MAX 64
 
 static PortMod mod_list[MOD_MAX];
-static int mod_count = -1;          /* -1: not scanned yet */
 static cJSON *mod_choices;          /* settings.json's "mod_list" as read: kept for the mods not here today */
 
 static const char *mod_id_at(int index) {
@@ -1208,6 +1229,76 @@ static void read_key(PortMod *mod, const cJSON *item) {
     mod->key_count++;
 }
 
+/* mod.json's list of mods by folder name: how many */
+static int read_ids(const cJSON *list, char ids[PORT_MOD_LINKS][64]) {
+    const cJSON *id;
+    int count = 0;
+
+    cJSON_ArrayForEach(id, list) {
+        if (cJSON_IsString(id) && count < PORT_MOD_LINKS && strlen(id->valuestring) < 64) {
+            snprintf(ids[count++], 64, "%s", id->valuestring);
+        }
+    }
+    return count;
+}
+
+/* 1 when `mod` is to be applied after the mod with id `other` */
+static int comes_after(const PortMod *mod, const char *other) {
+    int i;
+
+    for (i = 0; i < mod->need_count; i++) {
+        if (strcmp(mod->needs[i], other) == 0) {
+            return 1;
+        }
+    }
+    for (i = 0; i < mod->after_count; i++) {
+        if (strcmp(mod->after[i], other) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* The list in name order, each moved after the mods it needs or comes after; mods in a circle keep their name order */
+static void order_mods(PortMod *list, int count) {
+    int moves = 0, i = 0;
+
+    while (i < count) {
+        int later = -1, k;
+
+        for (k = i + 1; k < count; k++) {
+            later = comes_after(&list[i], list[k].id) ? k : later;
+        }
+        if (later < 0 || moves++ > count * count) {
+            i++;
+            continue;
+        }
+        { /* it goes just after the last of them, and the rest move up */
+            PortMod moved = list[i];
+
+            memmove(&list[i], &list[i + 1], (size_t)(later - i) * sizeof(PortMod));
+            list[later] = moved;
+        }
+    }
+    if (moves > count * count) {
+        fprintf(stderr, "[mods] the mods' \"needs\" and \"after\" go in a circle: some are in name order\n");
+    }
+}
+
+/* The mod `mod` needs that is not applied before it, NULL when none */
+static const char *missing_need(const PortMod *mod) {
+    int i;
+
+    for (i = 0; i < mod->need_count; i++) {
+        const PortMod *other = port_mods_by_id(mod->needs[i]);
+
+        if (other == NULL || !other->applied) {
+            return mod->needs[i];
+        }
+    }
+    return NULL;
+}
+
 static void read_manifest(PortMod *mod) {
     char path[1200];
     size_t size;
@@ -1234,6 +1325,8 @@ static void read_manifest(PortMod *mod) {
     copy_string(mod->description, sizeof(mod->description), root, "description");
     mod->api = json_int(root, "api", 0);
     mod->start_map = json_int(cJSON_GetObjectItemCaseSensitive(root, "start"), "map", -1);
+    mod->need_count = read_ids(cJSON_GetObjectItemCaseSensitive(root, "needs"), mod->needs);
+    mod->after_count = read_ids(cJSON_GetObjectItemCaseSensitive(root, "after"), mod->after);
     plugin = cJSON_GetObjectItemCaseSensitive(root, "plugin");
     if (cJSON_IsObject(plugin) && plugin->child != NULL) {
         const char *mine = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(plugin, PLUGIN_SYSTEM));
@@ -1296,6 +1389,7 @@ void port_mods_scan(const char *folder) {
         free(names[i]);
     }
     free(names);
+    order_mods(mod_list, mod_count);
     if (mod_choices != NULL) { /* (settings read before the scan) */
         port_mods_settings_read(mod_choices);
     }
@@ -1415,6 +1509,11 @@ void port_mods_open(const char *folder) {
 
         if (!m->on) {
             fprintf(stderr, "[mods] %s: off (the player menu's Mods page)\n", m->id);
+            continue;
+        }
+        if (missing_need(m) != NULL) {
+            snprintf(m->missing, sizeof(m->missing), "%s", missing_need(m));
+            fprintf(stderr, "[mods] %s: left out: it needs %s, which is not on\n", m->id, m->missing);
             continue;
         }
         fprintf(stderr, "[mods] %s%s%s\n", m->id, m->version[0] ? " " : "", m->version);

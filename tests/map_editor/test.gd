@@ -7,6 +7,7 @@ const Dock := preload("res://addons/verdot/dock.gd")
 const Game := preload("res://addons/verdot/game.gd")
 const HolylandMap := preload("res://addons/verdot/holyland_map.gd")
 const MapChanges := preload("res://addons/verdot/map_changes.gd")
+const ContentFiles := preload("res://addons/verdot/content/content_files.gd")
 const ModFiles := preload("res://addons/verdot/mod_files.gd")
 const OldScenes := preload("res://addons/verdot/old_scenes.gd")
 const OwnMap := preload("res://addons/verdot/own/own_map.gd")
@@ -30,6 +31,7 @@ func _run() -> void:
 	for number in OS.get_environment("TEST_MAPS").split(","):
 		await _map(dock, int(number))
 	await _own_maps(dock)
+	await _items(dock)
 	_old_scene()
 	if OS.get_environment("TEST_PLAY") != "":
 		await _play(dock)
@@ -134,6 +136,104 @@ func _own_maps(dock: Dock) -> void:
 	_check("  with one material for the rooms that share it", _materials_in(OwnMapFiles.folder(120) + "/map.glb") == ["Stone"])
 	await _samples(dock)
 	_check("a new game starts there", ModFiles.set_start_map(120) and ModFiles.start_map() == 120)
+
+
+# Items of the mod's own: made, written as Holyland reads them, read by it, lying in a map and given by an action
+func _items(dock: Dock) -> void:
+	var notes := PackedStringArray()
+	_check("an item's name needs a letter", ContentFiles.make(HolylandItem, "123", notes) == "" and notes.size() == 1)
+	var sword_path := ContentFiles.make(HolylandWeapon, "Test Sword", notes)
+	var key_path := ContentFiles.make(HolylandItem, "Bone Key", notes)
+	var herb_path := ContentFiles.make_change(6, notes)
+	_check("a weapon, an item and a change to the game's are made", sword_path == "res://items/test_sword.tres"
+			and key_path == "res://items/bone_key.tres" and herb_path == "res://items/change_006.tres")
+	_check("  not twice", ContentFiles.make(HolylandItem, "Bone Key", notes) == "")
+	var sword := load(sword_path) as HolylandWeapon
+	sword.model = _sword_model()
+	sword.attack = PackedInt32Array([40, 0, 0, 0, 0, 0, 0, 0, 0])
+	sword.reach = 320.0
+	var key := load(key_path) as HolylandItem
+	key.text = "It is cold."
+	var herb := load(herb_path) as HolylandItem
+	herb.hp_heal = 80
+	for item: HolylandItem in [sword, key, herb]:
+		ResourceSaver.save(item)
+	dock.fill_items()
+	_check("  and listed", dock._items.item_count == 3)
+	notes.clear()
+	_check("content.json is written", ContentFiles.write(notes) and notes.is_empty())
+	var content: Dictionary = MapChanges.read(ModFiles.folder() + "/content.json")
+	_check("  with the weapon", content.get("items", {}).get("test_sword", {}).get("like") == 160.0
+			and content.items.test_sword.attack[0] == 40.0 and content.items.test_sword.reach == 320.0
+			and content.items.test_sword.name == "Test Sword")
+	_check("  its model in the mod", content.items.test_sword.get("model") == "models/test_sword.glb"
+			and FileAccess.file_exists(ModFiles.folder() + "/models/test_sword.glb"))
+	_check("  and only what was given", content.items.bone_key == {"like": 6.0, "name": "Bone Key", "text": "It is cold."}
+			and content.changes == {"6": {"hp_heal": 80.0}})
+	var wrong := Game.check_maps(ModFiles.MODS, -1)
+	_check("  which the game takes", wrong.is_empty())
+	if not wrong.is_empty():
+		print("\n".join(wrong))
+
+	dock.open_map(120)
+	await _frames(5)
+	var map := dock.current_map() as OwnMap
+	dock._choose_from_map(0)
+	var lying: Record = null
+	for item in dock._what.item_count:
+		if dock._what.get_item_text(item).begins_with("Item:"):
+			lying = dock.add_record(map, dock._what.get_item_metadata(item), Vector3(0, 0, 5))
+			break
+	lying.name = "Sword On The Floor"
+	lying.set("mod_item", sword)
+	var give := HolylandGiveItem.new()
+	give.mod_item = key
+	map.triggers()[0].when_entered = [give]
+	EditorInterface.save_scene()
+	await _frames(2)
+	var json := MapChanges.read(OwnMapFiles.folder(120) + "/map.json")
+	_check("a mod's item lies in the map by name", json.items.any(func(item: Dictionary) -> bool: return str(item.item) == "my-mod/test_sword"))
+	_check("  and an action gives one by name", json.script.contains("add_item my-mod/bone_key 1"))
+	var said := Game.check_maps(ModFiles.MODS, 120)
+	var made := "\n".join(said).contains("made from")
+	_check("  the game makes the map with them", made)
+	if not made:
+		print("\n".join(said))
+	EditorInterface.reload_scene_from_path(map.scene_file_path)
+	await _frames(5)
+	_check("  opened again, still the mod's", _record_named(dock.current_map(), "Sword On The Floor").get("mod_item") == sword)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(sword_path))
+	ContentFiles.write(notes)
+	_check("an item taken away takes its model with it", not FileAccess.file_exists(ModFiles.folder() + "/models/test_sword.glb"))
+	ResourceSaver.save(sword, sword_path)
+	ContentFiles.write(notes)
+
+
+# A sword of two boxes standing up, its hand and edge marked, as a .glb
+func _sword_model() -> String:
+	var root := Node3D.new()
+	for part: Array in [["Blade", Vector3(0.06, 0.88, 0.012), Vector3(0, 0.56, 0)], ["Handle", Vector3(0.04, 0.27, 0.04), Vector3(0, -0.015, 0)]]:
+		var mesh := MeshInstance3D.new()
+		mesh.name = part[0]
+		mesh.mesh = BoxMesh.new()
+		mesh.mesh.size = part[1]
+		mesh.position = part[2]
+		root.add_child(mesh)
+		mesh.owner = root # (only what the root owns is exported)
+	for marker: Array in [["Grip", Vector3.ZERO], ["EdgeStart", Vector3(0, 0.12, 0)], ["EdgeEnd", Vector3(0, 1.0, 0)]]:
+		var node := Node3D.new()
+		node.name = marker[0]
+		node.position = marker[1]
+		root.add_child(node)
+		node.owner = root
+	var document := GLTFDocument.new()
+	var state := GLTFState.new()
+	var path := "res://art/sword.glb"
+	DirAccess.make_dir_recursive_absolute("res://art")
+	document.append_from_scene(root, state)
+	document.write_to_filesystem(state, path)
+	root.free()
+	return path
 
 
 func _samples(dock: Dock) -> void:

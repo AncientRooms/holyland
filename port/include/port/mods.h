@@ -1,7 +1,8 @@
 /* Mods (port/platform/mods.c): folders of replacement game files and text, read at start.
 
    Each folder in the mods folder (<data folder>/mods, or --mods DIR; --mods none: no mods) is one mod,
-   applied in name order, so a later mod wins where two change the same thing:
+   applied in name order but after those its mod.json "needs" or comes "after", so a later mod wins where two change
+   the same thing:
 
      <mod>/files/<member>   a whole member of KF4.DAT, by its name in the archive ("font.txc",
                             "param/item_nam.prm", "msg/m0010.tm2")
@@ -38,6 +39,7 @@
 #define PORT_MOD_SETTINGS 16
 #define PORT_MOD_KEYS 8
 #define PORT_MOD_CHOICES 8
+#define PORT_MOD_LINKS 8          /* mods one "needs", and comes "after" */
 
 typedef enum { PORT_MOD_TOGGLE, PORT_MOD_CHOICE, PORT_MOD_NUMBER } PortModSettingType;
 
@@ -71,6 +73,10 @@ typedef struct {
     int on;                   /* the player's choice (or the default) */
     int applied;              /* on at this start: its files and text applied, its plugin loaded if any */
     int start_map;            /* mod.json's "start": { "map": NNN }, -1 none */
+    int need_count, after_count;
+    char needs[PORT_MOD_LINKS][64];  /* mod.json's "needs": mods that must be on for it to be applied */
+    char after[PORT_MOD_LINKS][64];  /* "after": mods applied before it when they are there */
+    char missing[64];         /* on but not applied at this start: a mod it needs is not on, or not there; "" */
     int removed;              /* marked to be deleted at the next start (port_mods_set_removed) */
     int update_waiting;       /* a newer one installed this run takes its place at the next start */
     int setting_count;
@@ -130,15 +136,16 @@ const char *port_mods_find_with(const char *file, const char *member);
 /* 1 when the mod folder of that name ("kf4-retranslation") was applied (not skipped, not missing) */
 int port_mods_active(const char *name);
 
-/* Two applied mods that change the same game files or text: the later one's are used, the earlier one's are not
-   (port_mods_open logs each file: "[mods]   msg/m0034.tm2 is used, not the copy from
-   better-signs") */
+/* Two applied mods that change the same game files, text or fields of the game's items (content.json's "changes"): the
+   later one's are used, the earlier one's are not (port_mods_open logs each file and field: "[mods]   msg/m0034.tm2
+   is used, not the copy from better-signs") */
 typedef struct {
     char other[64];       /* the other mod's id */
     int wins;             /* 1: this mod's are used (it comes later in name order), 0: the other's */
     int files;            /* game files both replace */
     int texts;            /* messages, item names and spell names both change */
     char example[128];    /* the first of those files, "" when only text */
+    int item_fields;      /* fields of the game's items both change */
 } PortModOverlap;
 
 /* The mods that `mod_id` overlaps with, up to `max` of them: how many (any thread; complete once port_mods_open

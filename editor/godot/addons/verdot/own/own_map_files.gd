@@ -219,7 +219,7 @@ static func _record(map: OwnMap, record: Record, things: Dictionary, writer: Scr
 	var id: int = things[String(record.name)].id
 	_numbered(out, id)
 	if record.list == "items":
-		out["item"] = record.all_values().item
+		out["item"] = record.item_in_files()
 	else:
 		out["copy_of"] = [record.from_map if record.from_map != Record.THIS_MAP else MapData.FIRST_MAP, record.copy_of]
 	var events: Dictionary = Record.EVENTS[record.list]

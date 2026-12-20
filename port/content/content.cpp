@@ -183,6 +183,13 @@ void Content::change_items(const Mod &mod, std::array<Bytes, 4> &tables, const T
             tools.problem(what + " is left out: it is not one of the game's, 0 to 379");
             continue;
         }
+        for (const cJSON *field = json->child; field != nullptr; field = field->next) {
+            const auto [before, fresh] = changed_by_.try_emplace({item, field->string}, mod.id);
+            if (!fresh && before->second != mod.id && tools.overlap) {
+                tools.overlap(before->second, mod.id, "item " + std::to_string(item) + "'s " + field->string);
+            }
+            before->second = mod.id;
+        }
         const cJSON *name = get(json, "name"), *text = get(json, "text");
         if (cJSON_IsString(name)) {
             tools.write_name(name->valuestring, record_of(tables, ItemTable::name, item).data(), kNameRoom);

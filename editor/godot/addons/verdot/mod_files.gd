@@ -52,8 +52,8 @@ static func set_start_map(map: int) -> bool:
 ## Zips the mod's folder as a .hlmod. What went wrong, "" when nothing did.
 static func make_package(to: String) -> String:
 	var files := _files_in(folder())
-	if not Array(files).any(func(file: String) -> bool: return file.begins_with("maps/")):
-		return "There is nothing in the mod yet: change a map and save it."
+	if not Array(files).any(func(file: String) -> bool: return file.begins_with("maps/") or file == "content.json"):
+		return "There is nothing in the mod yet: change a map and save it, or make an item."
 	var zip := ZIPPacker.new()
 	var error := zip.open(to)
 	for file in files:

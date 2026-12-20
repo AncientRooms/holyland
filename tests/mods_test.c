@@ -280,6 +280,19 @@ static void make_mods(const char *root) {
         snprintf(path, sizeof(path), "%s/d-code/mod.json", root);
         write_file(path, manifest, strlen(manifest));
     }
+    /* "after" and "needs": aa-after is applied after c-signs, e-needs not at all (zz-gone is not there) */
+    {
+        static const char *const manifests[][2] = {{"aa-after", "{ \"after\": [\"c-signs\"] }"},
+                                                   {"e-needs", "{ \"needs\": [\"zz-gone\"], \"after\": [\"zz-gone\"] }"}};
+        int i;
+
+        for (i = 0; i < 2; i++) {
+            snprintf(path, sizeof(path), "%s/%s", root, manifests[i][0]);
+            make_dir(path);
+            snprintf(path, sizeof(path), "%s/%s/mod.json", root, manifests[i][0]);
+            write_file(path, manifests[i][1], strlen(manifests[i][1]));
+        }
+    }
     /* comes first, so b-files's MSG/M0001.TM2 (another spelling of the same file) and a-text's message 2 are used, and
        its own message 5 */
     snprintf(path, sizeof(path), "%s/0-clash", root);
@@ -412,7 +425,11 @@ static void test_disc(const char *base) {
     {
         PortMod *coded = port_mods_by_id("d-code");
 
-        CHECK(port_mods_count() == 5); /* 0-clash, a-text, b-files, c-signs, d-code (not _off) */
+        CHECK(port_mods_count() == 7); /* 0-clash, a-text, b-files, c-signs, aa-after, d-code, e-needs (not _off) */
+        CHECK(strcmp(port_mods_get(3)->id, "c-signs") == 0 && strcmp(port_mods_get(4)->id, "aa-after") == 0);
+        CHECK(port_mods_by_id("aa-after") != NULL && port_mods_by_id("aa-after")->applied);
+        CHECK(port_mods_by_id("e-needs") != NULL && port_mods_by_id("e-needs")->on && !port_mods_by_id("e-needs")->applied &&
+              strcmp(port_mods_by_id("e-needs")->missing, "zz-gone") == 0);
         CHECK(coded != NULL && !coded->on && !coded->applied && coded->has_plugin && coded->api == 1);
         CHECK(coded != NULL && strcmp(coded->name, "Coded") == 0 && strcmp(coded->version, "2.1") == 0);
         CHECK(coded != NULL && coded->setting_count == 2 && coded->settings[0].value == 1 &&

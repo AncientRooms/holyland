@@ -48,7 +48,8 @@ static func export_map(map: int, problems: PackedStringArray) -> bool:
 	return MapData.is_exported(map) or _export(str(map), MapData.folder_of(map), problems)
 
 
-## Has Holyland make the mod's maps, as it does when it starts: what it says about map `map`, and what is wrong
+## Has Holyland make the mod's maps and items, as it does when it starts: what it says about map `map`, and what is
+## wrong; map -1: what is wrong with anything
 static func check_maps(mods: String, map: int) -> PackedStringArray:
 	if missing() != "":
 		return []
@@ -59,7 +60,7 @@ static func check_maps(mods: String, map: int) -> PackedStringArray:
 	for line: String in "\n".join(output).split("\n"):
 		line = line.strip_edges()
 		if line.begins_with("[mods]") and (line.contains("map %03d" % map) or line.contains("%03d.map" % map)
-				or (failed and line.contains("left out"))):
+				or ((failed or map < 0) and line.contains("left out"))):
 			out.append(line.trim_prefix("[mods]").strip_edges())
 	return out
 
@@ -73,14 +74,17 @@ static func forget_exports() -> void:
 	DirAccess.remove_absolute(MapData.CACHE + "/maps.json")
 
 
-## Starts the game in a map at a place (the game's space), with the mods in a folder; the one it started before is closed
-func play(map: int, position: Array, heading: float, mods: String) -> bool:
+## Starts the game in a map at a place (the game's space), with the mods in a folder; the one it started before is closed.
+## give: --give's items, "" none
+func play(map: int, position: Array, heading: float, mods: String, give := "") -> bool:
 	stop()
 	var place := "%d@%s,%s,%s,%s" % [map, position[0], position[1], position[2], heading]
 	# (found first: the launcher's disc and build are in the person's own data folder, not the one set below)
 	var program := path(PROGRAM)
 	var arguments := ["--disc", path(DISC), "--mods", ProjectSettings.globalize_path(mods), "--teleport", place,
 			"--invincible", "--saves", "none"]
+	if give != "":
+		arguments.append_array(["--give", give])
 	# settings like the person's own, but quick saves, explored maps and the rest kept apart from theirs
 	var before := OS.get_environment("KF4_DATA_DIR")
 	OS.set_environment("KF4_DATA_DIR", _play_folder())

@@ -16,6 +16,7 @@ func _enter_tree() -> void:
 	add_control_to_dock(DOCK_SLOT_LEFT_UR, _dock)
 	scene_changed.connect(_scene_changed)
 	scene_saved.connect(_scene_saved)
+	resource_saved.connect(_resource_saved)
 	get_undo_redo().history_changed.connect(_dock.count)
 
 
@@ -27,6 +28,11 @@ func _exit_tree() -> void:
 
 func _scene_changed(root: Node) -> void:
 	_dock.show_map(root as HolylandMap)
+
+
+func _resource_saved(resource: Resource) -> void:
+	if resource is HolylandItem:
+		_dock.item_saved()
 
 
 func _scene_saved(path: String) -> void:

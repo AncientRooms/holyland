@@ -24,6 +24,7 @@ const SKY := 0x80000000 # a room's flag: the dome the sky is drawn on
 @export_storage var from_map := THIS_MAP ## (added) the disc's map it is a copy from, when that is another one
 @export_storage var actions := {}    ## (in a map of your own) event -> Array of HolylandAction
 @export_storage var only_by_actions := false ## (there) a door the player cannot open until an action has
+@export_storage var item_of_mod: HolylandItem ## (an item, or an enemy's drop) one of the mod's in place of "item"
 @export_storage var values := {}     ## field -> value as the game has it, those in the transform left out; an added
                                      ## one's only where they were changed, so that no scene holds the disc's
 
@@ -42,6 +43,12 @@ func disc_values() -> Dictionary:
 			if field.ends_with("_script"):
 				out[field] = 0.0
 	return out
+
+
+## Its item as the mod's files have it: the game's number, or the name of one of the mod's
+func item_in_files() -> Variant:
+	const ContentFiles := preload("content/content_files.gd")
+	return ContentFiles.name_of(item_of_mod) if item_of_mod != null else all_values().get("item")
 
 
 ## Every field outside the transform, changed or not
@@ -75,11 +82,14 @@ func set_up_added(data: MapData, in_list: String, of: int, from := THIS_MAP) -> 
 
 ## Every field in `from` (some or all of them), transform and the rest
 func take(data: MapData, from: Dictionary) -> void:
+	const ContentFiles := preload("content/content_files.gd")
 	var all := values.duplicate(true)
 	for field: String in from:
 		if not data.fields(list).has(field):
 			continue
 		match field:
+			"item" when from[field] is String: # (one of the mod's, by name)
+				item_of_mod = load("%s/%s.tres" % [ContentFiles.FOLDER, from[field].get_slice("/", 1)]) as HolylandItem
 			"position", "start_position":
 				position = Space.position_to_godot(from[field])
 			"rotation":
@@ -238,6 +248,9 @@ func _get_property_list() -> Array[Dictionary]:
 	for event: String in _events():
 		out.append({"name": event, "type": TYPE_ARRAY, "usage": PROPERTY_USAGE_EDITOR, "hint": PROPERTY_HINT_TYPE_STRING,
 				"hint_string": "%d/%d:HolylandAction" % [TYPE_OBJECT, PROPERTY_HINT_RESOURCE_TYPE]})
+	if list == "items" or list == "enemies":
+		out.append({"name": "mod_item", "type": TYPE_OBJECT, "usage": PROPERTY_USAGE_EDITOR,
+				"hint": PROPERTY_HINT_RESOURCE_TYPE, "hint_string": "HolylandItem"})
 	if _in_own_map() and list == "objects" and data.type_of(disc_values()) == "Door":
 		out.append({"name": "only_opened_by_actions", "type": TYPE_BOOL, "usage": PROPERTY_USAGE_EDITOR})
 	for field: Dictionary in data.fields(list).values():
@@ -281,6 +294,8 @@ func _get(property: StringName) -> Variant:
 		return actions.get(String(property), [])
 	if property == &"only_opened_by_actions":
 		return only_by_actions
+	if property == &"mod_item":
+		return item_of_mod
 	var field := _field(property)
 	return null if field.is_empty() else _to_editor(field, _value(property))
 
@@ -293,6 +308,9 @@ func _set(property: StringName, value: Variant) -> bool:
 		return true
 	if property == &"only_opened_by_actions":
 		only_by_actions = value
+		return true
+	if property == &"mod_item":
+		item_of_mod = value
 		return true
 	var field := _field(property)
 	if field.is_empty():

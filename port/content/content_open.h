@@ -18,6 +18,8 @@ typedef struct {
     void (*write_name)(const char *name, unsigned char *to, size_t room);
     int (*add_member)(const char *name, const void *data, uint32_t size);
     unsigned char *(*read_mod_file)(const char *mod, const char *path, size_t *size); /* malloc'd, NULL: not there */
+    /* two mods change one field of the game's item ("item 6's hp_heal"): the later one's is used */
+    void (*overlap)(const char *earlier_mod, const char *later_mod, const char *what);
 } ContentGame;
 
 /* One mod's file, the mods in their order; 0: left out, the log says why */

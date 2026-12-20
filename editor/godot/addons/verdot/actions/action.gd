@@ -22,6 +22,12 @@ static func things(lists: Array) -> String:
 	return ",".join(names)
 
 
+## How the script names an item: the game's by number, the mod's by name
+static func item_word(game_s: int, mod_s: HolylandItem) -> String:
+	const ContentFiles := preload("../content/content_files.gd")
+	return ContentFiles.name_of(mod_s) if mod_s != null else str(game_s)
+
+
 static func items() -> String:
 	const MapData := preload("../map_data.gd")
 	var data := MapData.of(MapData.FIRST_MAP)

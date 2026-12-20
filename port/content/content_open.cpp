@@ -63,7 +63,7 @@ bool read_tables(const ContentGame &game, std::array<Bytes, 4> &tables) {
 } // namespace
 
 int content_add(const char *mod, const char *json, size_t size) {
-    return open().content.add(mod, {json, size}, Tools{{}, {}, {}, tell}) ? 1 : 0;
+    return open().content.add(mod, {json, size}, Tools{{}, {}, {}, tell, {}}) ? 1 : 0;
 }
 
 int content_build(const ContentGame *game) {
@@ -76,7 +76,11 @@ int content_build(const ContentGame *game) {
         tell("content.json is left out: the disc's item tables could not be read");
         return all.problems;
     }
-    all.content.build(tables, Tools{game->add_message, game->write_name, [game](const ModelOfItem &model) { return make_model(*game, model); }, tell});
+    const auto overlap = [game](const std::string &earlier, const std::string &later, const std::string &what) {
+        game->overlap(earlier.c_str(), later.c_str(), what.c_str());
+    };
+    all.content.build(tables, Tools{game->add_message, game->write_name,
+                                    [game](const ModelOfItem &model) { return make_model(*game, model); }, tell, overlap});
     for (const ItemTable table : kTables) {
         const Bytes &bytes = tables[static_cast<std::size_t>(table)];
         if (!game->replace_member(table_info(table).member, bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {
