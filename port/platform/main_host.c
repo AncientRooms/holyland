@@ -193,8 +193,8 @@
                          mods in the data folder; port/include/port/mods.h); "none": no mods. A run with
                          --headless or --input has none unless --mods names a folder (or KF4_READ_SETTINGS=1)
        --map-export MAP:DIR
-                         write the map editor's files of a map (99:DIR) or of which maps there are (list:DIR)
-                         into the folder, and exit: the game's data, not to be shared
+                         write the map editor's files of a map (99:DIR), of which maps there are (list:DIR) or of
+                         a kind of creature (creature12:DIR) into the folder, and exit: the game's data, not to be shared
        --check-maps      make the mods' maps, say what is wrong with them, and exit: 1 when one was left out
        --verdot-watch    once a second, look for mods' scripts changed on disk, and reload them (Verdot's Play Here)
        --record-input F  write what the pad and keyboard send as a pad script, to replay with --input

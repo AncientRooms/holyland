@@ -10,6 +10,7 @@
 
 #include "cJSON.h"
 #include "little_endian.hpp"
+#include "creature_gltf.hpp"
 #include "map_export.hpp"
 #include "port/automap.h"
 #include "port/own_text.h"
@@ -195,13 +196,54 @@ bool export_map(int number, const std::filesystem::path &dir) {
     return true;
 }
 
+// A kind of creature (param/chr.prm's record `kind`) as creature_NNN.glb (port/map_file/creature_gltf.hpp) and
+// creature_NNN.json: which of its motions each of its actions plays, as a mod's "actions" say it
+bool export_creature(int kind, const std::filesystem::path &dir) {
+    constexpr std::size_t kRecord = 0x450, kMotionsAt = 0x60, kActions = 0x20;
+    const std::vector<std::uint8_t> params = member("param/chr.prm");
+    if (params.size() < (static_cast<std::size_t>(kind) + 1) * kRecord) {
+        std::fprintf(stderr, "[map] creature %d cannot be exported: param/chr.prm has no such kind\n", kind);
+        return false;
+    }
+    const Bytes record = Bytes(params).subspan(static_cast<std::size_t>(kind) * kRecord, kRecord);
+    char name[24];
+    std::snprintf(name, sizeof(name), "chr/c%04d.chr", get16(record, 0));
+    const std::vector<std::uint8_t> file = member(name);
+    std::string error = "it is not on the disc";
+    const auto creature = file.empty() ? std::nullopt : read_creature(file, &error);
+    if (!creature) {
+        std::fprintf(stderr, "[map] creature %d (%s) cannot be exported: %s\n", kind, name, error.c_str());
+        return false;
+    }
+    const std::unique_ptr<cJSON, decltype(&cJSON_Delete)> json(cJSON_CreateObject(), cJSON_Delete);
+    cJSON_AddNumberToObject(json.get(), "like", kind);
+    cJSON *actions = cJSON_AddObjectToObject(json.get(), "actions");
+    for (std::size_t action = 0; action < kActions; action++) {
+        const std::size_t motion = record[kMotionsAt + action];
+        if (motion < creature->motions.size()) {
+            cJSON_AddStringToObject(actions, std::to_string(action).c_str(), creature->motions[motion].name.c_str());
+        }
+    }
+    const std::unique_ptr<char, decltype(&cJSON_free)> text(cJSON_Print(json.get()), cJSON_free);
+    const std::vector<std::uint8_t> glb = export_creature_glb(*creature);
+    char stem[24];
+    std::snprintf(stem, sizeof(stem), "creature_%03d", kind);
+    if (!text || !write_file(dir / (std::string(stem) + ".glb"), {reinterpret_cast<const char *>(glb.data()), glb.size()}) ||
+        !write_file(dir / (std::string(stem) + ".json"), std::string_view(text.get()))) {
+        return false;
+    }
+    std::fprintf(stderr, "[map] creature %d (%s) exported: %zu parts, %zu motions, %zu pictures\n", kind, name,
+                 creature->parts.size(), creature->motions.size(), creature->pictures.size());
+    return true;
+}
+
 } // namespace
 
 int port_map_export(const char *request) {
     const std::string_view text(request);
     const std::size_t colon = text.find(':');
     if (colon == std::string_view::npos || colon + 1 == text.size()) {
-        std::fprintf(stderr, "[map] --map-export wants MAP:FOLDER or list:FOLDER, not \"%s\"\n", request);
+        std::fprintf(stderr, "[map] --map-export wants MAP:FOLDER, list:FOLDER or creatureN:FOLDER, not \"%s\"\n", request);
         return 0;
     }
     const std::string what(text.substr(0, colon)), dir(text.substr(colon + 1));
@@ -214,6 +256,15 @@ int port_map_export(const char *request) {
     }
     if (what == "list") {
         return export_list(folder);
+    }
+    if (what.rfind("creature", 0) == 0) {
+        char *end = nullptr;
+        const long kind = std::strtol(what.c_str() + 8, &end, 10);
+        if (end == what.c_str() + 8 || *end != '\0' || kind < 0 || kind > 255) {
+            std::fprintf(stderr, "[map] --map-export wants creatureN:FOLDER with N one of the game's kinds, 0 to 255\n");
+            return 0;
+        }
+        return export_creature(static_cast<int>(kind), folder);
     }
     char *end = nullptr;
     const long number = std::strtol(what.c_str(), &end, 10);

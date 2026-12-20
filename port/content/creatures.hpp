@@ -18,6 +18,16 @@ namespace port::content {
 using Bytes = std::vector<std::uint8_t>;
 using Problem = std::function<void(const std::string &line)>;
 
+// A body a mod gives a kind of creature: a glTF file made into the game's (port/map_file/creature_gltf.hpp)
+struct BodyOfCreature {
+    std::string mod, path;
+    int like_file;   // the number in the name of its like's file, chr/cNNNN.chr
+    int number;      // and in its own's
+    std::size_t room; // what the game has for the file: 0x80000, 0x100000 for a kind of two blocks
+};
+// Makes it; "" when done, else what is wrong with it. *motions: its motions' names, in the game's order.
+using MakeBody = std::function<std::string(const BodyOfCreature &body, std::vector<std::string> *motions)>;
+
 class Creatures final {
 public:
     static constexpr int kDiscKinds = 256;
@@ -29,9 +39,12 @@ public:
     bool empty() const { return kinds_.empty() && changes_.empty(); }
 
     // chr.prm as the game will read it: the changes made, the mods' kinds after the disc's (each a copy of the kind it
-    // is like, then its fields), and what follows the disc's records moved after them, the records' offsets into it
-    // moved too. False, with the file left as it was, when it is not the disc's or will not fit in the game's room.
-    bool build(Bytes &chr_prm, const Names &items, const Problem &problem);
+    // is like, then its fields, then its body when it has one, and its actions' motions), and what follows the disc's
+    // records moved after them, the records' offsets into it moved too. False, with the file left as it was, when it is
+    // not the disc's or will not fit in the game's room.
+    bool build(Bytes &chr_prm, const Names &items, const MakeBody &make_body, const Problem &problem);
+
+    static constexpr int kFirstBodyFile = 2000; // chr/cNNNN.chr: from here on the files are made from mods' bodies
 
     int limit() const { return kDiscKinds + static_cast<int>(kinds_.size()); } // one past the last kind
     int number(std::string_view name) const; // "<mod>/<name>"; -1: there is none
@@ -53,11 +66,14 @@ private:
     // (`items`' names, or the mod's own without "<mod>/")
     void set_fields(const std::string &what, const std::string &mod, const cJSON *json, const Names &items,
                     std::uint8_t *record, const Problem &problem) const;
+    // "model" made the kind's file, and "actions" set to its motions
+    void set_body(const Kind &kind, std::uint8_t *record, const MakeBody &make_body, const Problem &problem);
 
     std::vector<Kind> kinds_;
     std::vector<Change> changes_;
     std::map<std::string, int, std::less<>> numbers_;
     std::map<int, std::string> behaviours_; // a changed disc kind's
+    int bodies_ = 0;                        // made so far
 };
 
 } // namespace port::content

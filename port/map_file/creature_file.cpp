@@ -1,6 +1,8 @@
 #include "creature_file.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cstring>
 #include <cmath>
 #include <map>
 #include <stdexcept>
@@ -12,6 +14,10 @@
 
 namespace port::map {
 namespace {
+
+// BodySurface::shine's: TEX0 of the second context (each of 128 by 128 at 8 bits a pixel, colours from 0x3E60)
+constexpr std::array<std::uint64_t, BodySurface::kShines> kShines = {0x8007CC05DD30BC40, 0x8007CC85DD30BC80, 0x8007CD05DD30BCC0,
+                                                                     0x8007CD85DD30BD00};
 
 // What is wrong with a file. Thrown and caught in this file only.
 struct Wrong : std::runtime_error {
@@ -128,7 +134,9 @@ private:
             return size;
         }
         constexpr std::uint32_t kTextured = 1U << 19; // (PRIM's TME, in the GIF tag's high word)
-        BodySurface &surface = surface_for(out, part, (get32(head, 0x94) & kTextured) != 0 ? get64(head, 0x30) : 0);
+        const auto shine = std::find(kShines.begin(), kShines.end(), get64(head, 0x60)); // (none: 0x50 to 0x80 are 0)
+        BodySurface &surface = surface_for(out, part, (get32(head, 0x94) & kTextured) != 0 ? get64(head, 0x30) : 0,
+                                           shine != kShines.end() ? static_cast<int>(shine - kShines.begin()) : -1);
         for (std::size_t i = 0; i < count; i++) {
             const Bytes v = vertices.subspan(i * kVertex, kVertex);
             BodyVertex vertex;
@@ -148,16 +156,17 @@ private:
         return size;
     }
 
-    BodySurface &surface_for(Creature &out, int part, std::uint64_t tex0) {
+    BodySurface &surface_for(Creature &out, int part, std::uint64_t tex0, int shine) {
         const int picture = tex0 != 0 ? picture_for(out, tex0) : -1;
         const auto same = std::find_if(out.surfaces.begin(), out.surfaces.end(),
-                                       [&](const BodySurface &s) { return s.part == part && s.picture == picture; });
+                                       [&](const BodySurface &s) { return s.part == part && s.picture == picture && s.shine == shine; });
         if (same != out.surfaces.end()) {
             return *same;
         }
         BodySurface surface;
         surface.part = part;
         surface.picture = picture;
+        surface.shine = shine;
         out.surfaces.push_back(std::move(surface));
         return out.surfaces.back();
     }
@@ -264,8 +273,6 @@ private:
 constexpr std::uint32_t kPicturesAt = 0x3540, kPicturesEnd = 0x3940, kBlockBytes = 256, kColoursAt = 0x3E80, kColourBlocks = 4;
 constexpr std::uint32_t kSide = 256, kLargestSide = 512;
 constexpr std::size_t kSheets = 4;
-// the light on metal (the second texture the disc's creatures have)
-constexpr std::uint64_t kShine = 0x8007CD05DD30BC40;
 
 struct Sheet {
     IndexedPicture picture;
@@ -291,6 +298,27 @@ std::uint32_t log2_of(std::uint32_t side) {
     std::uint32_t out = 0;
     while ((1U << out) < side) {
         out++;
+    }
+    return out;
+}
+
+// The picture's own colours when it has 256 at most, each kept as it is: a creature's clear pixels keep their colour,
+// which the game draws (it blends by the texture's alpha only where the block says so); else with_256_colours's
+IndexedPicture sheet_colours(const Picture &picture) {
+    std::map<std::uint32_t, std::uint8_t> index;
+    IndexedPicture out;
+    out.pixels.reserve(picture.rgba.size() / 4);
+    for (std::size_t i = 0; i + 4 <= picture.rgba.size(); i += 4) {
+        std::uint32_t rgba = 0;
+        std::memcpy(&rgba, &picture.rgba[i], 4);
+        auto [at, fresh] = index.try_emplace(rgba, static_cast<std::uint8_t>(out.colours.size()));
+        if (fresh) {
+            if (out.colours.size() == 256) {
+                return with_256_colours(picture);
+            }
+            out.colours.push_back({picture.rgba[i], picture.rgba[i + 1], picture.rgba[i + 2], picture.rgba[i + 3]});
+        }
+        out.pixels.push_back(at->second);
     }
     return out;
 }
@@ -352,7 +380,7 @@ std::pair<std::vector<Sheet>, std::vector<Placed>> make_sheets(const std::vector
                              {1.0F / static_cast<float>(columns), 1.0F / static_cast<float>(rows)},
                              on.size() == 1};
         }
-        sheet.picture = with_256_colours(all);
+        sheet.picture = sheet_colours(all);
         sheet.clear = std::any_of(sheet.picture.colours.begin(), sheet.picture.colours.end(), [](const Rgba &c) { return c[3] < 255; });
         sheets.push_back(std::move(sheet));
     }
@@ -432,7 +460,7 @@ Blob texture_table(const std::vector<Sheet> &sheets) {
 
 // A block of a part's vertices (decomp: ModelWideData), as the disc's: TEX0 and TEX1 of both contexts, then two GIF tags
 // of the same vertices, blended triangle strips, textured when tex0 is not 0
-void put_block(Blob &out, std::uint64_t tex0, const std::vector<std::pair<const BodyVertex *, bool>> &corners, bool first) {
+void put_block(Blob &out, std::uint64_t tex0, int shine, const std::vector<std::pair<const BodyVertex *, bool>> &corners, bool first) {
     constexpr std::uint64_t kTwoRegisters = 0x1000000000008002;
     const std::size_t at = out.size(), size = kBlockHead + corners.size() * kVertex + kQword;
     const auto count = static_cast<std::uint32_t>(corners.size());
@@ -445,12 +473,14 @@ void put_block(Blob &out, std::uint64_t tex0, const std::vector<std::pair<const 
     put64(out, at + 0x38, 0x06);
     put64(out, at + 0x40, 0x60);
     put64(out, at + 0x48, 0x14);
-    put64(out, at + 0x50, kTwoRegisters);
-    put64(out, at + 0x58, 0xE);
-    put64(out, at + 0x60, kShine);
-    put64(out, at + 0x68, 0x07);
-    put64(out, at + 0x70, 0x60);
-    put64(out, at + 0x78, 0x15);
+    if (shine >= 0 && shine < BodySurface::kShines) { // (with none, as the disc's: no second context's registers at all)
+        put64(out, at + 0x50, kTwoRegisters);
+        put64(out, at + 0x58, 0xE);
+        put64(out, at + 0x60, kShines[static_cast<std::size_t>(shine)]);
+        put64(out, at + 0x68, 0x07);
+        put64(out, at + 0x70, 0x60);
+        put64(out, at + 0x78, 0x15);
+    }
     // PRIM in the tags' high words: a triangle strip, shaded, fogged, blended, and textured or not (TME)
     const std::uint32_t prim = tex0 != 0 ? 0x003E4000 : 0x00364000;
     put32(out, at + 0x8C, 0x6C00C000 | (count * 4 + 2) << 16);
@@ -556,7 +586,7 @@ Blob write_model(const Creature &creature, const std::vector<BodySurface> &surfa
             std::vector<std::pair<const BodyVertex *, bool>> corners; // the vertex, and that no triangle ends with it
             const auto finish = [&] {
                 if (!corners.empty()) {
-                    put_block(out, tex0, corners, blocks == 0);
+                    put_block(out, tex0, surface.shine, corners, blocks == 0);
                     corners.clear();
                     blocks++;
                 }
@@ -767,6 +797,11 @@ Blob write(const Creature &creature, std::span<const std::uint8_t> like, std::si
         put32(out, kSoundDataSize, static_cast<std::uint32_t>(sound_data_size));
     }
     out.resize(aligned(out.size(), kQword));
+    constexpr std::size_t kLoadBuffer = 0x100000; // (decomp: file_load_buffer, which the whole file is read into)
+    if (out.size() > kLoadBuffer) {
+        throw Wrong("it is " + std::to_string(out.size() / 1024) + " KB with its sounds, and the game reads at most " +
+                    std::to_string(kLoadBuffer / 1024) + " KB");
+    }
     return out;
 }
 

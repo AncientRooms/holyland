@@ -83,7 +83,9 @@ public:
             out.resize(at + 8 + size);
             put32(out, at, static_cast<std::uint32_t>(size));
             put32(out, at + 4, kind);
-            std::memcpy(out.data() + at + 8, data, size);
+            if (size != 0) { // (an empty chunk's data may be no pointer at all)
+                std::memcpy(out.data() + at + 8, data, size);
+            }
         };
         chunk(json.data(), json.size(), 0x4E4F534A);
         chunk(bin_.data(), bin_.size(), 0x004E4942);

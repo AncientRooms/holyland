@@ -115,7 +115,7 @@ void Creatures::set_fields(const std::string &what, const std::string &mod, cons
     const ItemsOfMod names(items, mod);
     for (const cJSON *value = json->child; value != nullptr; value = value->next) {
         const std::string_view name = value->string;
-        if (name == "like" || name == "behaviour" || name == "name") {
+        if (name == "like" || name == "behaviour" || name == "name" || name == "model" || name == "actions") {
             continue;
         }
         const auto fields = creature_fields();
@@ -130,7 +130,53 @@ void Creatures::set_fields(const std::string &what, const std::string &mod, cons
     }
 }
 
-bool Creatures::build(Bytes &chr_prm, const Names &items, const Problem &problem) {
+void Creatures::set_body(const Kind &kind, std::uint8_t *record, const MakeBody &make_body, const Problem &problem) {
+    const cJSON *path = get(kind.json, "model"), *actions = get(kind.json, "actions");
+    if (path == nullptr) {
+        if (actions != nullptr) {
+            problem(kind.name + ": \"actions\" is left out: they are the motions of its own \"model\"");
+        }
+        return;
+    }
+    if (!cJSON_IsString(path)) {
+        problem(kind.name + ": its model is left out: \"model\" is not a file's name");
+        return;
+    }
+    constexpr std::size_t kModelAt = 0x00, kFlagsAt = 0x10, kMotionsAt = 0x60, kActions = 0x20;
+    constexpr std::uint16_t kTwoBlocks = 0x8000; // (decomp: CONTROLLER_FLAG_TWO_BLOCKS)
+    const int flags = record[kFlagsAt] | record[kFlagsAt + 1] << 8;
+    const BodyOfCreature body = {kind.mod, path->valuestring, record[kModelAt] | record[kModelAt + 1] << 8, kFirstBodyFile + bodies_,
+                                 (flags & kTwoBlocks) != 0 ? std::size_t{0x100000} : std::size_t{0x80000}};
+    std::vector<std::string> motions;
+    if (const std::string wrong = make_body(body, &motions); !wrong.empty()) {
+        problem(kind.name + ": its model " + body.path + " is left out: " + wrong);
+        return;
+    }
+    bodies_++;
+    record[kModelAt] = static_cast<std::uint8_t>(body.number);
+    record[kModelAt + 1] = static_cast<std::uint8_t>(body.number >> 8);
+    for (std::size_t slot = 0; slot < kActions; slot++) { // (the like's motions past the body's: its first)
+        if (record[kMotionsAt + slot] >= motions.size()) {
+            record[kMotionsAt + slot] = 0;
+        }
+    }
+    // an action ("3", as the kind's code plays it) is the motion of that name
+    for (const cJSON *action = actions != nullptr ? actions->child : nullptr; action != nullptr; action = action->next) {
+        int slot = -1;
+        const std::string_view key = action->string != nullptr ? action->string : "";
+        const auto [end, error] = std::from_chars(key.data(), key.data() + key.size(), slot);
+        const auto motion = cJSON_IsString(action) ? std::find(motions.begin(), motions.end(), action->valuestring) : motions.end();
+        if (error != std::errc() || end != key.data() + key.size() || slot < 0 || static_cast<std::size_t>(slot) >= kActions) {
+            problem(kind.name + ": action \"" + std::string(key) + "\" is left out: actions are 0 to 31");
+        } else if (motion == motions.end()) {
+            problem(kind.name + ": action " + std::string(key) + " is left out: its model has no animation of that name");
+        } else {
+            record[kMotionsAt + static_cast<std::size_t>(slot)] = static_cast<std::uint8_t>(motion - motions.begin());
+        }
+    }
+}
+
+bool Creatures::build(Bytes &chr_prm, const Names &items, const MakeBody &make_body, const Problem &problem) {
     if (empty()) {
         return true;
     }
@@ -154,6 +200,7 @@ bool Creatures::build(Bytes &chr_prm, const Names &items, const Problem &problem
         out.insert(out.end(), out.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(kind.like) * kRecord),
                    out.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(kind.like + 1) * kRecord));
         set_fields(kind.name, kind.mod, kind.json, items, out.data() + at, problem);
+        set_body(kind, out.data() + at, make_body, problem);
     }
     out.insert(out.end(), chr_prm.begin() + kDiscRecords, chr_prm.end());
     // every record's offsets into what followed the disc's records, now that it is `added` further on

@@ -5,6 +5,7 @@
 #include <memory>
 
 #include "content.hpp"
+#include "creature_body_files.hpp"
 #include "item_model_files.hpp"
 
 namespace {
@@ -34,19 +35,31 @@ Bytes read_member(const ContentGame &game, const char *name) {
     return data != nullptr ? Bytes(data.get(), data.get() + size) : Bytes();
 }
 
+Archive archive_of(const ContentGame &game) {
+    return {
+        [&game](const std::string &name) { return read_member(game, name.c_str()); },
+        [&game](const std::string &name, const Bytes &data) {
+            return game.add_member(name.c_str(), data.data(), static_cast<std::uint32_t>(data.size())) != 0;
+        },
+    };
+}
+
 std::string make_model(const ContentGame &game, const ModelOfItem &model) {
     std::size_t size = 0;
     const std::unique_ptr<unsigned char, decltype(&std::free)> glb(game.read_mod_file(model.mod.c_str(), model.path.c_str(), &size), std::free);
     if (glb == nullptr) {
         return "there is no such file in the mod, or it cannot be read";
     }
-    const Archive archive = {
-        [&game](const std::string &name) { return read_member(game, name.c_str()); },
-        [&game](const std::string &name, const Bytes &data) {
-            return game.add_member(name.c_str(), data.data(), static_cast<std::uint32_t>(data.size())) != 0;
-        },
-    };
-    return make_item_model_files({glb.get(), size}, model, archive);
+    return make_item_model_files({glb.get(), size}, model, archive_of(game));
+}
+
+std::string make_body(const ContentGame &game, const BodyOfCreature &body, std::vector<std::string> *motions) {
+    std::size_t size = 0;
+    const std::unique_ptr<unsigned char, decltype(&std::free)> glb(game.read_mod_file(body.mod.c_str(), body.path.c_str(), &size), std::free);
+    if (glb == nullptr) {
+        return "there is no such file in the mod, or it cannot be read";
+    }
+    return make_creature_file({glb.get(), size}, body, archive_of(game), motions);
 }
 
 bool read_tables(const ContentGame &game, std::array<Bytes, 4> &tables) {
@@ -67,7 +80,8 @@ void build_creatures(const ContentGame &game, Content &content) {
         return;
     }
     Bytes chr_prm = read_member(game, "param/chr.prm");
-    if (!creatures.build(chr_prm, content, tell)) {
+    const MakeBody bodies = [&game](const BodyOfCreature &body, std::vector<std::string> *motions) { return make_body(game, body, motions); };
+    if (!creatures.build(chr_prm, content, bodies, tell)) {
         return;
     }
     if (!game.replace_member("param/chr.prm", chr_prm.data(), static_cast<std::uint32_t>(chr_prm.size()))) {

@@ -2,6 +2,7 @@
 // its own space (the file's units, y down).
 #pragma once
 
+#include <optional>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -26,6 +27,7 @@ struct Surface {
     int picture = -1;    // which of Models::pictures, -1 none
     Blending blending = Blending::none;
     bool metal = false;  // (read_glb: its maker says it is)
+    std::optional<int> shine; // a creature's: which of the game's lights on it (creature_file.hpp's BodySurface), -1 none
     std::vector<Vertex> vertices;
     std::vector<std::uint32_t> triangles; // three indices each
 };

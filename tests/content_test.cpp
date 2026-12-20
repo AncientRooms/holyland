@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "content.hpp"
 
@@ -207,26 +208,56 @@ static void creatures() {
     check(content.add("m", R"({"format": 1, "items": {"gem": {"like": 6}},
         "creatures": {"lord": {"like": 5, "hit_points": 400, "drop": "gem", "drop_chance": 50, "size": 150,
                                "resistances": [100, 0, 0, 0, 0, 0, 0, 0, -20], "behaviour": "scripts/lord.gd"},
-                      "Bad": {"like": 5}, "far": {"like": 256}, "odd": {"like": 5, "wings": 2}},
+                      "Bad": {"like": 5}, "far": {"like": 256}, "odd": {"like": 5, "wings": 2},
+                      "shaped": {"like": 5, "model": "bodies/shaped.glb", "actions": {"0": "Stand", "3": "Walk", "4": "Fly", "40": "Walk"}},
+                      "unshaped": {"like": 5, "model": "bodies/none.glb"}},
         "creature_changes": {"5": {"experience": 77, "behaviour": "scripts/five.gd"}, "300": {"experience": 1}}})",
                       game.tools),
           "a mod with creatures is taken");
     content.build(game.tables, game.tools);
-    check(content.creatures().build(chr, content, game.tools.problem), "chr.prm is made");
+    std::vector<BodyOfCreature> bodies;
+    const MakeBody make_body = [&bodies](const BodyOfCreature &body, std::vector<std::string> *motions) {
+        if (body.path != "bodies/shaped.glb") {
+            return std::string("there is no such file");
+        }
+        bodies.push_back(body);
+        *motions = {"Walk", "Stand"};
+        return std::string();
+    };
+    const std::uint8_t like_flags_high = chr[5 * kRecord + 0x11];
+    check(content.creatures().build(chr, content, make_body, game.tools.problem), "chr.prm is made");
     const int lord = content.creatures().number("m/lord");
-    check(lord == 256 && content.creatures().number("m/odd") == 257 && content.creatures().limit() == 258,
+    check(lord == 256 && content.creatures().number("m/odd") == 257 && content.creatures().limit() == 260,
           "the kinds have numbers after the disc's, by name");
-    check(chr.size() == before.size() + 2 * kRecord, "  chr.prm is two records longer");
-    check(std::equal(before.begin() + kRecords, before.end(), chr.begin() + kRecords + 2 * kRecord),
+    check(chr.size() == before.size() + 4 * kRecord, "  chr.prm is four records longer");
+    check(std::equal(before.begin() + kRecords, before.end(), chr.begin() + kRecords + 4 * kRecord),
           "  what followed the disc's records is after them");
+    const std::uint8_t *shaped = chr.data() + static_cast<std::size_t>(content.creatures().number("m/shaped")) * kRecord;
+    const std::uint8_t *unshaped = chr.data() + static_cast<std::size_t>(content.creatures().number("m/unshaped")) * kRecord;
+    check(bodies.size() == 1 && bodies[0].like_file == (chr[5 * kRecord] | chr[5 * kRecord + 1] << 8) && bodies[0].mod == "m" &&
+              bodies[0].room == ((like_flags_high & 0x80) != 0 ? 0x100000U : 0x80000U),
+          "a kind's model is made from its like's file, in the room its like has");
+    check((shaped[0] | shaped[1] << 8) == Creatures::kFirstBodyFile && get16(unshaped) == get16(chr.data() + 5 * kRecord),
+          "  its file is its own; one whose model cannot be made keeps its like's");
+    check(shaped[0x60] == 1 && shaped[0x63] == 0, "  its actions play its motions by name");
+    bool others = true;
+    for (std::size_t slot = 0; slot < 32; slot++) {
+        const std::uint8_t like_motion = chr[5 * kRecord + 0x60 + slot];
+        if (slot != 0 && slot != 3) {
+            others = others && shaped[0x60 + slot] == (like_motion < 2 ? like_motion : 0);
+        }
+    }
+    check(others, "  the others the like's, or its first where the like's is past its motions");
+    check(game.told("action 4") && game.told("\"40\"") && game.told("none.glb"),
+          "  an action of no motion, one not the game's and a model not made are told");
     const std::uint8_t *made = chr.data() + 256 * kRecord;
     check(get16(made + 0x0A) == 400 && made[0xD2] == 150 && made[0x236] == 50 && get16(made + 0x232) == 380 &&
               get16(made + 0xD4) == 100 && get16(made + 0xD4 + 16) == -20,
           "  the kind has its fields, its drop by the item's name");
     check(get16(made + 0x0E) == 77, "  and is like the kind as it was changed");
     check(std::equal(made + 0x240, made + kRecord, chr.data() + 5 * kRecord + 0x240), "  the rest is the like's");
-    check(get32(chr.data() + 5 * kRecord + 0x1B4) == sound + static_cast<std::int32_t>(2 * kRecord) &&
-              get32(made + 0x1B4) == sound + static_cast<std::int32_t>(2 * kRecord),
+    check(get32(chr.data() + 5 * kRecord + 0x1B4) == sound + static_cast<std::int32_t>(4 * kRecord) &&
+              get32(made + 0x1B4) == sound + static_cast<std::int32_t>(4 * kRecord),
           "  offsets into the moved data are moved, the copy's too");
     check(std::string(content.creatures().behaviour(lord)) == "m/scripts/lord.gd" &&
               std::string(content.creatures().behaviour(5)) == "m/scripts/five.gd" &&
@@ -236,10 +267,10 @@ static void creatures() {
           "a bad name, a like not the game's, a field there is not and a kind there is not are told");
 
     Bytes short_file(100);
-    check(!content.creatures().build(short_file, content, game.tools.problem) && short_file.size() == 100,
+    check(!content.creatures().build(short_file, content, make_body, game.tools.problem) && short_file.size() == 100,
           "a chr.prm not the disc's is left as it is");
     Bytes full(Creatures::kRoom - kRecord);
-    check(!content.creatures().build(full, content, game.tools.problem) && game.told("room"),
+    check(!content.creatures().build(full, content, make_body, game.tools.problem) && game.told("room"),
           "kinds past the game's room are told");
 }
 

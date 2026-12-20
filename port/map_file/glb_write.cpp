@@ -256,12 +256,16 @@ std::size_t GlbWriter::material(const Surface &surface) {
                              : surface.blending == Blending::mixed ? "mixed"
                              : cut_out                             ? "cutout"
                                                                    : "solid";
-    const auto [found, fresh] = material_numbers_.try_emplace({look, surface.picture}, material_numbers_.size());
+    const std::string key = surface.shine && *surface.shine >= 0 ? look + "_shine" + std::to_string(*surface.shine) : look;
+    const auto [found, fresh] = material_numbers_.try_emplace({key, surface.picture}, material_numbers_.size());
     if (!fresh) {
         return found->second;
     }
     cJSON *out = add_to(materials_, cJSON_CreateObject());
-    add_text(out, "name", surface.name.empty() ? look + "_" + std::to_string(found->second) : look);
+    add_text(out, "name", surface.name.empty() ? key + "_" + std::to_string(found->second) : look);
+    if (surface.shine) { // (glTF has no word for it: Blender keeps extras as the material's custom properties)
+        cJSON_AddNumberToObject(cJSON_AddObjectToObject(out, "extras"), "shine", *surface.shine);
+    }
     cJSON_AddTrueToObject(out, "doubleSided"); // (the PS2 draws both sides of everything)
     cJSON_AddObjectToObject(cJSON_AddObjectToObject(out, "extensions"), "KHR_materials_unlit");
     if (look == "cutout") {

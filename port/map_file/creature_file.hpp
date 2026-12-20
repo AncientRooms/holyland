@@ -38,10 +38,15 @@ struct BodyVertex {
     bool on_parent = false;
 };
 
-// Triangles of one part with one picture. Every surface is drawn blended with its vertices' alpha, as the disc's are.
+// Triangles of one part with one picture and one shine. Every surface is drawn blended with its vertices' alpha, as the
+// disc's are.
 struct BodySurface {
     int part = 0;
     int picture = -1; // of Creature::pictures, -1 none
+    // Which of the game's four lights on the surface (pictures it keeps in the GS's memory, 0x3C40 to 0x3D00, drawn over
+    // the surface's in the second context), 0 to kShines - 1; -1 none
+    int shine = -1;
+    static constexpr int kShines = 4;
     std::vector<BodyVertex> vertices;
     std::vector<std::uint32_t> triangles;
 };
@@ -67,6 +72,9 @@ struct Creature {
     std::vector<CreaturePart> parts;
     std::array<CreaturePoint, kPoints> points{};
     std::vector<BodySurface> surfaces;
+    // Written on up to four sheets of 8 bits a pixel and their own colours (256 at most: more are made fewer), from 128
+    // wide; when they are more than the game's room, the largest is halved until they fit. (The disc has one at 4 bits
+    // a pixel, c0137's: that one is halved when made again.)
     std::vector<Picture> pictures;
     std::vector<CreatureMotion> motions;
     std::array<std::uint8_t, 3> slot_parts{}; // the parts given slots 1 to 3 (ModelFilePart.slot), 0xFF none

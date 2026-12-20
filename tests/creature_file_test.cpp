@@ -4,6 +4,9 @@
 #include "creature_file.hpp"
 #include "creature_gltf.hpp"
 
+#include <array>
+#include <map>
+#include <set>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -151,11 +154,54 @@ void compare(const std::string &name, const Creature &a, const Creature &b) {
         check(name + ": motion " + std::to_string(m) + "'s poses", same);
     }
     check(name + ": pictures", std::min<std::size_t>(a.pictures.size(), 4) == b.pictures.size()); // (more are put on four)
+    std::size_t bytes = 0; // (the pictures at 8 bits a pixel: when more than the room, the largest is made smaller)
+    for (const Picture &p : a.pictures) {
+        bytes += std::size_t{p.width} * p.height;
+    }
+    constexpr std::size_t kRoom = 0x400 * 256;
+    if (bytes <= kRoom && a.pictures.size() <= 4 && a.pictures.size() == b.pictures.size()) {
+        for (std::size_t i = 0; i < a.pictures.size(); i++) {
+            const Picture &pa = a.pictures[i], &pb = b.pictures[i];
+            if (pa.width < 128) { // (a sheet is 128 wide at least: the picture is stretched)
+                check(name + ": picture " + std::to_string(i) + " on a sheet 128 wide", pb.width == 128 && pb.height == pa.height);
+                continue;
+            }
+            std::set<std::uint32_t> colours;
+            for (std::size_t k = 0; k + 4 <= pa.rgba.size(); k += 4) {
+                colours.insert(pa.rgba[k] | pa.rgba[k + 1] << 8 | pa.rgba[k + 2] << 16 | std::uint32_t{pa.rgba[k + 3]} << 24);
+            }
+            if (colours.size() > 256) { // (a picture of more colours than a sheet has)
+                continue;
+            }
+            int worst = pa.rgba.size() == pb.rgba.size() ? 0 : 999;
+            for (std::size_t k = 0; worst < 999 && k < pa.rgba.size(); k++) {
+                worst = std::max(worst, std::abs(pa.rgba[k] - pb.rgba[k]));
+            }
+            check(name + ": picture " + std::to_string(i) + " (" + std::to_string(pa.width) + "x" + std::to_string(pa.height) + " vs " +
+                      std::to_string(pb.width) + "x" + std::to_string(pb.height) + ", worst " + std::to_string(worst) + ")",
+                  worst == 0);
+        }
+    }
+    const auto looks_of = [](const Creature &c) {
+        std::vector<std::array<float, 7>> out;
+        for (const BodySurface &s : c.surfaces) {
+            for (const std::uint32_t i : s.triangles) {
+                const Vertex &v = s.vertices[i].vertex;
+                out.push_back({v.uv[0], v.uv[1], float(v.colour[0]), float(v.colour[1]), float(v.colour[2]), float(s.picture), float(s.shine)});
+            }
+        }
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    if (a.pictures.size() <= 4) { // (more share four sheets: their corners' places on them change)
+        check(name + ": corners' pictures and colours", looks_of(a) == looks_of(b));
+    }
 }
 
 // The same creature after glTF and back: its parts in the same places at every frame of every motion, its triangles on
 // the same parts and its points where they were, near enough
-void compare_gltf(const std::string &name, const Creature &a, const Creature &b) {
+// within_cm: how near the places are kept (4 cm for one whose keys were made fewer to fit), turns within 0.02 a cm
+void compare_gltf(const std::string &name, const Creature &a, const Creature &b, float within_cm = 1.0F) {
     check(name + " glTF: parts", a.parts.size() == b.parts.size());
     check(name + " glTF: motions", a.motions.size() == b.motions.size());
     if (a.parts.size() != b.parts.size() || a.motions.size() != b.motions.size()) {
@@ -168,6 +214,32 @@ void compare_gltf(const std::string &name, const Creature &a, const Creature &b)
         triangles_b += triangles_of(b, static_cast<int>(p));
     }
     check(name + " glTF: triangles", triangles_a == triangles_b);
+    // what each corner looks like: its colour (in any order, as the corners may be in another)
+    const auto colours_of = [](const Creature &c) {
+        std::vector<std::array<std::uint8_t, 4>> out;
+        for (const BodySurface &s : c.surfaces) {
+            for (const BodyVertex &v : s.vertices) {
+                out.push_back(v.vertex.colour);
+            }
+        }
+        std::sort(out.begin(), out.end());
+        out.erase(std::unique(out.begin(), out.end()), out.end());
+        return out;
+    };
+    // the triangles of each picture and shine (BodySurface::shine)
+    const auto looks_of = [](const Creature &c) {
+        std::map<std::pair<int, int>, std::size_t> out;
+        for (const BodySurface &s : c.surfaces) {
+            out[{s.picture, s.shine}] += s.triangles.size();
+        }
+        return out;
+    };
+    if (a.pictures.size() == b.pictures.size()) { // (more than four are put on four)
+        check(name + " glTF: triangles of each picture and shine", looks_of(a) == looks_of(b));
+    }
+    const auto ca = colours_of(a), cb = colours_of(b);
+    check(name + " glTF: colours (" + std::to_string(ca.size()) + " vs " + std::to_string(cb.size()) + ")", ca == cb);
+
     for (std::size_t i = 0; i < Creature::kPoints; i++) {
         check(name + " glTF: point " + std::to_string(i),
               a.points[i].part == b.points[i].part && (a.points[i].part < 0 || near(a.points[i].offset, b.points[i].offset, 1e-3F)));
@@ -199,8 +271,8 @@ void compare_gltf(const std::string &name, const Creature &a, const Creature &b)
     }
     // (the keys are fitted again within kNearAngle and kNearPosition_cm of each frame; the parts' errors add up
     // down the tree)
-    check(name + " glTF: places within 1 cm (" + std::to_string(worst_cm) + ": " + where_cm + ")", worst_cm < 1.0F);
-    check(name + " glTF: turns within 0.02 (" + std::to_string(worst_turn) + ": " + where + ")", worst_turn < 0.02F);
+    check(name + " glTF: places within " + std::to_string(within_cm) + " cm (" + std::to_string(worst_cm) + ": " + where_cm + ")", worst_cm < within_cm);
+    check(name + " glTF: turns within " + std::to_string(0.02F * within_cm) + " (" + std::to_string(worst_turn) + ": " + where + ")", worst_turn < 0.02F * within_cm);
 }
 
 void test_made_up() {
@@ -221,7 +293,7 @@ void test_made_up() {
     looped.parts[1].parent = 2;
     check("made up: a part before its parent is refused", !write_creature(looped, bare_like(), 0x80000, &error).has_value());
     const std::vector<std::uint8_t> glb = export_creature_glb(creature);
-    const auto from_glb = read_creature_glb(glb, creature, &error);
+    const auto from_glb = read_creature_glb(glb, creature, KeyFit::nearest, &error);
     check("made up: from its glTF (" + error + ")", from_glb.has_value());
     if (from_glb) {
         compare_gltf("made up", creature, *from_glb);
@@ -288,15 +360,46 @@ void test_disc(const std::filesystem::path &folder) {
             compare(name, *creature, *again);
         }
         const std::vector<std::uint8_t> glb = export_creature_glb(*creature);
-        const auto from_glb = read_creature_glb(glb, *creature, &error);
+        const auto from_glb = read_creature_glb(glb, *creature, KeyFit::nearest, &error);
         check(name + ": from its glTF (" + error + ")", from_glb.has_value());
         if (from_glb) {
             compare_gltf(name, *creature, *from_glb);
-            const auto made = write_creature(*from_glb, bytes, 0x100000, &error);
+            check(name + " glTF: pictures", from_glb->pictures.size() == creature->pictures.size() &&
+                                                std::equal(from_glb->pictures.begin(), from_glb->pictures.end(), creature->pictures.begin(),
+                                                           [](const Picture &x, const Picture &y) { return x.width == y.width && x.height == y.height && x.rgba == y.rgba; }));
+            if (std::getenv("KF4_CREATURE_KEYS") != nullptr) { // (how many keys: the disc's, then the glTF's at each fit)
+                const auto keys = [](const Creature &c) {
+                    std::size_t n = 0;
+                    for (const CreatureMotion &m : c.motions) {
+                        for (const auto &k : m.keys) {
+                            n += k.size();
+                        }
+                    }
+                    return n;
+                };
+                std::printf("     %s keys: %zu", name.c_str(), keys(*creature));
+                for (const KeyFit fit : {KeyFit::nearest, KeyFit::near, KeyFit::far, KeyFit::farthest}) {
+                    const auto c = read_creature_glb(glb, *creature, fit, &error);
+                    std::printf(" %zu", c ? keys(*c) : 0);
+                }
+                std::printf("\n");
+            }
+            const auto made = make_creature_glb(glb, bytes, 0x100000, &error);
             check(name + ": glTF's written (" + error + ")", made.has_value());
-            if (made && std::getenv("KF4_CREATURE_GLB") != nullptr) { // (to look at in Blender)
-                std::ofstream(std::filesystem::path(std::getenv("KF4_CREATURE_GLB")) / (path.stem().string() + ".glb"), std::ios::binary)
-                    .write(reinterpret_cast<const char *>(glb.data()), static_cast<std::streamsize>(glb.size()));
+            if (made) {
+                const auto far = read_creature(made->file, &error);
+                check(name + ": glTF's file read", far.has_value());
+                if (far) {
+                    compare_gltf(name + " (as fits)", *creature, *far, 4.0F);
+                }
+            }
+            if (std::getenv("KF4_CREATURE_GLB") != nullptr) { // (to look at in Blender, and the file made from it)
+                const std::filesystem::path to = std::filesystem::path(std::getenv("KF4_CREATURE_GLB")) / path.stem();
+                std::ofstream(to.string() + ".glb", std::ios::binary).write(reinterpret_cast<const char *>(glb.data()), static_cast<std::streamsize>(glb.size()));
+                const auto any = write_creature(*from_glb, bytes, 0x1000000, &error);
+                if (any) {
+                    std::ofstream(to.string() + ".chr", std::ios::binary).write(reinterpret_cast<const char *>(any->data()), static_cast<std::streamsize>(any->size()));
+                }
             }
         }
         const std::size_t kept = get32(*file, 0x10) != 0 ? get32(*file, 0x10) + get32(*file, get32(*file, 0x10)) : get32(*file, 0x0C);

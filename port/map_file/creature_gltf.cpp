@@ -190,14 +190,15 @@ private:
 
     // one mesh of every part's surfaces, a primitive for each picture, at rest
     void add_mesh() {
-        std::map<int, std::size_t> by_picture;
+        std::map<std::pair<int, int>, std::size_t> by_look; // (picture, shine)
         std::vector<Surface> surfaces;
         std::vector<VertexJoints> joints;
         for (const BodySurface &body : creature_.surfaces) {
-            const auto [found, fresh] = by_picture.try_emplace(body.picture, surfaces.size());
+            const auto [found, fresh] = by_look.try_emplace({body.picture, body.shine}, surfaces.size());
             if (fresh) {
                 surfaces.emplace_back();
                 surfaces.back().picture = body.picture;
+                surfaces.back().shine = body.shine;
                 surfaces.back().blending = Blending::mixed;
                 joints.emplace_back();
             }
@@ -322,9 +323,11 @@ struct Nearness {
     float position_cm = kNearPosition_cm, angle = kLooseAngle, scale = kLooseAngle;
 
     // For a part whose triangles, and those of the parts that hang on it, reach `reach_cm` from it
-    static Nearness reaching(float reach_cm) {
+    static Nearness reaching(float reach_cm, KeyFit fit) {
+        const float times = fit == KeyFit::nearest ? 1.0F : fit == KeyFit::near ? 2.5F : fit == KeyFit::far ? 6.0F : 15.0F;
         Nearness out;
-        out.angle = out.scale = std::clamp(kNearReach_cm / std::max(reach_cm, 1.0F), kTightAngle, kLooseAngle);
+        out.angle = out.scale = times * std::clamp(kNearReach_cm / std::max(reach_cm, 1.0F), kTightAngle, kLooseAngle);
+        out.position_cm *= times;
         return out;
     }
 };
@@ -426,63 +429,123 @@ public:
 
     std::vector<MotionKeyPose> keys() const {
         const std::size_t last = poses_.size() - 1;
-        std::vector<std::pair<std::size_t, bool>> at = {{0, false}}; // a key's frame, and that the curve from it is smooth
-        while (at.back().first < last) {
-            const std::size_t a = at.back().first;
-            std::size_t b = a + 1;
-            bool smooth = fits(a, b, true);
-            while (b < last) {
-                const bool s = fits(a, b + 1, true);
-                if (!s && !fits(a, b + 1, false)) {
+        std::vector<MotionKeyPose> out;
+        std::size_t a = 0;
+        MotionKeyPose key;
+        key.pose = on_grid(poses_[0]);
+        while (a < last) {
+            Piece piece = *fit(a, a + 1); // (one frame on always fits: the curve has no frame between)
+            for (std::size_t b = a + 2; b <= last; b++) {
+                const std::optional<Piece> longer = fit(a, b);
+                if (!longer) {
                     break;
                 }
-                b++;
-                smooth = s;
+                piece = *longer;
             }
-            at.back().second = smooth;
-            at.emplace_back(b, false);
-        }
-        std::vector<MotionKeyPose> out;
-        for (std::size_t i = 0; i < at.size(); i++) {
-            MotionKeyPose key;
-            key.frame = static_cast<std::uint16_t>(at[i].first);
-            key.length = i + 1 < at.size() ? static_cast<std::uint16_t>(at[i + 1].first - at[i].first) : 0xFFFF;
-            key.pose = poses_[at[i].first];
-            if (i + 1 < at.size()) {
-                const Pose out_tangent = tangent(at[i].first, at[i + 1].first, at[i].first, at[i].second);
-                key.position_out = out_tangent.position;
-                key.rotation_out = out_tangent.rotation;
-            }
-            if (i > 0) {
-                const Pose in_tangent = tangent(at[i - 1].first, at[i].first, at[i].first, at[i - 1].second);
-                key.position_in = in_tangent.position;
-                key.rotation_in = in_tangent.rotation;
-            }
+            key.frame = static_cast<std::uint16_t>(a);
+            key.length = static_cast<std::uint16_t>(piece.to - a);
+            key.position_out = piece.position_out;
+            key.rotation_out = piece.rotation_out;
             out.push_back(key);
+            key = MotionKeyPose{};
+            key.pose = on_grid(poses_[piece.to]);
+            key.position_in = piece.position_in;
+            key.rotation_in = piece.rotation_in;
+            a = piece.to;
         }
+        key.frame = static_cast<std::uint16_t>(last);
+        key.length = 0xFFFF;
+        out.push_back(key);
         return out;
     }
 
 private:
-    // The tangent at frame `at` of the curve from a to b
-    Pose tangent(std::size_t a, std::size_t b, std::size_t at, bool smooth) const {
-        const auto length = static_cast<float>(b - a);
+    // A curve from one key to the next: the tangents at either end
+    struct Piece {
+        std::size_t to = 0;
+        Vec3 position_out{}, position_in{}, rotation_out{}, rotation_in{};
+    };
+
+    // Values on a grid well inside the nearness, the same in every part, so that the many nearly the same are the same
+    // and the file keeps one
+    static constexpr float kAngleStep = 1.0F / 16384, kPlaceStep_cm = 1.0F / 256;
+    static Vec3 on_grid(const Vec3 &v, float step) {
+        return {std::round(v[0] / step) * step, std::round(v[1] / step) * step, std::round(v[2] / step) * step};
+    }
+    static Pose on_grid(const Pose &pose) {
         Pose out;
-        out.position = smooth ? times(slopes_[at].position, length) : minus(poses_[b].position, poses_[a].position);
-        out.rotation = smooth ? times(slopes_[at].rotation, length) : minus(poses_[b].rotation, poses_[a].rotation);
+        out.position = on_grid(pose.position, kPlaceStep_cm);
+        out.rotation = on_grid(pose.rotation, kAngleStep);
+        out.scale = on_grid(pose.scale, kAngleStep);
         return out;
     }
 
-    // The curve from a to b (as Motion_StepModel draws it) near every frame between
-    bool fits(std::size_t a, std::size_t b, bool smooth) const {
-        const Pose out_a = tangent(a, b, a, smooth), in_b = tangent(a, b, b, smooth);
+    // The tangents that bring the curve from a to b nearest the frames between, by least squares, one number at a time
+    // (the curve is p0 w0 + p1 w1 + t0 w2 + t1 w3: straight in the tangents)
+    std::pair<Vec3, Vec3> nearest_tangents(std::size_t a, std::size_t b, const Vec3 &from, const Vec3 &to, Vec3 Pose::*value) const {
+        double s22 = 0, s23 = 0, s33 = 0;
+        std::array<double, 3> r2{}, r3{};
+        for (std::size_t k = a + 1; k < b; k++) {
+            const double t = static_cast<double>(k - a) / static_cast<double>(b - a), t2 = t * t, t3 = t2 * t;
+            const double w0 = 2 * t3 - 3 * t2 + 1, w1 = -2 * t3 + 3 * t2, w2 = t3 - 2 * t2 + t, w3 = t3 - t2;
+            s22 += w2 * w2;
+            s23 += w2 * w3;
+            s33 += w3 * w3;
+            for (std::size_t i = 0; i < 3; i++) {
+                const double rest = (poses_[k].*value)[i] - from[i] * w0 - to[i] * w1;
+                r2[i] += w2 * rest;
+                r3[i] += w3 * rest;
+            }
+        }
+        const double det = s22 * s33 - s23 * s23;
+        Vec3 out{}, in{};
+        if (std::fabs(det) < 1e-12) { // (one frame between: the curve's middle is the frame's, tangents alike)
+            for (std::size_t i = 0; i < 3; i++) {
+                const double m = s22 + 2 * s23 + s33 > 0 ? (r2[i] + r3[i]) / (s22 + 2 * s23 + s33) : 0;
+                out[i] = in[i] = static_cast<float>(m);
+            }
+            return {out, in};
+        }
+        for (std::size_t i = 0; i < 3; i++) {
+            out[i] = static_cast<float>((r2[i] * s33 - r3[i] * s23) / det);
+            in[i] = static_cast<float>((r3[i] * s22 - r2[i] * s23) / det);
+        }
+        return {out, in};
+    }
+
+    // The curve from a to b, as Motion_StepModel draws it, that keeps near every frame between: of the least squares
+    // tangents, the frames' own slopes, and the straight line's, the first that does
+    std::optional<Piece> fit(std::size_t a, std::size_t b) const {
+        const Pose from = on_grid(poses_[a]), to = on_grid(poses_[b]);
+        const auto length = static_cast<float>(b - a);
+        std::array<Piece, 3> tries;
+        std::tie(tries[0].position_out, tries[0].position_in) = nearest_tangents(a, b, from.position, to.position, &Pose::position);
+        std::tie(tries[0].rotation_out, tries[0].rotation_in) = nearest_tangents(a, b, from.rotation, to.rotation, &Pose::rotation);
+        tries[1] = {b, times(slopes_[a].position, length), times(slopes_[b].position, length), times(slopes_[a].rotation, length),
+                    times(slopes_[b].rotation, length)};
+        tries[2] = {b, minus(to.position, from.position), minus(to.position, from.position), minus(to.rotation, from.rotation),
+                    minus(to.rotation, from.rotation)};
+        for (Piece &piece : tries) {
+            piece.to = b;
+            piece.position_out = on_grid(piece.position_out, kPlaceStep_cm);
+            piece.position_in = on_grid(piece.position_in, kPlaceStep_cm);
+            piece.rotation_out = on_grid(piece.rotation_out, kAngleStep);
+            piece.rotation_in = on_grid(piece.rotation_in, kAngleStep);
+            if (keeps_near(a, b, from, to, piece)) {
+                return piece;
+            }
+        }
+        return std::nullopt;
+    }
+
+    bool keeps_near(std::size_t a, std::size_t b, const Pose &from, const Pose &to, const Piece &piece) const {
         for (std::size_t k = a + 1; k < b; k++) {
             const float t = static_cast<float>(k - a) / static_cast<float>(b - a);
             Pose curve;
-            curve.position = hermite(poses_[a].position, poses_[b].position, out_a.position, in_b.position, t);
-            curve.rotation = hermite(poses_[a].rotation, poses_[b].rotation, out_a.rotation, in_b.rotation, t);
+            curve.position = hermite(from.position, to.position, piece.position_out, piece.position_in, t);
+            curve.rotation = hermite(from.rotation, to.rotation, piece.rotation_out, piece.rotation_in, t);
             for (std::size_t i = 0; i < 3; i++) {
-                curve.scale[i] = poses_[a].scale[i] * (1 - t) + poses_[b].scale[i] * t;
+                curve.scale[i] = from.scale[i] * (1 - t) + to.scale[i] * t;
             }
             if (!near_pose(curve, poses_[k], near_)) {
                 return false;
@@ -496,9 +559,22 @@ private:
     std::vector<Pose> slopes_;
 };
 
+// What a surface of the file is drawn with: BodySurface's picture and shine
+struct SurfaceLook {
+    int picture = -1, shine = -1;
+};
+
 class Importer {
 public:
-    Importer(std::span<const std::uint8_t> glb, const Creature &like) : file_(glb), like_(like) {}
+    Importer(std::span<const std::uint8_t> glb, const Creature &like, KeyFit fit) : file_(glb), like_(like), fit_(fit) {
+        std::array<std::size_t, BodySurface::kShines> counts{}; // (a material that does not say: the like's most usual)
+        for (const BodySurface &surface : like.surfaces) {
+            if (surface.shine >= 0) {
+                counts[static_cast<std::size_t>(surface.shine)] += surface.triangles.size();
+            }
+        }
+        usual_shine_ = static_cast<int>(std::max_element(counts.begin(), counts.end()) - counts.begin());
+    }
 
     Creature read() {
         out_.pictures = file_.pictures();
@@ -686,10 +762,14 @@ private:
         if (skinned && (joint_width != 4 || weight_width != 4)) {
             throw Wrong("a skinned mesh without JOINTS_0 and WEIGHTS_0 of four");
         }
-        int picture = -1;
+        int picture = -1, shine = usual_shine_;
         std::array<double, 4> tint = {1, 1, 1, 1};
         if (json_get(primitive, "material") != nullptr) {
-            const cJSON *shading = json_get(file_.item("materials", json_number(primitive, "material", 0)), "pbrMetallicRoughness");
+            const cJSON *material = file_.item("materials", json_number(primitive, "material", 0));
+            const cJSON *shading = json_get(material, "pbrMetallicRoughness");
+            if (const cJSON *said = json_get(json_get(material, "extras"), "shine"); cJSON_IsNumber(said)) {
+                shine = said->valuedouble >= -1 && said->valuedouble < BodySurface::kShines ? static_cast<int>(said->valuedouble) : usual_shine_;
+            }
             tint = json_numbers<4>(shading, "baseColorFactor", tint);
             if (const cJSON *texture = json_get(shading, "baseColorTexture")) {
                 picture = static_cast<int>(json_number(file_.item("textures", json_number(texture, "index", 0)), "source", 0));
@@ -750,14 +830,14 @@ private:
             if (mirrored) {
                 std::swap(corners[1], corners[2]);
             }
-            add_triangle(corners, bone, looks, at, facing, picture);
+            add_triangle(corners, bone, looks, at, facing, {picture, shine});
         }
     }
 
     // A triangle on the part it bends with: one of its corners' parts whose parent has the others, the deepest; else the
     // part of most of its corners, all of it
     void add_triangle(const std::array<std::uint32_t, 3> &corners, const std::vector<int> &bone, const std::vector<Vertex> &looks,
-                      const std::vector<std::array<double, 3>> &at, const std::vector<std::array<double, 3>> &facing, int picture) {
+                      const std::vector<std::array<double, 3>> &at, const std::vector<std::array<double, 3>> &facing, const SurfaceLook &look) {
         int part = -1;
         for (const std::uint32_t c : corners) {
             const int candidate = bone[c];
@@ -775,7 +855,7 @@ private:
                 part = bone[corners[1]];
             }
         }
-        BodySurface &surface = surface_for(part, picture);
+        BodySurface &surface = surface_for(part, look.picture, look.shine);
         const int seam = out_.parts[static_cast<std::size_t>(part)].seam;
         for (const std::uint32_t c : corners) {
             const bool on_parent = !whole && bone[c] != part && bone[c] == seam;
@@ -788,12 +868,13 @@ private:
         }
     }
 
-    BodySurface &surface_for(int part, int picture) {
-        const auto [found, fresh] = surfaces_.try_emplace({part, picture}, out_.surfaces.size());
+    BodySurface &surface_for(int part, int picture, int shine) {
+        const auto [found, fresh] = surfaces_.try_emplace({part, picture, shine}, out_.surfaces.size());
         if (fresh) {
             BodySurface surface;
             surface.part = part;
             surface.picture = picture;
+            surface.shine = shine;
             out_.surfaces.push_back(std::move(surface));
         }
         return out_.surfaces[found->second];
@@ -973,7 +1054,7 @@ private:
                 poses.push_back(pose_of_part(p, trs, near));
                 near = poses.back().rotation;
             }
-            out.keys[p] = KeyFitter(poses, Nearness::reaching(reach_cm_[p])).keys();
+            out.keys[p] = KeyFitter(poses, Nearness::reaching(reach_cm_[p], fit_)).keys();
         }
         return out;
     }
@@ -987,7 +1068,9 @@ private:
     std::vector<std::pair<std::size_t, std::size_t>> skin_part_; // the skin's joint number: its part
     std::vector<GltfMatrix> inverse_binds_;                   // each part's
     std::vector<float> reach_cm_;                             // each part's (find_reaches)
-    std::map<std::pair<int, int>, std::size_t> surfaces_;     // (part, picture): its surface
+    KeyFit fit_;
+    int usual_shine_ = 0;
+    std::map<std::tuple<int, int, int>, std::size_t> surfaces_; // (part, picture, shine): its surface
     std::map<std::tuple<std::ptrdiff_t, std::uint32_t, bool>, std::uint32_t> made_; // a corner's vertex in its surface
 };
 
@@ -995,15 +1078,37 @@ private:
 
 std::vector<std::uint8_t> export_creature_glb(const Creature &creature) { return Exporter(creature).write(); }
 
-std::optional<Creature> read_creature_glb(std::span<const std::uint8_t> glb, const Creature &like, std::string *error) {
+std::optional<Creature> read_creature_glb(std::span<const std::uint8_t> glb, const Creature &like, KeyFit fit, std::string *error) {
     try {
-        return Importer(glb, like).read();
+        return Importer(glb, like, fit).read();
     } catch (const GltfWrong &wrong) {
         if (error != nullptr) {
             *error = wrong.what();
         }
         return std::nullopt;
     }
+}
+
+std::optional<MadeCreature> make_creature_glb(std::span<const std::uint8_t> glb, std::span<const std::uint8_t> like_file,
+                                              std::size_t room, std::string *error) {
+    const std::optional<Creature> like = read_creature(like_file, error);
+    if (!like) {
+        return std::nullopt;
+    }
+    for (const KeyFit fit : {KeyFit::nearest, KeyFit::near, KeyFit::far, KeyFit::farthest}) {
+        std::optional<Creature> creature = read_creature_glb(glb, *like, fit, error);
+        if (!creature) {
+            return std::nullopt;
+        }
+        std::optional<std::vector<std::uint8_t>> file = write_creature(*creature, like_file, room, error);
+        if (file) {
+            return MadeCreature{std::move(*creature), std::move(*file)};
+        }
+        if (fit == KeyFit::farthest || creature->motions.empty()) {
+            return std::nullopt; // (*error: what the last says)
+        }
+    }
+    return std::nullopt;
 }
 
 } // namespace port::map

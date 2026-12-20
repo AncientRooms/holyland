@@ -35,6 +35,12 @@
                      from there), then has the fields given here: the table in port/content/param_fields.cpp. A drop is an
                      item as in shops, or null for none. "behaviour" is a script in the mod's folder (port/verdot.h), for
                      each one of the kind in play. A map's enemy is one by "kind": "<mod>/<name>" (port/map_changes.h).
+                     "model" is a glTF file in the mod's folder: a body of its own, with its own skeleton, motions and
+                     pictures (port/map_file/creature_gltf.hpp says how it is to be; --map-export creatureN:DIR writes
+                     one of the game's that way). Its sounds stay its like's. "actions": which of its animations, by
+                     name, each of the game's actions plays ("3": "Walk"), 0 to 31 as the like's code asks for them;
+                     an action not named plays the animation of the like's number for it, or the first when the body
+                     has fewer.
    creature_changes  the game's own kinds by number, as "changes" are for items; a "behaviour" too.
 
    magic          magic of the mod's own, named as items are: a copy of the game's row `like` of param/magic.prm (0 to
