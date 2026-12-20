@@ -79,6 +79,17 @@ int Collision_FindFloorBelow(f32 reach, void *point_arg);
 
 void Game_WriteSaveImage(void);
 int Game_CheckSaveImage(void);
+void Game_ResetProgress(void);
+void Game_NormalizeStartState(void);
+void Player_ResetForNewGame(void);
+void Player_RecomputeStats(void);
+void Player_ResetGauges(void);
+void MapObject_ClearAllMaps(void);
+void Ini_Load(int);
+extern u8 map_script_flags[0x2000];
+#define SCRIPT_FLAGS_A_MAP 0x40 /* bytes */
+#define OPENING_MAP 99
+#define NEW_GAME_INI 0x263 /* the file main.c's GameLoop_ResetSystems starts a game from */
 void PlayTime_Update(void);
 
 /* a load was handed to the game: the first vblank of play checks where the game put the player */
@@ -617,21 +628,16 @@ static void leave_for_image(void) {
    and the image is then written with the slots marked not loaded, so that the write's own
    MapObject_SaveAllFlags files nothing again. The new map then starts from its own saved flags
    (MapObject_StartMap), as after a map change. */
-static void teleport(void) {
+static int take_image_at_target(void) {
     PortQuickInfo info;
     MapSlot *slot = &map_slots[current_map_slot];
     u8 kept_loaded[2] = {map_slots[0].loaded, map_slots[1].loaded};
     f32 kept_position[3] = {player_state.position.x, player_state.position.y, player_state.position.z};
     f32 kept_rotation[3] = {player_state.rotation.x, player_state.rotation.y, player_state.rotation.z};
     u8 kept_tag = slot->tag;
-    const char *why = Quick_WhyNotInPlay();
     float position[3], heading;
     int map;
 
-    if (why != NULL) {
-        port_quick_refuse(why);
-        return;
-    }
     port_quick_teleport_target(&map, position, &heading);
     player_state.position.x = position[0];
     player_state.position.y = position[1];
@@ -657,7 +663,7 @@ static void teleport(void) {
     player_state.rotation.z = kept_rotation[2];
     if (!Game_CheckSaveImage()) {
         port_quick_refuse(OWN_WORD("the game's check of the image failed"));
-        return;
+        return 0;
     }
     info.made_up = 1;
     info.map_count = 0; /* a new map: as it sets up */
@@ -669,7 +675,40 @@ static void teleport(void) {
     neighbour_due = 1;
     loaded_info = info;
     port_quick_teleported(&info);
-    leave_for_image();
+    return 1;
+}
+
+static void teleport(void) {
+    const char *why = Quick_WhyNotInPlay();
+
+    if (why != NULL) {
+        port_quick_refuse(why);
+    } else if (take_image_at_target()) {
+        leave_for_image();
+    }
+}
+
+/* main (main.c), before the first screen: 1 when the command line asks to start at a place (--teleport MAP@X,Y,Z):
+   the image of a new game there is in place, as the title's Load leaves one, and main goes straight to play. The
+   player is as GameLoop_ResetSystems makes a new game's. */
+int Quick_StartAtPlace(void) {
+    if (port_quick_wanted() != PORT_QUICK_START) {
+        return 0;
+    }
+    port_automap_title(); /* a new game, as from the title: nothing explored, no hands, the mods told */
+    port_hands_title();
+    port_mod_title();
+    Game_ResetProgress();
+    Player_ResetForNewGame();
+    Ini_Load(NEW_GAME_INI);
+    Game_NormalizeStartState();
+    Player_RecomputeStats();
+    MapObject_ClearAllMaps();
+    Player_ResetGauges();
+    /* the opening scene on the first map counts as seen (the flags as it leaves them): it would walk the player off */
+    map_script_flags[OPENING_MAP * SCRIPT_FLAGS_A_MAP + 0] = 2;
+    map_script_flags[OPENING_MAP * SCRIPT_FLAGS_A_MAP + 5] = 1;
+    return take_image_at_target();
 }
 
 void Cheat_Poll(void);
@@ -702,6 +741,7 @@ void Quick_PollGame(void) {
     }
 }
 
+/* (the title screens, once a frame) 1: a quick save was loaded */
 int Quick_PollTitle(void) {
     int wanted = port_quick_wanted();
 

@@ -105,8 +105,7 @@ static int map_count = -1; /* -1: KF4.DAT not read yet */
 /* --teleport */
 static uint64_t command_vblank;
 static int command_map = -1, command_place;
-static int command_at;              /* MAP@X,Y,Z[,HEADING]: there, not at a place */
-static float command_position[3], command_heading;
+static float command_position[3], command_heading; /* MAP@X,Y,Z[,HEADING] */
 
 static uint32_t le32(const uint8_t *p) {
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
@@ -677,10 +676,19 @@ static int read_command_position(const char *text) {
         return 0;
     }
     command_map = (int)map;
-    command_at = 1;
     memcpy(command_position, v, sizeof(command_position));
     command_heading = v[3];
     return 1;
+}
+
+/* a new game there, before the game's first screen */
+static void start_at_position(void) {
+    if (find_map(command_map) == NULL) {
+        fprintf(stderr, "--teleport: there is no map %d\n", command_map);
+        exit(2);
+    }
+    port_quick_request_start(command_map, command_position, command_heading);
+    command_map = -1; /* (done: nothing for port_teleport_vblank) */
 }
 
 void port_teleport_init(void) {
@@ -688,7 +696,11 @@ void port_teleport_init(void) {
     char *end;
     unsigned long long first;
 
-    if (text == NULL || read_command_position(text)) {
+    if (text == NULL) {
+        return;
+    }
+    if (read_command_position(text)) {
+        start_at_position();
         return;
     }
     /* [VBLANK:]MAP[:PLACE] */
@@ -718,11 +730,7 @@ void port_teleport_init(void) {
 
 void port_teleport_vblank(void) {
     if (command_map >= 0 && port_vblank_count() >= command_vblank && port_quick_wanted() == PORT_QUICK_NONE) {
-        if (command_at && find_map(command_map) != NULL) {
-            port_quick_request_teleport(command_map, command_position, command_heading, "", 1);
-        } else if (command_at) {
-            fprintf(stderr, "--teleport: there is no map %d\n", command_map);
-        } else if (!request(command_map, command_place, 1)) {
+        if (!request(command_map, command_place, 1)) {
             fprintf(stderr, "--teleport: map %d has no place %d\n", command_map, command_place);
         }
         command_map = -1;

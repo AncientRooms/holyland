@@ -214,7 +214,8 @@
                          (0, the map's start, when left out; VBLANK:MAP:PLACE with a vblank), keeping
                          the game's progress, as the menu's Cheats > Teleport does (port/platform/teleport.c)
        --teleport MAP@X,Y,Z[,HEADING]
-                         the same, on the floor under that point of the map (the map file's units, radians)
+                         start a new game there at once, with no title or opening: on the floor under that
+                         point of the map (the map file's units, radians)
        --gs-capture-at VBLANK[:N],...
                          write a GS frame capture of N vblanks (2 when left out) from these vblanks,
                          for kf4-gsreplay (port/debug/gs_capture.c; F9 does the same)

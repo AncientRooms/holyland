@@ -37,13 +37,14 @@ def main() -> int:
     parser.add_argument("--kf4", required=True)
     parser.add_argument("--disc", required=True)
     parser.add_argument("--maps", default="99,0")
+    parser.add_argument("--play", action="store_true", help="start the game on the last map too (a window, for seconds)")
     parser.add_argument("--keep", help="a folder for the mod the test made, to try in the game (--mods)")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="map_editor_test_") as folder:
         work = Path(folder)
         copy_project(work / "project")
         env = dict(os.environ, TEST_KF4=str(Path(args.kf4).resolve()), TEST_DISC=str(Path(args.disc).resolve()),
-                   TEST_MAPS=args.maps, XDG_CONFIG_HOME=str(work / "config"), XDG_DATA_HOME=str(work / "data"),
+                   TEST_MAPS=args.maps, TEST_PLAY="1" if args.play else "", XDG_CONFIG_HOME=str(work / "config"), XDG_DATA_HOME=str(work / "data"),
                    XDG_CACHE_HOME=str(work / "cache"), KF4_DATA_DIR=str(work / "holyland"))
         log = work / "godot.log"
         with log.open("w") as out:

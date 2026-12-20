@@ -160,7 +160,7 @@ static void target_path(char *out, size_t size, const Request *r, int create) {
 }
 
 static void request_name(char *out, size_t size, const Request *r) {
-    if (r->kind == PORT_QUICK_TELEPORT) {
+    if (r->kind == PORT_QUICK_TELEPORT || r->kind == PORT_QUICK_START) {
         snprintf(out, size, port_own_text(OWN_WORD("to map %03d (%s)")), r->map, port_own_text(r->label));
     } else if (r->path != NULL) {
         snprintf(out, size, "%s", r->path);
@@ -327,12 +327,21 @@ void port_quick_request_load_file(const char *path) {
     ask(PORT_QUICK_LOAD, -1, kept, 0);
 }
 
-void port_quick_request_teleport(int map, const float position[3], float heading, const char *label, int patient) {
+static void set_target(int map, const float position[3], float heading, const char *label) {
     request.map = map;
     memcpy(request.position, position, sizeof(request.position));
     request.heading = heading;
     snprintf(request.label, sizeof(request.label), "%s", label);
+}
+
+void port_quick_request_teleport(int map, const float position[3], float heading, const char *label, int patient) {
+    set_target(map, position, heading, label);
     ask(PORT_QUICK_TELEPORT, -1, NULL, patient);
+}
+
+void port_quick_request_start(int map, const float position[3], float heading) {
+    set_target(map, position, heading, "start");
+    ask(PORT_QUICK_START, -1, NULL, 1);
 }
 
 void port_quick_teleport_target(int *map, float position[3], float *heading) {

@@ -27,6 +27,8 @@ func _run() -> void:
 	_check("the maps are listed", dock._all_maps.size() > 50)
 	for number in OS.get_environment("TEST_MAPS").split(","):
 		await _map(dock, int(number))
+	if OS.get_environment("TEST_PLAY") != "":
+		await _play(dock)
 	var package := ProjectSettings.globalize_path("res://test.hlmod")
 	var problem := ModFiles.make_package(package)
 	var zip := ZIPReader.new()
@@ -34,6 +36,23 @@ func _run() -> void:
 			and zip.get_files().has("my-mod/mod.json") and zip.get_files().size() >= 2)
 	print("%d of %d failed" % [_failed, _checked])
 	get_tree().quit(1 if _failed > 0 else 0)
+
+
+# The game itself, in a window, with the mod on
+func _play(dock: Dock) -> void:
+	var lines := PackedStringArray()
+	var listen := func(line: String) -> void: lines.append(line)
+	dock.game.told.connect(listen, CONNECT_DEFERRED)
+	var start: Dictionary = dock.current_map().map_data().record("map", 0)
+	_check("the game starts", dock.game.play(dock.current_map().number, start.start_position, start.start_heading, ModFiles.MODS))
+	for wait in 100:
+		await get_tree().create_timer(0.1).timeout
+		if "\n".join(lines).contains("changed by"):
+			break
+	_check("  with the changes", "\n".join(lines).contains("changed by my-mod"))
+	await get_tree().create_timer(2.0).timeout
+	_check("  and goes on running", dock.game.is_running())
+	dock.game.stop()
 
 
 func _map(dock: Dock, number: int) -> void:

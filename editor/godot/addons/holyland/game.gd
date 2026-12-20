@@ -63,8 +63,15 @@ func play(map: int, position: Array, heading: float, mods: String) -> bool:
 	if _thread != null:
 		_thread.wait_to_finish()
 	var place := "%d@%s,%s,%s,%s" % [map, position[0], position[1], position[2], heading]
+	# settings like the person's own, but quick saves, explored maps and the rest kept apart from theirs
+	var before := OS.get_environment("KF4_DATA_DIR")
+	OS.set_environment("KF4_DATA_DIR", _play_folder())
 	var pipes := OS.execute_with_pipe(path(PROGRAM), ["--disc", path(DISC), "--mods",
 			ProjectSettings.globalize_path(mods), "--teleport", place, "--invincible", "--saves", "none"])
+	if before == "":
+		OS.unset_environment("KF4_DATA_DIR")
+	else:
+		OS.set_environment("KF4_DATA_DIR", before)
 	if pipes.is_empty():
 		return false
 	_process = pipes.pid
@@ -109,6 +116,19 @@ static func _export(what: String, to: String, problems: PackedStringArray) -> bo
 	var lines := "\n".join(output).strip_edges().split("\n")
 	problems.append("Holyland could not read the map: %s" % lines[-1])
 	return false
+
+
+# The data folder Play Here gives the game: the person's settings, and the graphics driver's work so it starts quickly
+static func _play_folder() -> String:
+	var folder := ProjectSettings.globalize_path(MapData.CACHE + "/play")
+	DirAccess.make_dir_recursive_absolute(folder)
+	for name in ["settings.json", "pc_pipelines.bin", "pc_pipeline_list.bin"]:
+		var theirs := _data_folder().path_join(name)
+		var ours := folder.path_join(name)
+		if FileAccess.file_exists(theirs) and (not FileAccess.file_exists(ours)
+				or FileAccess.get_modified_time(theirs) > FileAccess.get_modified_time(ours)):
+			DirAccess.copy_absolute(theirs, ours)
+	return folder
 
 
 static func _write_note() -> void:

@@ -33,7 +33,7 @@ index 19a0849cff5caa66c35a874b66837e6edf51cbd3..e08d71208b309dbd90d96fe0423a038f
  #ifndef NULL
  #define NULL ((void *)0)
 diff --git a/src/game/main.c b/src/game/main.c
-index 3f0568a1aceb94838d92be7376359d6377be4c3a..31e681e951171d941593a2d78feb7a51b461e134 100644
+index 3f0568a1aceb94838d92be7376359d6377be4c3a..8090e62273a3d7b7aac85d84e4ab7a43d098c9f2 100644
 --- a/src/game/main.c
 +++ b/src/game/main.c
 @@ -6,6 +6,8 @@
@@ -53,7 +53,7 @@ index 3f0568a1aceb94838d92be7376359d6377be4c3a..31e681e951171d941593a2d78feb7a51
  void Vram_Clear(int, int);
  int SoundDriver_Init(void);
  void SoundDriver_ReleaseAll(void);
-@@ -37,7 +38,6 @@ void Packet_Init(void);
+@@ -37,11 +38,11 @@ void Packet_Init(void);
  void Wobble_ResetOscillators(void);
  void Game_ProjectHazeLayers(void);
  int Timer_GetTicks(void);
@@ -61,3 +61,19 @@ index 3f0568a1aceb94838d92be7376359d6377be4c3a..31e681e951171d941593a2d78feb7a51
  int TitleMenu_Run(void);
  void Movie_PlayOpening(void);
  void GameLoop_ResetSystems(int);
+ void GameLoop_Run(int);
++int Quick_StartAtPlace(void); /* PC: (game/quicksave.c) */
+ void Movie_PlayEnding(void);
+ 
+ /* Sets everything up, then loops for ever: the intro, the title screen, one game. */
+@@ -74,7 +75,9 @@ int main(void) {
+     Wobble_ResetOscillators();
+     Hud_Load();
+     Game_ProjectHazeLayers();
+-    Menu_Run(4);
++    if (!Quick_StartAtPlace()) { /* PC: --teleport MAP@X,Y,Z: straight into play (game/quicksave.c) */
++        Menu_Run(4);
++    }
+     sceGsSyncV(0);
+     sceGsSyncV(0);
+     Vram_Clear(0, 0x4000);
