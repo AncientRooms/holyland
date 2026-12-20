@@ -44,7 +44,8 @@
    way leads to, from which it then leads back here (custom_map_link_back).
    objects, enemies: "copy_of" is [map of the disc, its number there], then fields as in map_changes.h, and "id": what
    the script knows it by.
-   items: "item", and fields.
+   items: "item", and fields. An item is the game's by number or a mod's by name, "my-mod/iron_key" (port/content.h),
+   as in "params" and the script.
    script: port/map_file/script_text.hpp, with messages in quotes and the map's own flags ("here").
 
    Any thread; no state. */
@@ -54,7 +55,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "map_changes.h" /* MapReadDisc */
+#include "map_changes.h" /* MapGame */
 
 #ifdef __cplusplus
 extern "C" {
@@ -70,15 +71,9 @@ typedef struct {
     const unsigned char *glb; size_t glb_size;
 } CustomMap;
 
-/* What a map is made with */
-typedef struct {
-    MapReadDisc read_disc;
-    int (*add_message)(const char *text); /* the number the game will have a script's text (UTF-8) by, 0: no room */
-} CustomMapGame;
-
 /* The map's file, malloc'd, of *out_size bytes; NULL when something is wrong with it, with what said in problem. What
    was made smaller or left out to fit is in the log. */
-unsigned char *custom_map_build(const CustomMap *map, const CustomMapGame *game, size_t *out_size, char *problem,
+unsigned char *custom_map_build(const CustomMap *map, const MapGame *game, size_t *out_size, char *problem,
                                 size_t problem_size);
 
 /* The disc's maps it leads to that should lead back (those with "their_room"), into maps; how many. */

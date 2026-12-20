@@ -231,7 +231,7 @@ bool fits_beside_neighbours(Change &change) {
     return true;
 }
 
-Problem apply(Change &change, const std::string &fingerprint, const MapChanges &changes) {
+Problem apply(Change &change, const std::string &fingerprint, const MapChanges &changes, ItemNumber item_number) {
     const Json root(cJSON_ParseWithLength(changes.json, changes.size), &cJSON_Delete);
     const cJSON *made_from = cJSON_GetObjectItemCaseSensitive(root.get(), "made_from");
     const auto format = whole_number(cJSON_GetObjectItemCaseSensitive(root.get(), "format"));
@@ -244,6 +244,9 @@ Problem apply(Change &change, const std::string &fingerprint, const MapChanges &
     }
     if (!cJSON_IsString(made_from) || fingerprint != made_from->valuestring) {
         return "made from another copy of this map";
+    }
+    if (const Problem problem = number_items(root.get(), item_number); !problem.empty()) {
+        return problem;
     }
     constexpr std::array<std::pair<const char *, EachList>, 3> kParts = {
         {{"changed", change_all}, {"removed", remove_all}, {"added", add_all}}};
@@ -281,7 +284,7 @@ std::uint64_t replaced_by(const Touched &before, const Touched &after, std::uint
 } // namespace port::map
 
 unsigned char *map_changes_apply(const unsigned char *map, size_t size, MapChanges *changes, int count,
-                                 MapReadDisc read_disc, size_t *out_size) {
+                                 const MapGame *game, size_t *out_size) {
     using namespace port::map;
     const std::span<const std::uint8_t> bytes(map, size);
     std::string error;
@@ -294,14 +297,14 @@ unsigned char *map_changes_apply(const unsigned char *map, size_t size, MapChang
     const std::string fingerprint = map_fingerprint(bytes);
     MapFile changed = *original;
     Touched touched;
-    DiscFiles disc(read_disc);
+    DiscFiles disc(game->read_disc);
     bool any = false;
     for (int i = 0; i < count && i < MAP_CHANGES_MAX; i++) {
         MapFile with = changed;
         Touched touched_with = touched;
         const std::uint64_t mod = std::uint64_t{1} << i;
         Change change{with, *original, disc, touched_with, mod};
-        const Problem problem = apply(change, fingerprint, changes[i]);
+        const Problem problem = apply(change, fingerprint, changes[i], game->item_number);
         changes[i].applied = problem.empty();
         changes[i].replaces = 0;
         if (!problem.empty()) {
@@ -321,6 +324,20 @@ unsigned char *map_changes_apply(const unsigned char *map, size_t size, MapChang
     if (out != nullptr) {
         std::memcpy(out, file.data(), file.size());
         *out_size = file.size();
+    }
+    return out;
+}
+
+unsigned char *map_item_model(MapReadDisc read_disc, int kind, size_t *out_size) {
+    using namespace port::map;
+    DiscFiles disc(read_disc);
+    const auto found = kind >= 0 && kind < 0x8000 ? item_model(disc, static_cast<std::uint16_t>(kind)) : std::nullopt;
+    const std::size_t size = found ? found->model.size() + found->textures.size() : 0;
+    auto *out = size != 0 ? static_cast<unsigned char *>(std::malloc(size)) : nullptr;
+    if (out != nullptr) {
+        std::copy(found->model.begin(), found->model.end(), out);
+        std::copy(found->textures.begin(), found->textures.end(), out + found->model.size());
+        *out_size = size;
     }
     return out;
 }

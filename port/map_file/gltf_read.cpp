@@ -22,6 +22,7 @@ using Json = std::unique_ptr<cJSON, decltype(&cJSON_Delete)>;
 using Matrix = std::array<double, 16>; // by columns, as glTF has them
 
 constexpr Matrix kStill = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+constexpr double kCentimetres = 100;
 constexpr std::size_t kMostValues = 16U << 20, kMostDepth = 64;
 
 Matrix operator*(const Matrix &a, const Matrix &b) {
@@ -119,14 +120,14 @@ public:
         }
     }
 
-    Models read() {
+    Geometry read() {
         read_pictures();
         const cJSON *scene = item("scenes", number(root_.get(), "scene", 0));
         const cJSON *node = nullptr;
         cJSON_ArrayForEach(node, get(scene, "nodes")) {
-            read_node(static_cast<std::size_t>(std::max(0.0, cJSON_GetNumberValue(node))), kStill, 0);
+            read_node(static_cast<std::size_t>(std::max(0.0, cJSON_GetNumberValue(node))), kStill, 0, "/");
         }
-        return std::move(out_);
+        return {std::move(out_), std::move(inside_), std::move(markers_)};
     }
 
 private:
@@ -214,15 +215,19 @@ private:
         }
     }
 
-    void read_node(std::size_t index, const Matrix &parent, std::size_t depth) {
+    void read_node(std::size_t index, const Matrix &parent, std::size_t depth, const std::string &inside) {
         if (depth > kMostDepth) {
             throw Wrong("nodes inside nodes without end");
         }
         const cJSON *node = item("nodes", index);
         const Matrix place = parent * node_matrix(node);
-        if (get(node, "mesh") != nullptr) {
+        const std::string name = cJSON_IsString(get(node, "name")) ? get(node, "name")->valuestring : "room_" + std::to_string(index);
+        const std::string here = inside + name + "/";
+        if (get(node, "mesh") == nullptr) {
+            markers_.push_back({name, to_game(place[12], place[13], place[14], kCentimetres)});
+        } else {
             Model model;
-            model.name = cJSON_IsString(get(node, "name")) ? get(node, "name")->valuestring : "room_" + std::to_string(index);
+            model.name = name;
             const cJSON *primitive = nullptr;
             cJSON_ArrayForEach(primitive, get(item("meshes", number(node, "mesh", 0)), "primitives")) {
                 constexpr std::size_t kTriangles = 4;
@@ -231,10 +236,11 @@ private:
                 }
             }
             out_.models.push_back(std::move(model));
+            inside_.push_back(here);
         }
         const cJSON *child = nullptr;
         cJSON_ArrayForEach(child, get(node, "children")) {
-            read_node(static_cast<std::size_t>(std::max(0.0, cJSON_GetNumberValue(child))), place, depth + 1);
+            read_node(static_cast<std::size_t>(std::max(0.0, cJSON_GetNumberValue(child))), place, depth + 1, here);
         }
     }
 
@@ -248,6 +254,8 @@ private:
             surface.name = cJSON_IsString(get(material, "name")) ? get(material, "name")->valuestring : "";
             surface.blending = alpha == "BLEND" ? Blending::mixed : Blending::none;
             tint = numbers<4>(shading, "baseColorFactor", tint);
+            const cJSON *metal = get(shading, "metallicFactor");
+            surface.metal = cJSON_IsNumber(metal) && metal->valuedouble >= 0.5;
             if (const cJSON *texture = get(shading, "baseColorTexture")) {
                 surface.picture = static_cast<int>(number(item("textures", number(texture, "index", 0)), "source", 0));
                 item("images", static_cast<std::size_t>(surface.picture));
@@ -267,7 +275,6 @@ private:
         std::size_t colour_width = 4, uv_width = 2, normal_width = 3;
         const std::vector<double> normals = optional("NORMAL", 3, &normal_width), uvs = optional("TEXCOORD_0", 2, &uv_width),
                                   colours = optional("COLOR_0", 3, &colour_width);
-        constexpr double kCentimetres = 100;
         for (std::size_t i = 0; i < count; i++) {
             Vertex vertex;
             const double x = positions[i * 3], y = positions[i * 3 + 1], z = positions[i * 3 + 2];
@@ -370,13 +377,15 @@ private:
     Json root_;
     Bytes data_;
     Models out_;
+    std::vector<std::string> inside_;
+    std::vector<Marker> markers_;
 };
 
 } // namespace
 
 std::optional<Geometry> read_glb(Bytes file, std::string *error) {
     try {
-        return Geometry{Reader(file).read()};
+        return Reader(file).read();
     } catch (const Wrong &wrong) {
         if (error != nullptr) {
             *error = wrong.what();

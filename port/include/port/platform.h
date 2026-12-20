@@ -754,9 +754,11 @@ const char *port_disc_name_at(uint32_t lsn, uint32_t *first_lsn);
    at sectors past the disc's end; KF4.DAT's table, read by the game, is changed to point there. The data is
    copied. 1, or 0 when there is no such member. A second call for the same member replaces the first. */
 int port_disc_replace_member(const char *name, const void *data, uint32_t size);
-/* The same for a member the disc need not have ("045.map"): one it does not is added to the table, which has room for
-   46 more than the disc's. 0 when it is full, or the name is longer than 51 bytes. */
+/* The same for a member the disc need not have ("045.map"). There may be any number of those: they are in no table, the
+   game finds them with port_disc_added_member. 0 when the name is longer than 51 bytes. */
 int port_disc_add_member(const char *name, const void *data, uint32_t size);
+/* An added member that the disc does not have: 1 and its first sector and size, or 0 */
+int port_disc_added_member(const char *name, uint32_t *lsn, uint32_t *size);
 
 /* ---- The log --------------------------------------------------------------------------------
    port_log writes one line to the state log (--log), port_event the same with the vblank count,

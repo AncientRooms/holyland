@@ -10,12 +10,14 @@
 extern "C" {
 #endif
 
-/* The archive, and the texts of the game it is put into */
+/* The archive and the texts of the game it is put into, and the mods' folders */
 typedef struct {
     unsigned char *(*read_member)(const char *name, uint32_t *size); /* malloc'd, NULL: not there */
     int (*replace_member)(const char *name, const void *data, uint32_t size);
     int (*add_message)(const char *text);                            /* the number it gets, 0: no room */
     void (*write_name)(const char *name, unsigned char *to, size_t room);
+    int (*add_member)(const char *name, const void *data, uint32_t size);
+    unsigned char *(*read_mod_file)(const char *mod, const char *path, size_t *size); /* malloc'd, NULL: not there */
 } ContentGame;
 
 /* One mod's file, the mods in their order; 0: left out, the log says why */

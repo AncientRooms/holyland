@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <span>
 
 namespace port::map {
@@ -24,6 +25,19 @@ Problem set_field(std::span<std::uint8_t> record, const Field &field, const cJSO
     return "";
 }
 
+// A number to take the place of `instead`, under its name
+cJSON *named_number(const cJSON *instead, int number) {
+    cJSON *out = cJSON_CreateNumber(number);
+    if (out != nullptr && instead->string != nullptr) {
+        const std::size_t size = std::strlen(instead->string) + 1;
+        out->string = static_cast<char *>(cJSON_malloc(size));
+        if (out->string != nullptr) {
+            std::memcpy(out->string, instead->string, size);
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 std::string name_of(ListId list, std::size_t index) {
@@ -43,6 +57,32 @@ std::optional<std::size_t> whole_number(const cJSON *item) {
         return std::nullopt;
     }
     return static_cast<std::size_t>(item->valuedouble);
+}
+
+Problem number_items(cJSON *json, ItemNumber item_number) {
+    constexpr int kMostDepth = 8; // (a record's params are four deep)
+    const std::function<Problem(cJSON *, bool, int)> walk = [&](cJSON *parent, bool are_items, int depth) -> Problem {
+        for (cJSON *item = parent->child; item != nullptr;) {
+            cJSON *const next = item->next;
+            const bool is_item = are_items || (item->string != nullptr && std::strcmp(item->string, "item") == 0);
+            if (is_item && cJSON_IsString(item)) {
+                const std::string name = item->valuestring;
+                const int number = item_number(name.c_str());
+                if (number < 0) {
+                    return "there is no item \"" + name + "\": the mod that has it is not on";
+                }
+                cJSON_ReplaceItemViaPointer(parent, item, named_number(item, number));
+            } else if (item->child != nullptr && depth < kMostDepth) {
+                const bool params = item->string != nullptr && std::strcmp(item->string, "params") == 0;
+                if (Problem problem = walk(item, params, depth + 1); !problem.empty()) {
+                    return problem;
+                }
+            }
+            item = next;
+        }
+        return "";
+    };
+    return json != nullptr ? walk(json, false, 0) : "";
 }
 
 void set_if_there(MapFile &map, ListId list, std::size_t index, std::string_view name, double value) {

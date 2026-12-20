@@ -9,6 +9,7 @@ namespace {
 
 constexpr int kFormat = 1;
 constexpr std::size_t kNameRoom = 0x2E;    // of a record of item_nam.prm: the name
+constexpr std::size_t kFileNumberAt = 0x30; // the number in the names of its models' files
 constexpr std::size_t kStateAt = 0x32;     // bits 2 and 3: 1, an item that is there
 constexpr int kMostInShop = 99;
 constexpr std::size_t kMostName = 48;
@@ -130,6 +131,29 @@ void Content::set_fields(const Mod &mod, const std::string &what, const cJSON *j
     }
 }
 
+void Content::set_model(const Mod &mod, const std::string &what, const cJSON *json, int item, int like,
+                        std::array<Bytes, 4> &tables, const Tools &tools) {
+    const cJSON *path = get(json, "model");
+    if (path == nullptr) {
+        return;
+    }
+    if (!cJSON_IsString(path)) {
+        tools.problem(what + ": its model is left out: \"model\" is not a file's name");
+        return;
+    }
+    const auto record = record_of(tables, ItemTable::name, item);
+    const ModelOfItem model = {mod.id, path->valuestring, like, record[kFileNumberAt] | record[kFileNumberAt + 1] << 8,
+                               PORT_CONTENT_FIRST_MODEL + models_};
+    const std::string wrong = tools.make_model(model);
+    if (!wrong.empty()) {
+        tools.problem(what + ": its model " + model.path + " is left out: " + wrong);
+        return;
+    }
+    models_++;
+    record[kFileNumberAt] = static_cast<std::uint8_t>(model.number);
+    record[kFileNumberAt + 1] = static_cast<std::uint8_t>(model.number >> 8);
+}
+
 void Content::make_item(int number, std::array<Bytes, 4> &tables, const Tools &tools) {
     Item &item = items_[static_cast<std::size_t>(number - PORT_CONTENT_DISC_ITEMS)];
     for (const ItemTable table : {ItemTable::name, table_of(item.like)}) {
@@ -147,6 +171,7 @@ void Content::make_item(int number, std::array<Bytes, 4> &tables, const Tools &t
         }
     }
     set_fields(mods_[item.mod], item.name, item.json, number, item.like, tables, tools);
+    set_model(mods_[item.mod], item.name, item.json, number, item.like, tables, tools);
 }
 
 void Content::change_items(const Mod &mod, std::array<Bytes, 4> &tables, const Tools &tools) {
@@ -166,6 +191,7 @@ void Content::change_items(const Mod &mod, std::array<Bytes, 4> &tables, const T
             tools.problem(what + ": \"text\" belongs in text.json's messages, " + std::to_string(500 + item));
         }
         set_fields(mod, what, json, item, item, tables, tools);
+        set_model(mod, what, json, item, item, tables, tools);
     }
 }
 

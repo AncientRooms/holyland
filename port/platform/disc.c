@@ -61,11 +61,14 @@ static const DiscFile *open_host_entry;
 #define ARCHIVE_NAME_SIZE 0x34u
 #define ARCHIVE_ROWS_MOST ((ARCHIVE_TABLE_SIZE - 0x40u) / ARCHIVE_ROW_SIZE)
 
-/* Archive members a mod replaces (port_disc_replace_member, port/platform/mods.c): served from memory at
-   sectors past the disc's end, and KF4.DAT's table is changed as it is read so that the game finds them there */
+#define ARCHIVE_NO_ROW 0xFFFFFFFFu
+
+/* Archive members a mod replaces or adds (port_disc_replace_member, port_disc_add_member; port/platform/mods.c):
+   served from memory at sectors past the disc's end. KF4.DAT's table is changed as it is read so that the game finds
+   the replaced ones there; the added ones it asks for by name (port_disc_added_member). In the order of their sectors. */
 typedef struct {
-    uint32_t entry;       /* the member's row in KF4.DAT's table */
-    char added_name[ARCHIVE_NAME_SIZE]; /* a member the disc does not have (port_disc_add_member), else "" */
+    uint32_t entry;       /* the member's row in KF4.DAT's table, ARCHIVE_NO_ROW: added */
+    char added_name[ARCHIVE_NAME_SIZE]; /* an added one's, else "" */
     unsigned char *data;  /* the new contents, padded with zeros to whole sectors */
     uint32_t size;
     uint32_t lsn;         /* its first sector, past the disc's end */
@@ -532,20 +535,36 @@ int port_disc_read(uint32_t lsn, uint32_t sectors, void *buffer) {
     return result.ok;
 }
 
+static uint32_t replacement_sectors(const Replacement *r) {
+    return (r->size + DISC_SECTOR_SIZE - 1) / DISC_SECTOR_SIZE;
+}
+
+/* The replacement a sector is of, NULL: none */
+static const Replacement *replacement_at(uint32_t lsn) {
+    int low = 0, high = replacement_count;
+
+    while (low < high) { /* to the first that begins after it */
+        int middle = (low + high) / 2;
+
+        if (replacements[middle].lsn <= lsn) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    return low > 0 && lsn - replacements[low - 1].lsn < replacement_sectors(&replacements[low - 1]) ?
+               &replacements[low - 1] : NULL;
+}
+
 /* (with the read lock) sectors past the disc's end: the replaced members' (port_disc_replace_member) */
 static int read_replaced(uint32_t lsn, uint32_t sectors, unsigned char *out) {
     for (; sectors > 0; sectors--, lsn++, out += DISC_SECTOR_SIZE) {
-        int i;
+        const Replacement *r = replacement_at(lsn);
 
-        memset(out, 0, DISC_SECTOR_SIZE);
-        for (i = 0; i < replacement_count; i++) {
-            const Replacement *r = &replacements[i];
-            uint32_t count = (r->size + DISC_SECTOR_SIZE - 1) / DISC_SECTOR_SIZE;
-
-            if (lsn >= r->lsn && lsn < r->lsn + count) {
-                memcpy(out, r->data + (size_t)(lsn - r->lsn) * DISC_SECTOR_SIZE, DISC_SECTOR_SIZE);
-                break;
-            }
+        if (r != NULL) {
+            memcpy(out, r->data + (size_t)(lsn - r->lsn) * DISC_SECTOR_SIZE, DISC_SECTOR_SIZE);
+        } else {
+            memset(out, 0, DISC_SECTOR_SIZE);
         }
     }
     return 1;
@@ -671,13 +690,9 @@ static void put_le32(unsigned char *p, uint32_t v) {
     p[3] = (unsigned char)(v >> 24);
 }
 
-static uint32_t archive_rows; /* the rows KF4.DAT's own table has, once one was added to them */
-
 /* Points a read copy of KF4.DAT's table (or a part of it) at the replacements: each replaced row's size and
-   offset, and the rows added after the disc's. The rows are 64 bytes on 64-byte boundaries, so a row never straddles
-   two sectors. */
+   offset. The rows are 64 bytes on 64-byte boundaries, so a row never straddles two sectors. */
 static void patch_archive_table(uint32_t lsn, uint32_t sectors, unsigned char *buffer) {
-    uint32_t added = 0;
     int i;
 
     if (archive_lsn == 0 || lsn >= archive_lsn + ARCHIVE_TABLE_SIZE / DISC_SECTOR_SIZE || lsn + sectors <= archive_lsn) {
@@ -685,33 +700,52 @@ static void patch_archive_table(uint32_t lsn, uint32_t sectors, unsigned char *b
     }
     for (i = 0; i < replacement_count; i++) {
         const Replacement *r = &replacements[i];
-        uint32_t row = 0x40 + r->entry * ARCHIVE_ROW_SIZE;
-        uint32_t sector = archive_lsn + row / DISC_SECTOR_SIZE;
+        uint32_t row, sector;
         unsigned char *p;
 
-        added += r->added_name[0] != 0;
+        if (r->entry == ARCHIVE_NO_ROW) {
+            continue;
+        }
+        row = 0x40 + r->entry * ARCHIVE_ROW_SIZE;
+        sector = archive_lsn + row / DISC_SECTOR_SIZE;
         if (sector < lsn || sector >= lsn + sectors) {
             continue;
         }
         p = buffer + (size_t)(sector - lsn) * DISC_SECTOR_SIZE + row % DISC_SECTOR_SIZE;
-        if (r->added_name[0] != 0) {
-            memcpy(p, r->added_name, ARCHIVE_NAME_SIZE);
-        }
         put_le32(p + 0x34, r->size);
-        put_le32(p + 0x38, (r->size + DISC_SECTOR_SIZE - 1) & ~(DISC_SECTOR_SIZE - 1));
+        put_le32(p + 0x38, replacement_sectors(r) * DISC_SECTOR_SIZE);
         put_le32(p + 0x3C, (r->lsn - archive_lsn) * DISC_SECTOR_SIZE);
-    }
-    if (added > 0 && lsn <= archive_lsn) {
-        put_le32(buffer + (size_t)(archive_lsn - lsn) * DISC_SECTOR_SIZE + 4, archive_rows + added);
     }
 }
 
-/* The replacement of a table row, made if there is none yet, with new contents: its first sector, 0 when they cannot
-   be reached */
-static uint32_t set_replacement(uint32_t entry, const char *added_name, const void *data, uint32_t size) {
-    uint32_t sectors;
-    Replacement *r = NULL;
+static int find_added(const char *name) {
     int k;
+
+    for (k = 0; k < replacement_count; k++) {
+        if (replacements[k].entry == ARCHIVE_NO_ROW && strcasecmp_port(replacements[k].added_name, name) == 0) {
+            return k;
+        }
+    }
+    return -1;
+}
+
+static int find_replaced(uint32_t entry) {
+    int k;
+
+    for (k = 0; k < replacement_count; k++) {
+        if (replacements[k].entry == entry) {
+            return k;
+        }
+    }
+    return -1;
+}
+
+/* New contents for a row of the table, or for an added member (ARCHIVE_NO_ROW and its name): its first sector, 0 when
+   they cannot be reached */
+static uint32_t set_replacement(uint32_t entry, const char *name, const void *data, uint32_t size) {
+    int before = entry == ARCHIVE_NO_ROW ? find_added(name) : find_replaced(entry);
+    uint32_t sectors;
+    Replacement *grown, *r;
 
     if (size == 0 || size > 0xFFFFFFFFu - DISC_SECTOR_SIZE) {
         return 0; /* ((size + 2047) would wrap) */
@@ -724,23 +758,21 @@ static uint32_t set_replacement(uint32_t entry, const char *added_name, const vo
     if ((uint64_t)(virtual_end + sectors - archive_lsn) * DISC_SECTOR_SIZE > 0xFFFFFFFFu) {
         return 0;
     }
-    for (k = 0; k < replacement_count; k++) {
-        if (replacements[k].entry == entry) {
-            r = &replacements[k];
-            free(r->data);
-            break;
-        }
+    if (before >= 0) { /* its new contents have the last sectors, so it goes to the end */
+        free(replacements[before].data);
+        replacement_count--;
+        memmove(&replacements[before], &replacements[before + 1],
+                (size_t)(replacement_count - before) * sizeof(Replacement));
     }
-    if (r == NULL) {
-        Replacement *grown = realloc(replacements, (size_t)(replacement_count + 1) * sizeof(Replacement));
-
-        if (grown == NULL) {
-            PORT_FATAL("out of memory");
-        }
-        replacements = grown;
-        r = &replacements[replacement_count++];
-        memset(r, 0, sizeof(*r));
-        memcpy(r->added_name, added_name, strlen(added_name)); /* (shorter than the row's: the callers see to it) */
+    grown = realloc(replacements, (size_t)(replacement_count + 1) * sizeof(Replacement));
+    if (grown == NULL) {
+        PORT_FATAL("out of memory");
+    }
+    replacements = grown;
+    r = &replacements[replacement_count++];
+    memset(r, 0, sizeof(*r));
+    if (entry == ARCHIVE_NO_ROW) {
+        memcpy(r->added_name, name, strlen(name)); /* (shorter than its room: port_disc_add_member sees to it) */
     }
     r->entry = entry;
     r->size = size;
@@ -754,69 +786,72 @@ static uint32_t set_replacement(uint32_t entry, const char *added_name, const vo
     return r->lsn;
 }
 
-/* the member's listing too, for port_disc_find_member and the log */
+/* the member's listing too, for port_disc_find_member and the log: the last, as its sectors are */
 static void list_replacement(const char *name, uint32_t lsn, uint32_t size) {
+    char path[ARCHIVE_NAME_SIZE + 32];
     int k;
 
     for (k = 0; k < file_count; k++) {
         const char *listed = files[k].is_member ? strchr(files[k].path, ':') : NULL;
 
         if (listed != NULL && strcasecmp_port(listed + 1, name) == 0) {
-            files[k].lsn = lsn;
-            files[k].size = size;
-            break;
+            DiscFile moved = files[k];
+
+            memmove(&files[k], &files[k + 1], (size_t)(file_count - 1 - k) * sizeof(DiscFile));
+            moved.lsn = lsn;
+            moved.size = size;
+            files[file_count - 1] = moved;
+            return;
         }
     }
-    if (k == file_count) {
-        char path[ARCHIVE_NAME_SIZE + 32];
-
-        snprintf(path, sizeof(path), "KF4.DAT:%s", name);
-        add_file(path, NULL, lsn, size, 1);
-    }
-    qsort(files, (size_t)file_count, sizeof(DiscFile), compare_lsn);
+    snprintf(path, sizeof(path), "KF4.DAT:%s", name);
+    add_file(path, NULL, lsn, size, 1);
 }
 
-/* The row a member has in KF4.DAT's table, or the one it would be added at: the rows there are. 0: no table */
-static int find_archive_row(const char *name, uint32_t *row, uint32_t *rows) {
-    unsigned char *toc = malloc(ARCHIVE_TABLE_SIZE);
-    int k;
+/* The rows of KF4.DAT's own table, read once; NULL: no table */
+static const unsigned char *archive_table(uint32_t *rows) {
+    static unsigned char *table;
 
-    if (archive_lsn == 0 || toc == NULL || !disc_read_sectors(archive_lsn, ARCHIVE_TABLE_SIZE / DISC_SECTOR_SIZE, toc).ok) {
-        free(toc);
-        return 0;
+    if (table == NULL && archive_lsn != 0) {
+        table = malloc(ARCHIVE_TABLE_SIZE);
+        if (table == NULL || !disc_read_sectors(archive_lsn, ARCHIVE_TABLE_SIZE / DISC_SECTOR_SIZE, table).ok) {
+            free(table);
+            table = NULL;
+        }
     }
-    *rows = le32(toc + 4);
+    if (table == NULL) {
+        return NULL;
+    }
+    *rows = le32(table + 4);
     *rows = *rows < ARCHIVE_ROWS_MOST ? *rows : ARCHIVE_ROWS_MOST;
-    for (*row = 0; *row < *rows; (*row)++) {
+    return table + 0x40;
+}
+
+/* The row a member has in KF4.DAT's table, ARCHIVE_NO_ROW: none */
+static uint32_t find_archive_row(const char *name) {
+    uint32_t rows = 0, row;
+    const unsigned char *table = archive_table(&rows);
+
+    for (row = 0; row < rows; row++) {
         char listed[ARCHIVE_NAME_SIZE + 1];
 
-        memcpy(listed, toc + 0x40 + *row * ARCHIVE_ROW_SIZE, ARCHIVE_NAME_SIZE);
+        memcpy(listed, table + (size_t)row * ARCHIVE_ROW_SIZE, ARCHIVE_NAME_SIZE);
         listed[ARCHIVE_NAME_SIZE] = 0;
         if (strcasecmp_port(listed, name) == 0) {
-            break;
+            return row;
         }
     }
-    free(toc);
-    archive_rows = *rows;
-    if (*row < *rows) {
-        return 1;
-    }
-    for (k = 0; k < replacement_count; k++) {
-        *rows += replacements[k].added_name[0] != 0;
-    }
-    *row = *rows;
-    for (k = 0; k < replacement_count; k++) { /* one added before */
-        if (replacements[k].added_name[0] != 0 && strcasecmp_port(replacements[k].added_name, name) == 0) {
-            *row = replacements[k].entry;
-        }
-    }
-    return 1;
+    return ARCHIVE_NO_ROW;
 }
 
 int port_disc_replace_member(const char *name, const void *data, uint32_t size) {
-    uint32_t row, rows, lsn;
+    uint32_t row = find_archive_row(name), lsn;
 
-    if (!find_archive_row(name, &row, &rows) || row >= rows || (lsn = set_replacement(row, "", data, size)) == 0) {
+    if (row == ARCHIVE_NO_ROW && find_added(name) < 0) {
+        return 0; /* (one that was added is replaced too) */
+    }
+    lsn = set_replacement(row, name, data, size);
+    if (lsn == 0) {
         return 0;
     }
     list_replacement(name, lsn, size);
@@ -824,12 +859,26 @@ int port_disc_replace_member(const char *name, const void *data, uint32_t size) 
 }
 
 int port_disc_add_member(const char *name, const void *data, uint32_t size) {
-    uint32_t row, rows, lsn;
+    uint32_t rows, lsn;
 
-    if (strlen(name) >= ARCHIVE_NAME_SIZE || !find_archive_row(name, &row, &rows) || row >= ARCHIVE_ROWS_MOST ||
-        (lsn = set_replacement(row, row == rows ? name : "", data, size)) == 0) {
+    if (strlen(name) >= ARCHIVE_NAME_SIZE || archive_table(&rows) == NULL) {
+        return 0;
+    }
+    lsn = set_replacement(find_archive_row(name), name, data, size);
+    if (lsn == 0) {
         return 0;
     }
     list_replacement(name, lsn, size);
+    return 1;
+}
+
+int port_disc_added_member(const char *name, uint32_t *lsn, uint32_t *size) {
+    int k = find_added(name);
+
+    if (k < 0) {
+        return 0;
+    }
+    *lsn = replacements[k].lsn;
+    *size = replacements[k].size;
     return 1;
 }

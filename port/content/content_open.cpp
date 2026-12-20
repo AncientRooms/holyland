@@ -5,6 +5,7 @@
 #include <memory>
 
 #include "content.hpp"
+#include "item_model_files.hpp"
 
 namespace {
 
@@ -27,14 +28,34 @@ void tell(const std::string &line) {
 
 constexpr ItemTable kTables[] = {ItemTable::name, ItemTable::carried, ItemTable::weapon, ItemTable::worn};
 
+Bytes read_member(const ContentGame &game, const char *name) {
+    std::uint32_t size = 0;
+    const std::unique_ptr<unsigned char, decltype(&std::free)> data(game.read_member(name, &size), std::free);
+    return data != nullptr ? Bytes(data.get(), data.get() + size) : Bytes();
+}
+
+std::string make_model(const ContentGame &game, const ModelOfItem &model) {
+    std::size_t size = 0;
+    const std::unique_ptr<unsigned char, decltype(&std::free)> glb(game.read_mod_file(model.mod.c_str(), model.path.c_str(), &size), std::free);
+    if (glb == nullptr) {
+        return "there is no such file in the mod, or it cannot be read";
+    }
+    const Archive archive = {
+        [&game](const std::string &name) { return read_member(game, name.c_str()); },
+        [&game](const std::string &name, const Bytes &data) {
+            return game.add_member(name.c_str(), data.data(), static_cast<std::uint32_t>(data.size())) != 0;
+        },
+    };
+    return make_item_model_files({glb.get(), size}, model, archive);
+}
+
 bool read_tables(const ContentGame &game, std::array<Bytes, 4> &tables) {
     for (const ItemTable table : kTables) {
-        std::uint32_t size = 0;
-        const std::unique_ptr<unsigned char, decltype(&std::free)> data(game.read_member(table_info(table).member, &size), std::free);
-        if (data == nullptr) {
+        Bytes bytes = read_member(game, table_info(table).member);
+        if (bytes.empty()) {
             return false;
         }
-        tables[static_cast<std::size_t>(table)].assign(data.get(), data.get() + size);
+        tables[static_cast<std::size_t>(table)] = std::move(bytes);
     }
     return true;
 }
@@ -42,7 +63,7 @@ bool read_tables(const ContentGame &game, std::array<Bytes, 4> &tables) {
 } // namespace
 
 int content_add(const char *mod, const char *json, size_t size) {
-    return open().content.add(mod, {json, size}, Tools{{}, {}, tell}) ? 1 : 0;
+    return open().content.add(mod, {json, size}, Tools{{}, {}, {}, tell}) ? 1 : 0;
 }
 
 int content_build(const ContentGame *game) {
@@ -55,7 +76,7 @@ int content_build(const ContentGame *game) {
         tell("content.json is left out: the disc's item tables could not be read");
         return all.problems;
     }
-    all.content.build(tables, Tools{game->add_message, game->write_name, tell});
+    all.content.build(tables, Tools{game->add_message, game->write_name, [game](const ModelOfItem &model) { return make_model(*game, model); }, tell});
     for (const ItemTable table : kTables) {
         const Bytes &bytes = tables[static_cast<std::size_t>(table)];
         if (!game->replace_member(table_info(table).member, bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {

@@ -126,7 +126,11 @@ int add_message(const char *text) {
     return std::string_view(text) == "Hello" ? 8000 : 0;
 }
 
-const CustomMapGame kGame = {read_disc, add_message};
+int item_number(const char *name) {
+    return std::string_view(name) == "a-mod/herb" ? kHerb : -1;
+}
+
+const MapGame kGame = {read_disc, item_number, add_message};
 
 // ---- A map.glb --------------------------------------------------------------------------------------------------------
 Blob two_rooms() {
@@ -226,6 +230,17 @@ void all_there_is() {
     check("its title", custom_map_title(json.data(), json.size(), title.data(), title.size()) && std::string_view(title.data()) == "Two Rooms");
 }
 
+void items_by_name() {
+    const Made made = build(R"({"format": 1, "items": [{"item": "a-mod/herb", "position": [1, 2, 3]}],
+        "enemies": [{"copy_of": [99, 0], "item": "a-mod/herb"}], "script": "script 1\nadd_item a-mod/herb 1\nend\n"})", two_rooms());
+    check("items by name: " + made.problem, made.map && made.parts);
+    if (!made.map) {
+        return;
+    }
+    check("one lying about is the number the name has", get(made, ListId::items, 0, "item") == kHerb && made.parts->item_models.size() == 1);
+    check("and one an enemy drops", get(made, ListId::enemies, 0, "item") == kHerb);
+}
+
 void refusals() {
     check("no JSON, another format", refused("{", "not valid JSON") && refused(R"({"format": 2})", "another Holyland"));
     check("a room that is not there", refused(R"({"format": 1, "rooms": {"Hal": {}}})", "no room \"Hal\""));
@@ -236,6 +251,8 @@ void refusals() {
     check("an object that is not there", refused(R"({"format": 1, "objects": [{"copy_of": [99, 7]}]})", "objects 7") &&
                                              refused(R"({"format": 1, "objects": [{"copy_of": 7}]})", "copy_of"));
     check("an object with its map's textures", refused(R"({"format": 1, "objects": [{"copy_of": [99, 1]}]})", "its map's textures"));
+    check("an item of a mod that is not on", refused(R"({"format": 1, "items": [{"item": "b-mod/herb"}]})", "\"b-mod/herb\"") &&
+                                                 refused(R"({"format": 1, "script": "script 1\nadd_item b-mod/herb 1\nend"})", "b-mod/herb"));
     check("an item no map has", refused(R"({"format": 1, "items": [{"item": 5}]})", "no map of the disc"));
     check("a script with a mistake", refused(R"({"format": 1, "script": "script 1\nfly\nend"})", "line 2"));
     check("a fog inside out", refused(R"({"format": 1, "fogs": [{"near": 5, "far": 5}]})", "fog"));
@@ -274,7 +291,7 @@ std::optional<MapContents> changed(const char *name, const std::string &added, s
     const std::string json = R"({"format": 1, "made_from": ")" + map_fingerprint(file) + R"(", "added": )" + added + "}";
     MapChanges change = {"a-mod", json.data(), json.size(), 0, 0};
     std::size_t size = 0;
-    const std::unique_ptr<unsigned char, decltype(&std::free)> made(map_changes_apply(file.data(), file.size(), &change, 1, read_disc, &size), &std::free);
+    const std::unique_ptr<unsigned char, decltype(&std::free)> made(map_changes_apply(file.data(), file.size(), &change, 1, &kGame, &size), &std::free);
     if (!made) {
         return std::nullopt;
     }
@@ -331,6 +348,7 @@ void files() {
 int main() {
     least();
     all_there_is();
+    items_by_name();
     refusals();
     the_way_back();
     changes();

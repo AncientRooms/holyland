@@ -51,9 +51,9 @@ Applied apply(const std::vector<std::string> &texts) {
         out.changes.push_back({"a-mod", text.data(), text.size(), 0, 0});
     }
     std::size_t size = 0;
-    unsigned char *made =
-        map_changes_apply(file.data(), file.size(), out.changes.data(), static_cast<int>(texts.size()),
-                          [](const char *, std::uint32_t *) -> unsigned char * { return nullptr; }, &size);
+    const MapGame game = {[](const char *, std::uint32_t *) -> unsigned char * { return nullptr; },
+                          [](const char *name) { return std::string_view(name) == "a-mod/key" ? 381 : -1; }, nullptr};
+    unsigned char *made = map_changes_apply(file.data(), file.size(), out.changes.data(), static_cast<int>(texts.size()), &game, &size);
     if (made != nullptr) {
         out.file.assign(made, made + size);
         out.map = MapFile::read(out.file, nullptr);

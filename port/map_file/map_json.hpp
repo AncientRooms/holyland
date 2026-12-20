@@ -17,6 +17,11 @@ using Problem = std::string;
 std::optional<std::size_t> whole_number(const char *text);     // "12"
 std::optional<std::size_t> whole_number(const cJSON *item);    // 12; at most 65535
 
+// The number of a mod's item by its name, "<mod>/<name>"; -1: there is none
+using ItemNumber = int (*)(const char *name);
+// A mod's items put by number where a map's JSON has their names: its "item"s and "params"
+Problem number_items(cJSON *json, ItemNumber item_number);
+
 // Sets a field if the list has one of that name
 void set_if_there(MapFile &map, ListId list, std::size_t index, std::string_view name, double value);
 // Sets the fields an object names, except those in `passed_over`: each has to be one that may be edited

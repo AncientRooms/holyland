@@ -19,12 +19,22 @@ namespace port::content {
 
 using Bytes = std::vector<std::uint8_t>;
 
+// A model a mod gives an item
+struct ModelOfItem {
+    std::string mod, path;
+    int like;        // the game's item the one with it is like
+    int like_number; // and the number in the names of that one's files
+    int number;      // the number in the names of its own
+};
+
 // What the tables are made with
 struct Tools {
     // the number the game will have a text (UTF-8) by, 0: no room
     std::function<int(const char *text)> add_message;
     // an item's name as the game writes it, its end mark and the rest of the room filled: into `room` bytes
     std::function<void(const char *name, std::uint8_t *to, std::size_t room)> write_name;
+    // an item's model made into the game's files, under a new number; "" when done, else what is wrong with it
+    std::function<std::string(const ModelOfItem &model)> make_model;
     std::function<void(const std::string &line)> problem; // something left out, and why
 };
 
@@ -68,12 +78,15 @@ private:
     void change_items(const Mod &mod, std::array<Bytes, 4> &tables, const Tools &tools);
     void set_fields(const Mod &mod, const std::string &what, const cJSON *json, int item, int like,
                     std::array<Bytes, 4> &tables, const Tools &tools) const;
+    void set_model(const Mod &mod, const std::string &what, const cJSON *json, int item, int like,
+                   std::array<Bytes, 4> &tables, const Tools &tools);
     void read_shops(const Mod &mod, const Tools &tools);
 
     std::vector<Mod> mods_;
     std::vector<Item> items_; // [0] is item 380
     std::map<std::string, int, std::less<>> numbers_;
     std::vector<PortShopLine> shop_lines_;
+    int models_ = 0; // made so far
 };
 
 } // namespace port::content

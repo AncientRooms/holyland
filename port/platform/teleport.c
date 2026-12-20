@@ -13,7 +13,6 @@
 #include "port/teleport.h"
 
 #define MAX_MAPS 128
-#define TOC_SIZE 0x20000u
 
 /* ---- The map file (map/map.h: MapSlotUnk08, MapRecordBounds) ---------------------------------- */
 #define MAP_RECORDS 0x17C0u
@@ -101,7 +100,7 @@ typedef struct {
 } MapEntry;
 
 static MapEntry maps[MAX_MAPS];
-static int map_count = -1; /* -1: KF4.DAT not read yet */
+static int map_count = -1; /* -1: not looked for yet */
 
 /* --teleport */
 static uint64_t command_vblank;
@@ -124,47 +123,24 @@ static float lef(const uint8_t *p) {
     return f;
 }
 
-/* KF4.DAT's table: the NNN.map members, in order */
+/* The maps there are, the mods' too, in order */
 static void read_maps(void) {
-    uint32_t lsn, size, count, i;
-    uint8_t *toc;
+    int number;
 
     map_count = 0;
-    if (!port_disc_find("\\DATA\\KF4.DAT", &lsn, &size) || (toc = malloc(TOC_SIZE)) == NULL) {
-        return;
-    }
-    if (port_disc_read(lsn, TOC_SIZE / DISC_SECTOR_SIZE, toc)) {
-        count = le32(toc + 4);
-        for (i = 0; i < count && 0x40 + (i + 1) * 0x40 <= TOC_SIZE && map_count < MAX_MAPS; i++) {
-            const uint8_t *entry = toc + 0x40 + i * 0x40;
-            char name[0x35];
-            int number;
-            char tail;
+    for (number = 0; number < MAX_MAPS; number++) {
+        char name[16];
+        uint32_t lsn, size;
 
-            memcpy(name, entry, 0x34);
-            name[0x34] = 0;
-            if (strlen(name) == 7 && sscanf(name, "%3d.ma%c", &number, &tail) == 2 && tail == 'p' &&
-                name[0] >= '0' && name[0] <= '9') {
-                MapEntry *m = &maps[map_count++];
+        snprintf(name, sizeof(name), "%03d.map", number);
+        if (port_disc_find_member(name, &lsn, &size)) {
+            MapEntry *m = &maps[map_count++];
 
-                memset(m, 0, sizeof(*m));
-                m->map = number;
-                m->lsn = lsn + le32(entry + 0x3C) / DISC_SECTOR_SIZE;
-                m->size = le32(entry + 0x34);
-            }
+            memset(m, 0, sizeof(*m));
+            m->map = number;
+            m->lsn = lsn;
+            m->size = size;
         }
-    }
-    free(toc);
-    /* in number order */
-    for (i = 1; i < (uint32_t)map_count; i++) {
-        MapEntry m = maps[i];
-        int j = (int)i - 1;
-
-        while (j >= 0 && maps[j].map > m.map) {
-            maps[j + 1] = maps[j];
-            j--;
-        }
-        maps[j + 1] = m;
     }
 }
 

@@ -3,6 +3,7 @@
 // down). Pictures are PNGs inside the file. Skins, animations and cameras are passed over. Any thread.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -13,8 +14,16 @@
 
 namespace port::map {
 
+// A node without a mesh: a place that the file's maker named
+struct Marker {
+    std::string name;
+    std::array<float, 3> position{}; // the game's axes, centimetres
+};
+
 struct Geometry {
     Models models; // each surface is named as its material
+    std::vector<std::string> inside; // for each model, the named nodes it is in, outermost first: "/Lying/Blade/"
+    std::vector<Marker> markers;
 };
 
 // nullopt with *error: what is wrong with the file, for the person who made it

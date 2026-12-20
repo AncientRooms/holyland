@@ -325,6 +325,15 @@ static unsigned char *game_reads(const char *name, uint32_t *size) {
         }
     }
     free(toc);
+    /* not in the table: one a mod added, which the game asks for by name (core/file.c) */
+    if (port_disc_added_member(name, &dat_lsn, size)) {
+        data = malloc((*size + 2047) / 2048 * 2048);
+        if (data != NULL && !port_disc_read(dat_lsn, (*size + 2047) / 2048, data)) {
+            free(data);
+            data = NULL;
+        }
+        return data;
+    }
     return NULL;
 }
 
@@ -374,7 +383,7 @@ static void test_disc(const char *base) {
     CHECK(data != NULL && size == 3 && data[0] == 'x');
     free(data);
     CHECK(!port_disc_replace_member("no/such.file", "x", 1));
-    /* members the disc does not have: rows of their own, changed again in place; the disc's are found as before */
+    /* members the disc does not have: changed again in place; the disc's are found as before */
     CHECK(port_disc_add_member("045.map", "forty-five", 10) && port_disc_add_member("046.map", "46", 2));
     CHECK(port_disc_add_member("045.MAP", "45", 2) && port_disc_replace_member("046.map", "again", 5));
     data = game_reads("045.map", &size);
@@ -391,7 +400,10 @@ static void test_disc(const char *base) {
     CHECK(!port_disc_add_member("a/name/longer/than/the/table/has/room/for/in/a/row.bin", "x", 1));
     for (i = 47; i < 3000 && port_disc_add_member((snprintf(name, sizeof(name), "new%d", i), name), "x", 1); i++) {
     }
-    CHECK(i < 3000); /* the table is full at some time, and says so */
+    CHECK(i == 3000); /* as many as there are (they are in no table) */
+    data = game_reads("new2999", &size);
+    CHECK(data != NULL && size == 1 && data[0] == 'x');
+    free(data);
     CHECK(port_disc_add_member("045.map", "still", 5));
     /* a size whose sectors would wrap to none, and none at all: refused, not copied */
     CHECK(!port_disc_replace_member("msg/m0001.tm2", "x", 0xFFFFFFFFu));

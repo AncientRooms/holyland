@@ -27,44 +27,6 @@ constexpr PacketPlace kFirst = {0, kRoomsAt, 0x3540, 128}, kSecond = {1, 0x3540,
                       kColours = {5, kColoursAt, 0x3E80, 64};
 
 // ---- Pictures' sizes -----------------------------------------------------------------------------------------------
-// The picture at another size: each new pixel is the mean of those it covers, by how solid they are
-Picture resized(const Picture &from, std::uint32_t width, std::uint32_t height) {
-    if (from.width == width && from.height == height) {
-        return from;
-    }
-    Picture out{width, height, std::vector<std::uint8_t>(std::size_t{width} * height * 4)};
-    const auto range = [](std::uint32_t i, std::uint32_t count, std::uint32_t source) {
-        const auto low = static_cast<std::uint32_t>(std::uint64_t{i} * source / count);
-        const auto high = static_cast<std::uint32_t>((std::uint64_t{i} + 1) * source / count);
-        return std::pair{low, std::max(high, low + 1)};
-    };
-    for (std::uint32_t y = 0; y < height; y++) {
-        const auto [top, bottom] = range(y, height, from.height);
-        for (std::uint32_t x = 0; x < width; x++) {
-            const auto [left, right] = range(x, width, from.width);
-            std::array<std::uint64_t, 4> sum{};
-            std::uint64_t pixels = 0;
-            for (std::uint32_t v = top; v < bottom; v++) {
-                for (std::uint32_t u = left; u < right; u++) {
-                    const std::uint8_t *pixel = &from.rgba[(std::size_t{v} * from.width + u) * 4];
-                    const std::uint64_t weight = std::uint64_t{pixel[3]} + 1; // (clear pixels' colours count a little)
-                    for (std::size_t c = 0; c < 3; c++) {
-                        sum[c] += pixel[c] * weight;
-                    }
-                    sum[3] += pixel[3];
-                    pixels++;
-                }
-            }
-            std::uint8_t *to = &out.rgba[(std::size_t{y} * width + x) * 4];
-            for (std::size_t c = 0; c < 3; c++) {
-                to[c] = static_cast<std::uint8_t>(sum[c] / (sum[3] + pixels));
-            }
-            to[3] = static_cast<std::uint8_t>(sum[3] / pixels);
-        }
-    }
-    return out;
-}
-
 std::uint32_t power_of_two(std::uint32_t side) { return std::bit_ceil(std::clamp(side, kLeastSide, kMostSide)); }
 
 struct Sized {
@@ -111,7 +73,7 @@ int make_fit(std::vector<Sized> &sizes, TextureUse use, std::uint32_t room) {
 }
 
 // ---- 256 colours ---------------------------------------------------------------------------------------------------
-using Colour = std::array<std::uint8_t, 4>;
+using Colour = Rgba;
 
 struct Counted {
     Colour colour;
@@ -169,11 +131,6 @@ struct Box {
     }
 };
 
-struct Indexed {
-    std::vector<Colour> colours; // at most 256
-    std::vector<std::uint8_t> pixels;
-};
-
 Colour colour_at(const Picture &picture, std::size_t pixel) {
     Colour out{};
     std::copy_n(&picture.rgba[pixel * 4], 4, out.begin());
@@ -183,47 +140,11 @@ Colour colour_at(const Picture &picture, std::size_t pixel) {
     return out;
 }
 
-Indexed indexed(const Picture &picture) {
-    const std::size_t pixels = std::size_t{picture.width} * picture.height;
-    std::map<Colour, std::uint32_t> counts;
-    for (std::size_t i = 0; i < pixels; i++) {
-        counts[colour_at(picture, i)]++;
-    }
-    std::vector<Counted> all;
-    for (const auto &[colour, count] : counts) {
-        all.push_back({colour, count});
-    }
-    std::vector<Box> boxes = {Box(all)};
-    while (boxes.size() < 256) {
-        const auto worst = std::max_element(boxes.begin(), boxes.end(), [](const Box &a, const Box &b) { return a.spread < b.spread; });
-        if (worst->spread <= 0) {
-            break;
-        }
-        auto [low, high] = worst->halves();
-        *worst = low;
-        boxes.push_back(high);
-    }
-    Indexed out;
-    for (std::size_t i = 0; i < boxes.size(); i++) {
-        out.colours.push_back(boxes[i].mean());
-        for (const Counted &one : boxes[i].colours) {
-            counts[one.colour] = static_cast<std::uint32_t>(i);
-        }
-    }
-    out.pixels.reserve(pixels);
-    for (std::size_t i = 0; i < pixels; i++) {
-        out.pixels.push_back(static_cast<std::uint8_t>(counts[colour_at(picture, i)]));
-    }
-    return out;
-}
-
 // ---- The GS's memory -----------------------------------------------------------------------------------------------
-std::uint32_t gs_alpha(std::uint8_t alpha) { return (alpha + 1U) / 2; } // 128 is solid
-
 void write_colours(std::vector<std::uint8_t> &vram, std::uint32_t at, const std::vector<Colour> &colours) {
     for (std::size_t i = 0; i < colours.size(); i++) {
         const auto entry = static_cast<std::uint32_t>(i);
-        const std::uint32_t place = (entry & ~0x18U) | (entry & 8U) << 1 | (entry & 16U) >> 1; // (as map_textures.cpp)
+        const std::uint32_t place = palette_place(entry);
         const Colour &c = colours[i];
         gsn_vram_write(vram.data(), GSN_PSMCT32, at, 1, place & 15U, place >> 4,
                        c[0] | static_cast<std::uint32_t>(c[1]) << 8 | static_cast<std::uint32_t>(c[2]) << 16 | gs_alpha(c[3]) << 24);
@@ -280,6 +201,84 @@ Blob upload_packet(const std::vector<std::uint8_t> &vram, const PacketPlace &pla
 
 } // namespace
 
+// The picture at another size: each new pixel is the mean of those it covers, by how solid they are
+Picture scaled_picture(const Picture &from, std::uint32_t width, std::uint32_t height) {
+    if (from.width == width && from.height == height) {
+        return from;
+    }
+    Picture out{width, height, std::vector<std::uint8_t>(std::size_t{width} * height * 4)};
+    const auto range = [](std::uint32_t i, std::uint32_t count, std::uint32_t source) {
+        const auto low = static_cast<std::uint32_t>(std::uint64_t{i} * source / count);
+        const auto high = static_cast<std::uint32_t>((std::uint64_t{i} + 1) * source / count);
+        return std::pair{low, std::max(high, low + 1)};
+    };
+    for (std::uint32_t y = 0; y < height; y++) {
+        const auto [top, bottom] = range(y, height, from.height);
+        for (std::uint32_t x = 0; x < width; x++) {
+            const auto [left, right] = range(x, width, from.width);
+            std::array<std::uint64_t, 4> sum{};
+            std::uint64_t pixels = 0;
+            for (std::uint32_t v = top; v < bottom; v++) {
+                for (std::uint32_t u = left; u < right; u++) {
+                    const std::uint8_t *pixel = &from.rgba[(std::size_t{v} * from.width + u) * 4];
+                    const std::uint64_t weight = std::uint64_t{pixel[3]} + 1; // (clear pixels' colours count a little)
+                    for (std::size_t c = 0; c < 3; c++) {
+                        sum[c] += pixel[c] * weight;
+                    }
+                    sum[3] += pixel[3];
+                    pixels++;
+                }
+            }
+            std::uint8_t *to = &out.rgba[(std::size_t{y} * width + x) * 4];
+            for (std::size_t c = 0; c < 3; c++) {
+                to[c] = static_cast<std::uint8_t>(sum[c] / (sum[3] + pixels));
+            }
+            to[3] = static_cast<std::uint8_t>(sum[3] / pixels);
+        }
+    }
+    return out;
+}
+
+IndexedPicture with_256_colours(const Picture &picture) {
+    const std::size_t pixels = std::size_t{picture.width} * picture.height;
+    std::map<Colour, std::uint32_t> counts;
+    for (std::size_t i = 0; i < pixels; i++) {
+        counts[colour_at(picture, i)]++;
+    }
+    std::vector<Counted> all;
+    for (const auto &[colour, count] : counts) {
+        all.push_back({colour, count});
+    }
+    std::vector<Box> boxes = {Box(all)};
+    while (boxes.size() < 256) {
+        const auto worst = std::max_element(boxes.begin(), boxes.end(), [](const Box &a, const Box &b) { return a.spread < b.spread; });
+        if (worst->spread <= 0) {
+            break;
+        }
+        auto [low, high] = worst->halves();
+        *worst = low;
+        boxes.push_back(high);
+    }
+    IndexedPicture out;
+    for (std::size_t i = 0; i < boxes.size(); i++) {
+        out.colours.push_back(boxes[i].mean());
+        for (const Counted &one : boxes[i].colours) {
+            counts[one.colour] = static_cast<std::uint32_t>(i);
+        }
+    }
+    out.pixels.reserve(pixels);
+    for (std::size_t i = 0; i < pixels; i++) {
+        out.pixels.push_back(static_cast<std::uint8_t>(counts[colour_at(picture, i)]));
+    }
+    return out;
+}
+
+std::uint32_t gs_alpha(std::uint8_t alpha) { return (alpha + 1U) / 2; }
+
+std::uint32_t palette_place(std::uint32_t entry) { // (as map_textures.cpp)
+    return (entry & ~0x18U) | (entry & 8U) << 1 | (entry & 16U) >> 1;
+}
+
 std::optional<TexturePack> pack_textures(std::span<const PackRequest> requests, std::string *error) {
     if (requests.size() > kTexturePictures) {
         if (error != nullptr) {
@@ -307,7 +306,7 @@ std::optional<TexturePack> pack_textures(std::span<const PackRequest> requests, 
     std::uint32_t rooms_at = kRoomsAt, late_at = kLateAt;
     pack.tex0.resize(requests.size());
     for (const std::size_t i : order) {
-        const Indexed picture = indexed(resized(*requests[i].picture, sizes[i].width, sizes[i].height));
+        const IndexedPicture picture = with_256_colours(scaled_picture(*requests[i].picture, sizes[i].width, sizes[i].height));
         std::uint32_t &at = sizes[i].use == TextureUse::rooms ? rooms_at : late_at;
         const std::uint32_t colours_at = kColoursAt + static_cast<std::uint32_t>(i) * kColourTable;
         const bool clear = std::any_of(picture.colours.begin(), picture.colours.end(), [](const Colour &c) { return c[3] < 255; });

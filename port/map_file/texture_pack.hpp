@@ -35,4 +35,18 @@ inline constexpr std::size_t kTexturePixels = std::size_t{0xE00} * 256, kTexture
 // nullopt with *error: more than kTexturePictures.
 std::optional<TexturePack> pack_textures(std::span<const PackRequest> requests, std::string *error);
 
+// ---- One picture, for who packs it another way ---------------------------------------------------------------------
+using Rgba = std::array<std::uint8_t, 4>;
+
+struct IndexedPicture {
+    std::vector<Rgba> colours; // at most 256
+    std::vector<std::uint8_t> pixels;
+};
+IndexedPicture with_256_colours(const Picture &picture);
+Picture scaled_picture(const Picture &from, std::uint32_t width, std::uint32_t height);
+// The GS's alpha, 128 solid
+std::uint32_t gs_alpha(std::uint8_t alpha);
+// Where colour `entry` of a palette of 256 lies, in an upload of 16 by 16 pixels
+std::uint32_t palette_place(std::uint32_t entry);
+
 } // namespace port::map

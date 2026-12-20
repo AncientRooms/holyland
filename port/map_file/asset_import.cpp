@@ -279,9 +279,31 @@ std::set<int> lying_items(const MapFile &map, DiscFiles &disc) {
     return out;
 }
 
+std::string item_model_file(int kind) {
+    std::array<char, 32> name{};
+    std::snprintf(name.data(), name.size(), "item/i%04d.lying", kind);
+    return name.data();
+}
+
+std::optional<TexturedModel> item_model(DiscFiles &disc, std::uint16_t kind) {
+    const Blob &own = disc.file(item_model_file(kind));
+    if (own.size() > 4 && get32(own, 0) < own.size()) {
+        const auto middle = own.begin() + static_cast<std::ptrdiff_t>(get32(own, 0));
+        return TexturedModel{{own.begin(), middle}, {middle, own.end()}};
+    }
+    constexpr int kMaps = 128;
+    for (int number = 0; number < kMaps; number++) {
+        const MapContents *from = disc.map(number);
+        const auto there = from != nullptr ? item_kind_place(from->item_tables, kind) : std::nullopt;
+        if (there && *there < from->item_models.size() && brings_its_textures(from->item_models[*there], false)) {
+            return from->item_models[*there];
+        }
+    }
+    return std::nullopt;
+}
+
 Problem import_item_model(DiscFiles &disc, MapContents &to, int item) {
     constexpr std::size_t kItemSize = 0x40, kModelAt = 0x30; // param/item_nam.prm (decomp: ItemNameDef)
-    constexpr int kMaps = 128;
     const Blob &items = disc.file("param/item_nam.prm");
     const std::size_t at = static_cast<std::size_t>(std::max(item, 0)) * kItemSize;
     if (item < 0 || at + kItemSize > items.size()) {
@@ -295,16 +317,13 @@ Problem import_item_model(DiscFiles &disc, MapContents &to, int item) {
     if (!free || *free != to.item_models.size()) { // (the table and the models go together)
         return "more than " + std::to_string(kItemKinds) + " kinds of item in one map";
     }
-    for (int number = 0; number < kMaps; number++) {
-        const MapContents *from = disc.map(number);
-        const auto there = from != nullptr ? item_kind_place(from->item_tables, kind) : std::nullopt;
-        if (there && *there < from->item_models.size() && brings_its_textures(from->item_models[*there], false)) {
-            put16(to.item_tables, *free * 2, kind);
-            to.item_models.push_back(from->item_models[*there]);
-            return "";
-        }
+    std::optional<TexturedModel> model = item_model(disc, kind);
+    if (!model) {
+        return "item " + std::to_string(item) + " lies in no map of the disc, so there is no model of it to show";
     }
-    return "item " + std::to_string(item) + " lies in no map of the disc, so there is no model of it to show";
+    put16(to.item_tables, *free * 2, kind);
+    to.item_models.push_back(std::move(*model));
+    return "";
 }
 
 } // namespace port::map

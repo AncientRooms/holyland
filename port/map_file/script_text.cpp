@@ -391,6 +391,13 @@ Value value_of(std::string_view text, const OwnMapWords *own) {
     if (text.starts_with('"')) {
         return message(text, own);
     }
+    if (own != nullptr && own->item && text.find('/') != std::string_view::npos) {
+        const int item = own->item(std::string(text));
+        if (item < 0) {
+            throw Wrong("there is no item \"" + std::string(text) + "\": the mod that has it is not on");
+        }
+        return {kWhole << 16, static_cast<std::uint32_t>(item)};
+    }
     const bool number = !text.empty() && std::string_view("0123456789-.").find(text[0]) != std::string_view::npos;
     return number ? constant(text) : variable(text, own);
 }

@@ -267,7 +267,7 @@ constexpr std::string_view kCollisionName = "_collision";
 
 class Builder {
 public:
-    Builder(const CustomMap &source, DiscFiles &disc, const CustomMapGame &game)
+    Builder(const CustomMap &source, DiscFiles &disc, const MapGame &game)
         : self_(source.map), disc_(disc), game_(game), root_(read_json(source)) {
         std::string error;
         auto geometry = read_glb({source.glb, source.glb_size}, &error);
@@ -276,6 +276,7 @@ public:
         }
         geometry_ = std::move(*geometry);
         links_ = read_links(root_.get(), self_);
+        must(number_items(root_.get(), game_.item_number));
     }
 
     Blob build() {
@@ -696,7 +697,8 @@ private:
         std::string error;
         const std::string source = text(root_.get(), "script");
         const bool none = source.find_first_not_of(" \t\r\n") == std::string::npos;
-        const OwnMapWords own = {self_, [this](const std::string &said) { return game_.add_message(said.c_str()); }};
+        const OwnMapWords own = {self_, [this](const std::string &said) { return game_.add_message(said.c_str()); },
+                                 [this](const std::string &name) { return game_.item_number(name.c_str()); }};
         const auto script = script_from_text(none ? "script 32767\nend\n" : source, &error, &own);
         if (!script) {
             throw Wrong("its script, " + error);
@@ -734,7 +736,7 @@ private:
 
     int self_;
     DiscFiles &disc_;
-    const CustomMapGame &game_;
+    const MapGame &game_;
     Json root_;
     Geometry geometry_;
     std::vector<Link> links_;
@@ -816,7 +818,7 @@ unsigned char *made_or_said(Make make, std::size_t *out_size, char *problem, std
 } // namespace
 } // namespace port::map
 
-unsigned char *custom_map_build(const CustomMap *map, const CustomMapGame *game, size_t *out_size, char *problem,
+unsigned char *custom_map_build(const CustomMap *map, const MapGame *game, size_t *out_size, char *problem,
                                 size_t problem_size) {
     using namespace port::map;
     return made_or_said([&] {

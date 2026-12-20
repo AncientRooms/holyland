@@ -10,6 +10,7 @@
 #define KF_CONTENT_H
 
 #include "common.h"
+#include "model/model.h"
 #include "ui/menu.h"
 #include "port/mod_save.h"
 
@@ -35,6 +36,12 @@ int Item_IsEquipment(s32 item); /* a weapon or worn: one of each at most */
 s32 Item_Limit(void);           /* one past the last item: ITEM_COUNT with no mods' items */
 s32 Item_TextNumber(s32 item);  /* the message that describes it (MSG_ITEM_TEXT_FIRST on) */
 s32 Item_SoundNumber(s32 weapon); /* PlayerState.weapon: the weapon whose sounds it makes, itself or the disc's it is like */
+
+/* ---- Lying in a map ------------------------------------------------------------------------------------------ */
+/* The model an item lies in the map slot with: the map's own, or for a mod's item (or one of the game's with a mod's
+   model) one that is brought there; NULL: there is none */
+ItemModelSource *Content_LyingModel(int slot, s32 item);
+void Content_ForgetLyingModels(int slot); /* MapItem_ClearMap */
 
 /* ---- The menus' entries ------------------------------------------------------------------------------------- */
 void Item_SetUpEntries(void);          /* Menu_Init: the mods' items' entries, as it sets the game's own up */

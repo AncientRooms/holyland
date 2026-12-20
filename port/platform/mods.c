@@ -15,6 +15,7 @@
 #include "cJSON.h"
 #include "content_open.h"
 #include "custom_map.h"
+#include "port/content.h"
 #include "map_changes.h"
 #include "port/mods.h"
 #include "port/mods_install.h"
@@ -759,6 +760,9 @@ static void gather_map_changes(const char *folder, int mod) {
     free(names);
 }
 
+static int add_map_message(const char *text);
+static const MapGame map_game = {read_member, port_content_item_number, add_map_message};
+
 /* every mod's changes to `map`, in the mods' order */
 static void apply_map_changes(int map) {
     MapChanges changes[MAP_CHANGES_MAX];
@@ -783,7 +787,7 @@ static void apply_map_changes(int map) {
         map_problems++;
         return;
     }
-    made = map_changes_apply(data, size, changes, count, read_member, &made_size);
+    made = map_changes_apply(data, size, changes, count, &map_game, &made_size);
     for (i = 0; i < count; i++) {
         map_problems += !changes[i].applied;
     }
@@ -878,15 +882,38 @@ static void gather_content(const char *path, int mod) {
     free(json);
 }
 
+/* A file in an applied mod's folder: nothing outside it, whatever the path says */
+static unsigned char *read_mod_file(const char *mod, const char *path, size_t *size) {
+    char whole[2420];
+    int i;
+
+    if (path[0] == 0 || path[0] == '/' || strstr(path, "..") != NULL || strpbrk(path, "\\:") != NULL) {
+        return NULL;
+    }
+    for (i = 0; i < port_mods_count(); i++) {
+        const PortMod *one = port_mods_get(i);
+
+        if (one->applied && strcmp(one->id, mod) == 0) {
+            return snprintf(whole, sizeof(whole), "%s/%s", one->folder, path) < (int)sizeof(whole) ?
+                       read_whole(whole, size, MEMBER_MAX_BYTES) : NULL;
+        }
+    }
+    return NULL;
+}
+
+unsigned char *port_content_lying_model(int kind, size_t *size) {
+    return map_item_model(read_member, kind, size);
+}
+
 static void build_content(void) {
-    static const ContentGame game = {read_member, port_disc_replace_member, add_map_message, write_item_name};
+    static const ContentGame game = {read_member, port_disc_replace_member, add_map_message, write_item_name,
+                                     port_disc_add_member, read_mod_file};
 
     content_build(&game);
 }
 
 /* All are made before any is put in: they take objects and sounds from the disc's maps, whatever numbers they have */
 static void build_own_maps(void) {
-    static const CustomMapGame game = {read_member, add_map_message};
     int i;
 
     for (i = 0; i < CUSTOM_MAP_NUMBERS; i++) {
@@ -896,7 +923,7 @@ static void build_own_maps(void) {
         if (map->json == NULL) {
             continue;
         }
-        map->file = custom_map_build(&map->source, &game, &map->size, problem, sizeof(problem));
+        map->file = custom_map_build(&map->source, &map_game, &map->size, problem, sizeof(problem));
         if (map->file == NULL) {
             fprintf(stderr, "[mods] %s: map %03d is left out: %s\n", mod_id_at(map->mod), i, problem);
             map_problems++;

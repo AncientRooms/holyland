@@ -1,5 +1,6 @@
 // Mods' items (port/content): numbers, the tables made longer, changes, shops, and what is wrong told and left out.
 #include <cstdio>
+#include <algorithm>
 #include <cstring>
 #include <string>
 
@@ -109,6 +110,36 @@ static void changes_and_shops() {
     check(lines.size() == 3 && lines[2].shop == 4 && lines[2].item == 380 && lines[2].stock == -1 && lines[2].price == 0, "another mod's item");
 }
 
+static void models() {
+    Game game;
+    std::vector<ModelOfItem> asked;
+    game.tools.make_model = [&asked](const ModelOfItem &model) {
+        asked.push_back(model);
+        return model.path == "bad.glb" ? std::string("it is bad") : std::string();
+    };
+    Content content;
+    content.add("m", R"({"format": 1, "items": {"sword": {"like": 183, "model": "sword.glb"}, "lamp": {"like": 6, "model": "bad.glb"},
+        "odd": {"like": 6, "model": 3}}, "changes": {"6": {"model": "herb.glb"}}})", game.tools);
+    content.build(game.tables, game.tools);
+    const auto file_number = [&game](int item) { return get16(game.row(ItemTable::name, item) + 0x30); };
+    const auto made = [&asked](const char *path) {
+        const auto found = std::find_if(asked.begin(), asked.end(), [&](const ModelOfItem &m) { return m.path == path; });
+        return found != asked.end() ? *found : ModelOfItem{"", "", -1, -1, -1};
+    };
+    // (the changes first; then the mod's items by name: lamp 380, odd 381, sword 382)
+    check(asked.size() == 3, "a model asked for of each with a file's name");
+    check(made("herb.glb").like == 6 && made("herb.glb").number == PORT_CONTENT_FIRST_MODEL && file_number(6) == PORT_CONTENT_FIRST_MODEL,
+          "a change gives one of the game's a model");
+    const ModelOfItem sword = made("sword.glb");
+    check(sword.mod == "m" && sword.like == 183 && sword.like_number == file_number(183) && sword.number == PORT_CONTENT_FIRST_MODEL + 1 &&
+              file_number(382) == sword.number,
+          "the sword's, like the katana's, with its files' number");
+    check(made("bad.glb").like_number == PORT_CONTENT_FIRST_MODEL && file_number(380) == PORT_CONTENT_FIRST_MODEL &&
+              game.told("m/lamp: its model bad.glb is left out: it is bad"),
+          "a bad one is told, and the like's kept (the herb's, as changed)");
+    check(game.told("m/odd: its model is left out") && file_number(381) == PORT_CONTENT_FIRST_MODEL, "a model that is not a name");
+}
+
 static void what_is_wrong() {
     Game game;
     Content content;
@@ -148,6 +179,7 @@ static void thousands() {
 int main() {
     items_are_made();
     changes_and_shops();
+    models();
     what_is_wrong();
     thousands();
     std::printf("%d of %d checks failed\n", failed, checks);

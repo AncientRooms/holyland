@@ -25,6 +25,7 @@ struct Surface {
     std::string name;    // a collision surface's ("floor"), "" for a model's
     int picture = -1;    // which of Models::pictures, -1 none
     Blending blending = Blending::none;
+    bool metal = false;  // (read_glb: its maker says it is)
     std::vector<Vertex> vertices;
     std::vector<std::uint32_t> triangles; // three indices each
 };

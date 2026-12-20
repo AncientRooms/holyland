@@ -38,6 +38,10 @@ std::set<int> lying_items(const MapFile &map, DiscFiles &disc);
 // A copy of a record of map `number`'s list at the end of the same list of `to`, with what it is shown with. It has no
 // scripts, no id and no rooms it alone is seen from, and is there from the start. What `to` has already is used again.
 Problem import_record(DiscFiles &disc, MapContents &to, ListId list, int number, std::size_t index);
+// The model a kind of item lies on the ground with: a mod's (item_model_file), or from whichever map of the disc has it
+std::optional<TexturedModel> item_model(DiscFiles &disc, std::uint16_t kind);
+// The file that a mod's item's is in, "item/i10000.lying": the model, then its textures
+std::string item_model_file(int kind);
 // The model item `item` lies on the ground with, from whichever map of the disc has it
 Problem import_item_model(DiscFiles &disc, MapContents &to, int item);
 

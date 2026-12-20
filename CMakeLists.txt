@@ -308,7 +308,7 @@ add_library(kf4_map_file STATIC port/map_file/map_file.cpp port/map_file/map_cha
             port/map_file/map_contents.cpp port/map_file/strips.cpp port/map_file/model_write.cpp
             port/map_file/texture_pack.cpp port/map_file/script_text.cpp port/map_file/png_read.cpp
             port/map_file/gltf_read.cpp port/map_file/map_json.cpp port/map_file/asset_import.cpp
-            port/map_file/custom_map.cpp)
+            port/map_file/custom_map.cpp port/map_file/item_model.cpp)
 target_include_directories(kf4_map_file PUBLIC port/map_file
                            PRIVATE port/include third_party/cjson third_party/libchdr)
 target_link_libraries(kf4_map_file PRIVATE kf4_mod_link kf4_gsn_vram kf4_chdr) # (sha256.cpp; textures; miniz's PNGs)
@@ -323,8 +323,10 @@ if(NOT MSVC)
 endif()
 target_link_libraries(kf4_port PRIVATE kf4_map_file)
 # what mods add to the items (port/include/port/content.h): C++20
-add_library(kf4_content STATIC port/content/content.cpp port/content/item_fields.cpp port/content/content_open.cpp)
+add_library(kf4_content STATIC port/content/content.cpp port/content/item_fields.cpp port/content/content_open.cpp
+            port/content/item_model_files.cpp)
 target_include_directories(kf4_content PUBLIC port/content port/include third_party/cjson)
+target_link_libraries(kf4_content PRIVATE kf4_map_file)
 set_target_properties(kf4_content PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 if(NOT MSVC)
     target_compile_options(kf4_content PRIVATE -Wall -Wextra -Wshadow)
@@ -822,7 +824,7 @@ target_sources(game_data PRIVATE game/map_additions.c)
 # what mods add to a save, kept out of the game's own image (port/include/port/mod_save.h; core.patch)
 target_sources(game_data PRIVATE game/mod_save.c)
 # the items mods add, for the game's code (game/content.h; in every folder's patch that asks what an item is)
-target_sources(game_data PRIVATE game/content.c)
+target_sources(game_data PRIVATE game/content.c game/lying_models.c)
 # Smith Job Timers: the smith's Receive list with the time left (game/smith_jobs.c; ui.patch)
 target_sources(game_data PRIVATE game/smith_jobs.c)
 # the font layout of the disc's release (game/release_text.h; ui.patch)
@@ -1149,7 +1151,7 @@ if(KF4_HOOK_FLAGS AND NOT WIN32)
 endif()
 
 # A map's file taken apart and put together, and mods' changes to it, and the map editor's export (port/map_file), on a made-up map
-foreach(name map_file map_changes map_export map_write custom_map script_text)
+foreach(name map_file map_changes map_export map_write custom_map script_text item_model)
     add_executable(${name}_test tests/${name}_test.cpp third_party/cjson/cJSON.c)
     target_include_directories(${name}_test PRIVATE port/include third_party/cjson)
     target_link_libraries(${name}_test PRIVATE kf4_map_file kf4_mod_link)

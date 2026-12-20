@@ -3,7 +3,7 @@
      {
        "format": 1,
        "items": {
-         "blood_katana": { "like": 183, "name": "Blood Katana", "text": "It is thirsty.",
+         "blood_katana": { "like": 183, "name": "Blood Katana", "text": "It is thirsty.", "model": "models/katana.glb",
                            "attack": [40, 0, 10, 0, 0, 0, 0, 0, 0], "weight": 1.2, "reach": 320 },
          "iron_key":     { "like": 47, "name": "Iron Key", "text": "Cold to the touch." }
        },
@@ -14,6 +14,9 @@
    items    the mod's own, each by a name of small letters, digits and _: "<mod>/<name>" everywhere outside the mod. An
             item is first a copy of the game's item `like` (0 to 379; what kind of thing it is, the model and the sounds
             come from there), then has the fields given here. The fields are the table in port/content/item_fields.cpp.
+            "model" is a glTF file in the mod's folder, made into the models the game has of an item: on the ground, in
+            the menus, a weapon's in the hand and a weapon's or shield's on the doll (port/map_file/item_model.hpp says
+            how it is to be). What it cannot give, such as armour on the doll, stays that of the item it is like.
    changes  the game's own items by number: only the fields given change. Two mods may change one item; where they
             change one field, the later mod's is used.
    shops    by the number a script opens it with (open_trade), 0 to 4: what the shop has of an item when a game begins ("endless":
@@ -28,6 +31,8 @@
 #ifndef PORT_CONTENT_H
 #define PORT_CONTENT_H
 
+#include <stddef.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -35,6 +40,7 @@ extern "C" {
 #define PORT_CONTENT_DISC_ITEMS 380
 #define PORT_CONTENT_ITEM_ROOM 4096 /* numbers there are (ITEM_ROOM, item/item.h) */
 #define PORT_CONTENT_SHOPS 5
+#define PORT_CONTENT_FIRST_MODEL 10000 /* LevelDef.file_number: from here on the files are made from mods' models */
 #define PORT_CONTENT_ENDLESS 255
 
 /* One past the last item: 380 with no mods' items */
@@ -47,6 +53,10 @@ int port_content_item_text(int item);
 const char *port_content_item_name(int item);
 /* The number of "<mod>/<name>", or of "23" for one of the game's own; -1: there is none now */
 int port_content_item_number(const char *name);
+
+/* The model the items of a kind (LevelDef.file_number) lie on the ground with, a mod's or the disc's, as a map's file has
+   it: malloc'd, NULL: there is none. Reads the disc: not for every frame. */
+unsigned char *port_content_lying_model(int kind, size_t *size);
 
 typedef struct {
     int shop;  /* 0 to 4, as open_trade has it */
