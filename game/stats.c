@@ -57,43 +57,17 @@ extern SpritePacket *main_parts, *status_parts, *equip_parts, *item_parts, *reco
 
 /* ---- Names, from the game's own tables ---------------------------------------------------------- */
 
-/* The game's text code (docs GAME_DATA.md, "The text code"): 0x08xx a Latin character, 0x8000 a line
-   break, 0xFFFF the end; anything else (a Japanese glyph) shows as '?' */
-static void decode_text(const u16 *text, int most_codes, char *out, size_t size) {
-    size_t at = 0;
-    int i;
-
-    for (i = 0; i < most_codes && at + 1 < size; i++) {
-        u16 code = text[i];
-
-        if (code == 0xFFFF) {
-            break;
-        }
-        if (code == 0) {
-            continue;
-        }
-        if ((code & 0xFF00) == 0x0800) {
-            out[at++] = (char)((code & 0xFF) + 0x20);
-        } else if (code == 0x8000) {
-            out[at++] = ' ';
-        } else {
-            out[at++] = '?';
-        }
-    }
-    out[at] = 0;
-}
-
 static void item_name(int item, char *out, size_t size) {
     out[0] = 0;
     if (item >= 0 && item < ITEM_COUNT) {
-        decode_text((const u16 *)&item_name_defs[item], 0x30 / 2, out, size);
+        port_game_text((const u16 *)&item_name_defs[item], 0x30 / 2, out, size);
     }
 }
 
 static void spell_name(int id, char *out, size_t size) {
     out[0] = 0;
     if (id > 0 && id < 0x100) {
-        decode_text((const u16 *)&fx_table[id], 0x34 / 2, out, size);
+        port_game_text((const u16 *)&fx_table[id], 0x34 / 2, out, size);
     }
 }
 

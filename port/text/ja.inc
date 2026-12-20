@@ -841,7 +841,7 @@
 {"Restores %d %s", "%d %sを回復"},
 {"Teaches %s. Max MP +%d permanently", "%sを覚える。最大MP +%d（永続）"},
 {"No spell left to teach. Max MP +%d permanently", "覚える魔法はもうない。最大MP +%d"},
-{"Shot by %s and %d more", "%sほか%d種の矢で発射"},
+{"Shot by %s and %d more", "%sほか%d種の弓で発射"},
 {"Shot by %s", "%sで発射"},
 {"Ammunition", "矢弾"},
 {"Physical Power +10%% for 60 s", "60秒間、体力 +10%%"},
