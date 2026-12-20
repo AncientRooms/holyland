@@ -77,11 +77,14 @@ static func forget_exports() -> void:
 func play(map: int, position: Array, heading: float, mods: String) -> bool:
 	stop()
 	var place := "%d@%s,%s,%s,%s" % [map, position[0], position[1], position[2], heading]
+	# (found first: the launcher's disc and build are in the person's own data folder, not the one set below)
+	var program := path(PROGRAM)
+	var arguments := ["--disc", path(DISC), "--mods", ProjectSettings.globalize_path(mods), "--teleport", place,
+			"--invincible", "--saves", "none"]
 	# settings like the person's own, but quick saves, explored maps and the rest kept apart from theirs
 	var before := OS.get_environment("KF4_DATA_DIR")
 	OS.set_environment("KF4_DATA_DIR", _play_folder())
-	var pipes := OS.execute_with_pipe(path(PROGRAM), ["--disc", path(DISC), "--mods",
-			ProjectSettings.globalize_path(mods), "--teleport", place, "--invincible", "--saves", "none"])
+	var pipes := OS.execute_with_pipe(program, arguments)
 	if before == "":
 		OS.unset_environment("KF4_DATA_DIR")
 	else:

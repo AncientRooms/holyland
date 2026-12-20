@@ -23,7 +23,6 @@ func _ready() -> void:
 func _run() -> void:
 	await _frames(20)
 	Game.choose_path(Game.PROGRAM, OS.get_environment("TEST_KF4"))
-	Game.choose_path(Game.DISC, OS.get_environment("TEST_DISC"))
 	var dock: Dock = EditorInterface.get_base_control().find_children("Holyland", "VBoxContainer", true, false)[0]
 	dock._list_maps()
 	_check("the maps are listed", dock._all_maps.size() > 50)

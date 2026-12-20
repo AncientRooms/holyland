@@ -5,6 +5,7 @@ them again (tests/map_editor/test.gd). Works on a copy in a temporary folder wit
   tools/map_editor_test.py --godot <Godot 4.4 or newer> --kf4 out/linux-clang/kf4 --disc <image> [--maps 99,0]
 """
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -43,9 +44,12 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="map_editor_test_") as folder:
         work = Path(folder)
         copy_project(work / "project")
-        env = dict(os.environ, TEST_KF4=str(Path(args.kf4).resolve()), TEST_DISC=str(Path(args.disc).resolve()),
+        env = dict(os.environ, TEST_KF4=str(Path(args.kf4).resolve()),
                    TEST_MAPS=args.maps, TEST_PLAY="1" if args.play else "", XDG_CONFIG_HOME=str(work / "config"), XDG_DATA_HOME=str(work / "data"),
                    XDG_CACHE_HOME=str(work / "cache"), KF4_DATA_DIR=str(work / "holyland"))
+        # the disc is found as a player's is: the launcher's, not one chosen in the dock
+        (work / "holyland").mkdir()
+        (work / "holyland/launcher.json").write_text(json.dumps({"disc": str(Path(args.disc).resolve())}))
         log = work / "godot.log"
         with log.open("w") as out:
             godot = subprocess.Popen([args.godot, "--headless", "--editor", "--path", str(work / "project")], env=env,
