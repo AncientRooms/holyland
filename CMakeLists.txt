@@ -905,6 +905,7 @@ target_include_directories(kf4_port PRIVATE ${CMAKE_BINARY_DIR})
 # through VU1 (vif1.c and vu1.c, built in), on paraLLEl-GS
 if(TARGET kf4_gs)
     add_executable(kf4-gsreplay tools/gsreplay/gsreplay.c port/platform/vif1.c port/platform/vu1.c
+                   port/platform/file_replace.c
         port/platform/vu1_hle.c port/platform/vu1_hle_280.c port/platform/vu1_hle_5a0.c port/platform/vu1_hle_700.c port/platform/video.c port/platform/refresh_clock.c port/platform/adaptive_sync.c port/platform/lz4_block.c)
     target_include_directories(kf4-gsreplay PRIVATE port/include port/gs/shared port/gs/pc port/gs/scene)
     target_compile_options(kf4-gsreplay PRIVATE ${KF4_GAME_FLAGS})

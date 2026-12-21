@@ -68,6 +68,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 #include "port/antialias.h"
 #include "port/debug.h"
@@ -113,14 +119,18 @@ void *ee_hw_ptr(uint32_t ee_address) {
 
 /* vu1.c times its runs with these (the VU1 line of --mode vif) */
 uint64_t port_ticks(void) {
-    struct timespec t;
-
 #ifdef _WIN32
-    timespec_get(&t, TIME_UTC);
+    LARGE_INTEGER ticks, frequency;
+    QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&ticks);
+    /* Split off whole seconds before scaling to avoid overflow. */
+    return (uint64_t)(ticks.QuadPart / frequency.QuadPart) * 1000000000ULL
+         + (uint64_t)(ticks.QuadPart % frequency.QuadPart) * 1000000000ULL / frequency.QuadPart;
 #else
+    struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
-#endif
     return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
+#endif
 }
 
 /* video.c's picture queue times pictures with this */
