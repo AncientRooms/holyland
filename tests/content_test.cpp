@@ -211,7 +211,12 @@ static void creatures() {
                       "Bad": {"like": 5}, "far": {"like": 256}, "odd": {"like": 5, "wings": 2},
                       "shaped": {"like": 5, "model": "bodies/shaped.glb", "actions": {"0": "Stand", "3": "Walk", "4": "Fly", "40": "Walk"}},
                       "unshaped": {"like": 5, "model": "bodies/none.glb"},
-                      "mindful": {"like": 5, "thinks": true, "behaviour": "scripts/mind.gd"}, "mindless": {"like": 5, "thinks": true}},
+                      "mindful": {"like": 5, "thinks": true, "behaviour": "scripts/mind.gd",
+                                  "melee": [null, {"weight": 9, "hits": [{"attack": [1, 2, 3, 4, 5, 6, 7, 8, -9], "mp_damage": 5,
+                                                                          "frames": [10, 20], "knockback": 1}, null, {"half_arc": 45}]},
+                                            {"claws": 1}],
+                                  "ranged": [{"delay": 4, "shots": [{"point": 7, "frame": 12}]}, 3, {}, {}]},
+                      "mindless": {"like": 5, "thinks": true}},
         "creature_changes": {"5": {"experience": 77, "behaviour": "scripts/five.gd"}, "300": {"experience": 1}}})",
                       game.tools),
           "a mod with creatures is taken");
@@ -237,6 +242,22 @@ static void creatures() {
     check(mindful[2] == PORT_CONTENT_SCRIPT_MIND && chr[static_cast<std::size_t>(lord) * kRecord + 2] == chr[5 * kRecord + 2],
           "a kind that thinks has the script's entity type; the others their like's");
     check(game.told("mindless") && game.told("no behaviour"), "  one that thinks with no behaviour is told");
+    {
+        const std::uint8_t *like = chr.data() + 5 * kRecord;
+        const std::uint8_t *second = mindful + 0x240 + 0x88, *hit = second + 0x10;
+        check(std::equal(like + 0x240, like + 0x2C8, mindful + 0x240) && second[0] == 9 && second[1] == like[0x2C8 + 1],
+              "a melee attack left null is the like's; one given changes only its fields");
+        check(get16(hit) == 1 && get16(hit + 16) == -9 && hit[0x1F] == 5 && (hit[0x1E] & 3) == 3 && get16(hit + 0x24) == 10 &&
+                  get16(hit + 0x26) == 20,
+              "  its hit's attack, MP taken (and taking it), knockback and frames");
+        check(std::equal(like + 0x2C8 + 0x38, like + 0x2C8 + 0x60, second + 0x38) && get16(second + 0x60 + 0x22) == 45,
+              "  a hit left null is the like's; another changes");
+        check(mindful[0x3D8 + 2] == 4 && mindful[0x3D8 + 0x10 + 1] == 7 && get16(mindful + 0x3D8 + 0x12) == 12 &&
+                  mindful[0x3D8 + 0x10] == like[0x3D8 + 0x10],
+              "  a ranged attack and its shot's point and frame");
+        check(game.told("claws") && game.told("ranged 2 is left out") && game.told("only the first 3"),
+              "  a field of none, an attack not an object and too many are told");
+    }
     const std::uint8_t *shaped = chr.data() + static_cast<std::size_t>(content.creatures().number("m/shaped")) * kRecord;
     const std::uint8_t *unshaped = chr.data() + static_cast<std::size_t>(content.creatures().number("m/unshaped")) * kRecord;
     check(bodies.size() == 1 && bodies[0].like_file == (chr[5 * kRecord] | chr[5 * kRecord + 1] << 8) && bodies[0].mod == "m" &&

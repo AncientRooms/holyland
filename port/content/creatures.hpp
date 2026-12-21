@@ -68,6 +68,9 @@ private:
                     std::uint8_t *record, const Problem &problem) const;
     // "model" made the kind's file, and "actions" set to its motions
     void set_body(const Kind &kind, std::uint8_t *record, const MakeBody &make_body, const Problem &problem);
+    // "melee" or "ranged": the kind's attack records of `attacks`, from content.json's list
+    static void set_attacks(const std::string &what, const AttackRecords &attacks, const cJSON *list, const Names &names,
+                            std::span<std::uint8_t> record, const Problem &problem);
     // "thinks": its entity type the one whose think is its behaviour's
     static void set_mind(const std::string &what, const cJSON *json, std::uint8_t *record, const Problem &problem);
 

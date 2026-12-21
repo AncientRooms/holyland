@@ -43,6 +43,20 @@ std::span<const ParamField> creature_fields();
 // A magic's, in ParamTable::magic (content.json's "magic" and "magic_changes")
 std::span<const ParamField> magic_fields();
 
+// A creature's attacks (content.json's "melee" and "ranged"): a list of up to `count` records lying one after the other
+// from `first` in its record, each an object of `fields` (their offsets from the record's start), and with a list of up
+// to three `parts` ("hits", "shots") lying from `parts_first` in it. A record or part left out, or null, is the like's.
+struct AttackRecords {
+    const char *name;
+    std::size_t first, size;
+    int count;
+    std::span<const ParamField> fields;
+    const char *parts;
+    std::size_t parts_first, part_size;
+    std::span<const ParamField> part_fields;
+};
+std::span<const AttackRecords> creature_attacks();
+
 // Finds what a file names: -1 when there is no such thing
 struct Names {
     virtual int number(std::string_view item) const = 0;

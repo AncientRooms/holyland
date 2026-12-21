@@ -85,6 +85,51 @@ constexpr ParamField kCreatureFields[] = {
     {.name = "size", .table = ParamTable::creature, .offset = 0xD2, .is = Is::byte, .least = 10, .most = 255}, // percent
 };
 
+// (decomp: EntityParamsUnk240, entity/entity.h) a melee attack: the kind's own AI draws it by weight when the player is in
+// its reach; a creature whose script thinks (game/verdot_creature.h) does it when told. Its motion is action 20 + n.
+constexpr ParamField kMeleeFields[] = {
+    {.name = "weight", .table = ParamTable::creature, .offset = 0x00, .is = Is::byte, .most = 255}, // 0: never drawn
+    {.name = "turn_until", .table = ParamTable::creature, .offset = 0x01, .is = Is::byte, .most = 255}, // frame: turns to the player before it
+    {.name = "delay", .table = ParamTable::creature, .offset = 0x02, .is = Is::byte, .most = 255}, // frames before the next attack
+    {.name = "hit_until", .table = ParamTable::creature, .offset = 0x03, .is = Is::byte, .most = 255}, // frame the hit window ends on
+    {.name = "reach", .table = ParamTable::creature, .offset = 0x04, .is = Is::number, .count = 2}, // nearest (0: none), farthest
+    {.name = "widest_angle", .table = ParamTable::creature, .offset = 0x08, .is = Is::real, .most = 3.15}, // radians off its heading
+    {.name = "armour_worn", .table = ParamTable::creature, .offset = 0x0C, .is = Is::byte, .most = 255}, // the player's piece it wears
+    {.name = "heading_offset", .table = ParamTable::creature, .offset = 0x0E, .is = Is::signed_number, .least = -180, .most = 180}, // degrees
+};
+// (EntityParamsUnk240Part) one of its three hits: the player in its arc and reach during its frames is hit
+constexpr ParamField kMeleeHitFields[] = {
+    // slash, strike, stab, fire, earth, wind, water, light, dark: as a weapon's "attack"
+    {.name = "attack", .table = ParamTable::creature, .offset = 0x00, .is = Is::signed_number, .count = 9, .least = -999, .most = 999},
+    {.name = "ailments", .table = ParamTable::creature, .offset = 0x12, .is = Is::number, .count = 4, .most = 100}, // percent, less the player's defence
+    {.name = "knockback", .table = ParamTable::creature, .offset = 0x1E, .is = Is::bits, .most = 1, .shift = 0, .width = 1},
+    {.name = "mp_damage", .table = ParamTable::creature, .offset = 0x1F, .is = Is::byte, .most = 255}, // (Creatures: turns on bit 1 of 0x1E)
+    {.name = "reach", .table = ParamTable::creature, .offset = 0x20, .is = Is::number, .most = 9999}, // beyond its own radius
+    {.name = "half_arc", .table = ParamTable::creature, .offset = 0x22, .is = Is::number, .most = 180}, // degrees
+    {.name = "frames", .table = ParamTable::creature, .offset = 0x24, .is = Is::number, .count = 2}, // first (0: no hit), last
+};
+// (EntityParamsUnk3D8Array) a ranged attack: its motion is action 23 + n
+constexpr ParamField kRangedFields[] = {
+    {.name = "weight", .table = ParamTable::creature, .offset = 0x00, .is = Is::byte, .most = 255},
+    {.name = "turn_until", .table = ParamTable::creature, .offset = 0x01, .is = Is::byte, .most = 255},
+    {.name = "delay", .table = ParamTable::creature, .offset = 0x02, .is = Is::byte, .most = 255},
+    {.name = "reach", .table = ParamTable::creature, .offset = 0x04, .is = Is::number, .count = 2},
+    {.name = "widest_angle", .table = ParamTable::creature, .offset = 0x08, .is = Is::real, .most = 3.15},
+    {.name = "heading_offset", .table = ParamTable::creature, .offset = 0x0E, .is = Is::signed_number, .least = -180, .most = 180},
+};
+// (EntityParamsUnk3D8Launch) one of its three shots, launched on its frame from a point of the model
+constexpr ParamField kShotFields[] = {
+    {.name = "effect", .table = ParamTable::creature, .offset = 0x00, .is = Is::byte, .most = 255}, // param/sfx.prm's, as a magic's
+    {.name = "point", .table = ParamTable::creature, .offset = 0x01, .is = Is::byte, .most = 255}, // 255: from its middle, ahead
+    {.name = "frame", .table = ParamTable::creature, .offset = 0x02, .is = Is::number}, // 0: no shot
+};
+constexpr AttackRecords kAttacks[] = {
+    {.name = "melee", .first = 0x240, .size = 0x88, .count = 3, .fields = kMeleeFields, .parts = "hits", .parts_first = 0x10,
+     .part_size = 0x28, .part_fields = kMeleeHitFields},
+    {.name = "ranged", .first = 0x3D8, .size = 0x1C, .count = 3, .fields = kRangedFields, .parts = "shots", .parts_first = 0x10,
+     .part_size = 0x04, .part_fields = kShotFields},
+};
+
 // (decomp: FxTableEntry, effect/effect.h) what the first of a magic's three hit checks does, then what casting it does
 // to the player
 constexpr std::size_t kHit = 0x34, kStats = 0xAC;
@@ -166,6 +211,10 @@ std::span<const ParamField> item_fields() {
 
 std::span<const ParamField> creature_fields() {
     return kCreatureFields;
+}
+
+std::span<const AttackRecords> creature_attacks() {
+    return kAttacks;
 }
 
 std::span<const ParamField> magic_fields() {

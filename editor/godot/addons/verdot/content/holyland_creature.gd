@@ -45,6 +45,13 @@ extends Resource
 ## Frames it waits after an attack before the next
 @export_range(-1, 255) var attack_delay := -1
 
+@export_group("Attacks")
+## Its three melee attacks (action 20 + n), each as port/content/param_fields.cpp's creature_attacks names their fields:
+## {"weight": 10, "hits": [{"attack": [20, 0, 0, 0, 0, 0, 0, 0, 0], "frames": [8, 14]}]}; an empty one is the like's
+@export var melee: Array[Dictionary] = []
+## Its three ranged attacks (action 23 + n): {"shots": [{"effect": 12, "point": 3, "frame": 10}]}
+@export var ranged: Array[Dictionary] = []
+
 @export_group("Body")
 ## A glTF file (.glb) of a body of its own: skeleton, skin, points and animations, made as
 ## port/map_file/creature_gltf.hpp says ("Copy a Game's Creature" gives one to start from); empty: the body of the kind
@@ -75,6 +82,10 @@ func fields(names: Callable) -> Dictionary:
 		out["resistances"] = Array(resistances)
 	if thinks:
 		out["thinks"] = true
+	for field: String in ["melee", "ranged"]:
+		var attacks: Array[Dictionary] = get(field)
+		if not attacks.is_empty():
+			out[field] = attacks.duplicate(true)
 	if model != "" and not changes_the_game_s and not actions.is_empty():
 		var named := {}
 		for action: int in actions:

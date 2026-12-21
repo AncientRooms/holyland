@@ -120,6 +120,12 @@ void Creatures::set_fields(const std::string &what, const std::string &mod, cons
         if (name == "like" || name == "behaviour" || name == "name" || name == "model" || name == "actions" || name == "thinks") {
             continue;
         }
+        const auto attacks = creature_attacks();
+        if (const auto attack = std::find_if(attacks.begin(), attacks.end(), [&](const AttackRecords &a) { return name == a.name; });
+            attack != attacks.end()) {
+            set_attacks(what + ": " + attack->name, *attack, value, names, std::span(record, kRecord), problem);
+            continue;
+        }
         const auto fields = creature_fields();
         const auto field = std::find_if(fields.begin(), fields.end(), [&](const ParamField &f) { return name == f.name; });
         if (field == fields.end()) {
@@ -130,6 +136,71 @@ void Creatures::set_fields(const std::string &what, const std::string &mod, cons
             problem(what + ": \"" + std::string(name) + "\" is left out: " + wrong);
         }
     }
+}
+
+namespace {
+
+// The fields of one object of a list into `to`: every one of them one of `fields`
+void set_object(const std::string &what, std::span<const ParamField> fields, const cJSON *object, const Names &names,
+                std::span<std::uint8_t> to, const char *parts, const Problem &problem) {
+    for (const cJSON *value = object->child; value != nullptr; value = value->next) {
+        const std::string_view name = value->string;
+        if (parts != nullptr && name == parts) {
+            continue; // (set_attacks)
+        }
+        const auto field = std::find_if(fields.begin(), fields.end(), [&](const ParamField &f) { return name == f.name; });
+        if (field == fields.end()) {
+            problem(what + ": \"" + std::string(name) + "\" is left out: it has no such field");
+        } else if (const std::string wrong = set_field(*field, value, names, to); !wrong.empty()) {
+            problem(what + ": \"" + std::string(name) + "\" is left out: " + wrong);
+        }
+    }
+}
+
+// A list's objects, each into its own of `count` places of `size` from `first`; a null or a list too long is told
+template <typename Each>
+void for_each_listed(const std::string &what, const cJSON *list, int count, const Problem &problem, Each each) {
+    if (!cJSON_IsArray(list)) {
+        problem(what + " is left out: it is a list of objects");
+        return;
+    }
+    if (cJSON_GetArraySize(list) > count) {
+        problem(what + ": only the first " + std::to_string(count) + " are used");
+    }
+    int n = 0;
+    for (const cJSON *object = list->child; object != nullptr && n < count; object = object->next, n++) {
+        if (cJSON_IsNull(object)) {
+            continue; // (the like's)
+        }
+        if (!cJSON_IsObject(object)) {
+            problem(what + " " + std::to_string(n + 1) + " is left out: it is an object or null");
+            continue;
+        }
+        each(n, object);
+    }
+}
+
+} // namespace
+
+void Creatures::set_attacks(const std::string &what, const AttackRecords &attacks, const cJSON *list, const Names &names,
+                            std::span<std::uint8_t> record, const Problem &problem) {
+    constexpr std::size_t kTakesMp = 0x1E, kMpDamage = 0x1F; // (a melee hit's: mp_damage counts only with bit 1 set)
+    for_each_listed(what, list, attacks.count, problem, [&](int n, const cJSON *object) {
+        const std::string one = what + " " + std::to_string(n + 1);
+        const std::span<std::uint8_t> to = record.subspan(attacks.first + attacks.size * static_cast<std::size_t>(n), attacks.size);
+        set_object(one, attacks.fields, object, names, to, attacks.parts, problem);
+        const cJSON *parts = cJSON_GetObjectItemCaseSensitive(object, attacks.parts);
+        if (parts == nullptr) {
+            return;
+        }
+        for_each_listed(one + ": " + attacks.parts, parts, 3, problem, [&](int p, const cJSON *part) {
+            const std::span<std::uint8_t> at = to.subspan(attacks.parts_first + attacks.part_size * static_cast<std::size_t>(p), attacks.part_size);
+            set_object(one + ": " + attacks.parts + " " + std::to_string(p + 1), attacks.part_fields, part, names, at, nullptr, problem);
+            if (std::string_view(attacks.name) == "melee" && cJSON_GetObjectItemCaseSensitive(part, "mp_damage") != nullptr) {
+                at[kTakesMp] = static_cast<std::uint8_t>(at[kMpDamage] != 0 ? at[kTakesMp] | 2 : at[kTakesMp] & ~2);
+            }
+        });
+    });
 }
 
 void Creatures::set_body(const Kind &kind, std::uint8_t *record, const MakeBody &make_body, const Problem &problem) {

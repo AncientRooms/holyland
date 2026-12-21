@@ -42,7 +42,10 @@
                      an action not named plays the animation of the like's number for it, or the first when the body
                      has fewer. "thinks": true makes its behaviour its mind: the like's code no longer runs, and each
                      frame the behaviour's on_think gives it orders (game/verdot_creature.h); its attacks, guard,
-                     senses, hurt and death are still the game's, from its fields.
+                     senses, hurt and death are still the game's, from its fields. "melee" and "ranged": its three
+                     attacks of each (action 20 + n and 23 + n), as a list of objects of the fields in
+                     param_fields.cpp's creature_attacks; a melee attack's "hits" and a ranged one's "shots" a list of
+                     three likewise; a null, or one left out, is the like's.
    creature_changes  the game's own kinds by number, as "changes" are for items; a "behaviour" too.
 
    magic          magic of the mod's own, named as items are: a copy of the game's row `like` of param/magic.prm (0 to
