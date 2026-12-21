@@ -1,5 +1,4 @@
 diff --git a/src/game/entity/entity.h b/src/game/entity/entity.h
-index c44b5a78c545a33d19d04a8c6a0c28b694f80594..7facba7eb11ae694d2bfae44786799e9c47507fb 100644
 --- a/src/game/entity/entity.h
 +++ b/src/game/entity/entity.h
 @@ -4,11 +4,13 @@
@@ -835,7 +834,6 @@ index c44b5a78c545a33d19d04a8c6a0c28b694f80594..7facba7eb11ae694d2bfae44786799e9
  void Entity_ResetAllLists(void);
  void Entity_FreeAllInGroup(int group_id);
 diff --git a/src/game/entity/entity_ai.c b/src/game/entity/entity_ai.c
-index 26e563eb1b3443ffb1440f955b1e647836ac1320..f4e10adebdab30b4b5f55a9b1dca627569a65480 100644
 --- a/src/game/entity/entity_ai.c
 +++ b/src/game/entity/entity_ai.c
 @@ -8,15 +8,18 @@
@@ -1123,7 +1121,6 @@ index 26e563eb1b3443ffb1440f955b1e647836ac1320..f4e10adebdab30b4b5f55a9b1dca6275
      }
      Packet_BeginGsRegisters();
 diff --git a/src/game/entity/entity_ai.h b/src/game/entity/entity_ai.h
-index 94806291e6060684310b2af73d4896051d5a8563..e681dedc472aa684c42325c2647422826d5bfccd 100644
 --- a/src/game/entity/entity_ai.h
 +++ b/src/game/entity/entity_ai.h
 @@ -26,7 +26,7 @@ void EntityAi_ShakeCamera(int float_value, int int_value);
@@ -1145,7 +1142,6 @@ index 94806291e6060684310b2af73d4896051d5a8563..e681dedc472aa684c42325c264742282
  int EntityAi_LookAtPlayer(Entity *entity, void *target, s32 mode, void *out, f32 range);
  /* Once the model is below y 10000 (fallen out of the map): frees its effects, clears flag bit 1 and returns
 diff --git a/src/game/entity/entity_ai_choice.c b/src/game/entity/entity_ai_choice.c
-index d76332a9d43b6ada15c9e45887fa745db51bea90..d872fd30459d1bf801a598d616c43db9e43fff41 100644
 --- a/src/game/entity/entity_ai_choice.c
 +++ b/src/game/entity/entity_ai_choice.c
 @@ -2,7 +2,9 @@
@@ -1251,7 +1247,6 @@ index d76332a9d43b6ada15c9e45887fa745db51bea90..d872fd30459d1bf801a598d616c43db9
          if (reach < distance) {
              result |= 1;
 diff --git a/src/game/entity/entity_ai_handlers.c b/src/game/entity/entity_ai_handlers.c
-index b1b6a3db1a94c8880a544816ecc88c8cc004f875..02ba6aa74791a20e6281ebc351c50664fd0ea825 100644
 --- a/src/game/entity/entity_ai_handlers.c
 +++ b/src/game/entity/entity_ai_handlers.c
 @@ -7,6 +7,7 @@
@@ -1318,7 +1313,6 @@ index b1b6a3db1a94c8880a544816ecc88c8cc004f875..02ba6aa74791a20e6281ebc351c50664
      EntityAiState *ai_state = &entity->ai_state;
      f32 direction[4];
 diff --git a/src/game/entity/entity_ai_handlers.h b/src/game/entity/entity_ai_handlers.h
-index b22aa66f2ed9edc85f193a3b86644bd5918d8771..406fcc3d95f51cfa8f3e898d0baf44a035215beb 100644
 --- a/src/game/entity/entity_ai_handlers.h
 +++ b/src/game/entity/entity_ai_handlers.h
 @@ -56,10 +56,10 @@ void EntityAi_OnHit(Entity *entity);
@@ -1335,7 +1329,6 @@ index b22aa66f2ed9edc85f193a3b86644bd5918d8771..406fcc3d95f51cfa8f3e898d0baf44a0
  /* The think function of state 1 (the player was noticed and is no longer): keeps walking to the player. */
  void EntityAi_ThinkPursue(Entity *entity, int extra);
 diff --git a/src/game/entity/entity_aim.c b/src/game/entity/entity_aim.c
-index b9b00213c82ca0a5d4136fba07f8d6f2c7d2f594..fdd5984549a892739062522e1221fc7899cb2e7b 100644
 --- a/src/game/entity/entity_aim.c
 +++ b/src/game/entity/entity_aim.c
 @@ -2,9 +2,11 @@
@@ -1497,7 +1490,6 @@ index b9b00213c82ca0a5d4136fba07f8d6f2c7d2f594..fdd5984549a892739062522e1221fc78
          return FALSE;
      }
 diff --git a/src/game/entity/entity_collision.c b/src/game/entity/entity_collision.c
-index 844612f8499f68ec1f052a2e71d11b62e655762c..00409ae09edd99e6251b768989fe786dde500598 100644
 --- a/src/game/entity/entity_collision.c
 +++ b/src/game/entity/entity_collision.c
 @@ -5,12 +5,13 @@
@@ -2552,7 +2544,6 @@ index 844612f8499f68ec1f052a2e71d11b62e655762c..00409ae09edd99e6251b768989fe786d
                              return COLLISION_RESULT->point[1] - point[1];
                          }
 diff --git a/src/game/entity/entity_collision.h b/src/game/entity/entity_collision.h
-index ec4439c89563faa6065889b01343678e84d49ae4..e405525f86bc4871cf9a281e83145e840cc0a37b 100644
 --- a/src/game/entity/entity_collision.h
 +++ b/src/game/entity/entity_collision.h
 @@ -42,7 +42,7 @@ s32 EntityCollision_LineHits(Entity *target, f32 *from, PlayerData *destination)
@@ -2574,7 +2565,6 @@ index ec4439c89563faa6065889b01343678e84d49ae4..e405525f86bc4871cf9a281e83145e84
  /* The height of the ground of the loaded maps at `point` less the point's own. */
  f32 EntityCollision_DistanceToGround(f32 *point);
 diff --git a/src/game/entity/entity_events.c b/src/game/entity/entity_events.c
-index 488715a1070f0be1c6606005b37e62ae59d64374..11e8b7ac7679ef48164ee2a051bdb744eeb1f152 100644
 --- a/src/game/entity/entity_events.c
 +++ b/src/game/entity/entity_events.c
 @@ -8,6 +8,7 @@
@@ -2760,7 +2750,6 @@ index 488715a1070f0be1c6606005b37e62ae59d64374..11e8b7ac7679ef48164ee2a051bdb744
          }
          turn_towards(&angles[0], goal[0], rate);
 diff --git a/src/game/entity/entity_events.h b/src/game/entity/entity_events.h
-index 1554dc342028144d35028aae701e57224835b396..94b50a47f7d00c296438ead48daf7be5f0b7b7ce 100644
 --- a/src/game/entity/entity_events.h
 +++ b/src/game/entity/entity_events.h
 @@ -14,7 +14,7 @@ int EntityShot_LaunchAimed(Entity *entity, EntityParamsUnk3D8 *record, s32 frame
@@ -2781,7 +2770,6 @@ index 1554dc342028144d35028aae701e57224835b396..94b50a47f7d00c296438ead48daf7be5
  
  #endif
 diff --git a/src/game/entity/entity_math.c b/src/game/entity/entity_math.c
-index 3f851ecb58af1f09bc639884ed2b7699938a1ef7..f9c5d8b5f360b456601ca521ea49e61163741010 100644
 --- a/src/game/entity/entity_math.c
 +++ b/src/game/entity/entity_math.c
 @@ -1,6 +1,7 @@
@@ -2902,16 +2890,15 @@ diff --git a/src/game/entity/entity_pool.c b/src/game/entity/entity_pool.c
  #include "model/model.h"
  #include "sound/sound.h"
  #include "effect/effect.h"
--
--void *memset(void *, int, u32);
--int sprintf(char *, char *, ...);
 +#include <stdio.h>
 +#include <string.h>
-+
+ 
+-void *memset(void *, int, u32);
+-int sprintf(char *, char *, ...);
  
  #define ENTITY_POOL_BLOCK_SIZE  0x80000
  
-@@ -17,6 +20,7 @@
+@@ -17,6 +20,7 @@ extern int entity_pool_area_size;           /* the bytes of the pool blocks and
  extern char *entity_pool_area;              /* where they start */
  extern int screen_textured_entity_type;     /* type of the last entity given the screen-textured draw, -1: none */
  extern int map_spawn_counts[2];
@@ -2919,7 +2906,7 @@ diff --git a/src/game/entity/entity_pool.c b/src/game/entity/entity_pool.c
  extern u32 frame_counter;
  extern float player_state[];
  extern char file_load_buffer[0x80000];
-@@ -30,7 +34,8 @@
+@@ -30,7 +34,8 @@ extern s64 entity_work_area[];
  extern ModelInstance entity_models[ENTITY_POOL_SLOT_COUNT];
  
  static EntityTypeFileHeader entity_type_file_header;                            /* 0x474B70 the loaded type file's first 0x20 bytes */
@@ -2929,7 +2916,7 @@ diff --git a/src/game/entity/entity_pool.c b/src/game/entity/entity_pool.c
  char character_params[0x80000] __attribute__((section(".bss")));         /* 0x47EB90 param/chr.prm, read whole */
  
  int File_Sync(int, int);
-@@ -40,7 +45,7 @@
+@@ -40,7 +45,7 @@ int File_IsLocked(void);
  int File_Open(char *, int, int);
  int File_Read(int, void *, int);
  void File_Lock(void);
@@ -2938,7 +2925,7 @@ diff --git a/src/game/entity/entity_pool.c b/src/game/entity/entity_pool.c
  s64 *Model_SaveGsWordsAndUvs(ModelInstance *, s64 *);
  MotionData *ModelMotion_LoadFile(MotionFile *, ModelChannel **, ModelInstance *, int);
  u32 *Map_GetSlotPacket(int, int);
-@@ -57,6 +62,11 @@
+@@ -57,6 +62,11 @@ void GsDraw_CopyFrameToTexture(int, int, int, int);
  void Model_SetBlockGsWords(void *, s64, s64, s64, s64);
  void Model_SetUvsFromScreen(void *);
  void Model_RestoreGsWordsAndUvs(void *);
@@ -2950,7 +2937,7 @@ diff --git a/src/game/entity/entity_pool.c b/src/game/entity/entity_pool.c
  
  /* file-local functions, in order of definition */
  static int Entity_TryActivate(Entity *entity);
-@@ -76,11 +86,12 @@
+@@ -76,11 +86,12 @@ static void EntityPool_CopyLoadedFile(EntityPoolSlot *slot);
  static void EntityPool_AbandonLoad(EntityPoolSlot *slot);
  static void EntityPool_FreeUnusedBlocks(void);
  static int Entity_FindFreeWorkArea(void);
@@ -2965,7 +2952,7 @@ diff --git a/src/game/entity/entity_pool.c b/src/game/entity/entity_pool.c
  static void EntityPool_BuildBlockModel(int slot_index);
  static void Entity_AppendToWaiting(Entity *entity);
  static Entity *Entity_UnlinkWaiting(Entity *entity);
-@@ -95,7 +106,7 @@
+@@ -95,7 +106,7 @@ static void EntityPool_StepLoads(void);
  /* Entity pool state. Lists A (waiting for a pool block), B (waiting for the block to load) and C (active) hold
     the entities; the pool blocks and work areas are below. */
  static EntityPoolSlot *loading_pool_slot;   /* 0x447098 the block being read or unpacked */
@@ -2974,7 +2961,7 @@ diff --git a/src/game/entity/entity_pool.c b/src/game/entity/entity_pool.c
  static u8 entity_work_areas_used[8];        /* 0x4470A0 bit per work area in use */
  static Entity *waiting_entities_head;       /* 0x4470A8 list A head */
  static Entity *waiting_entities_tail;       /* 0x4470AC list A tail */
-@@ -110,7 +121,7 @@
+@@ -110,7 +121,7 @@ float sqrtf(float);
  /* Clear the entity pool and empty every entity list. */
  void Entity_ResetAllLists(void) {
      EntityPoolSlot *block;
@@ -2983,7 +2970,7 @@ diff --git a/src/game/entity/entity_pool.c b/src/game/entity/entity_pool.c
      int blocks_left;
  
      memset(entity_pool_area, 0, entity_pool_area_size);
-@@ -127,8 +138,8 @@
+@@ -127,8 +138,8 @@ void Entity_ResetAllLists(void) {
      waiting_entity_count = 0;
      loading_entity_count = 0;
      active_entity_count = 0;
@@ -2994,7 +2981,7 @@ diff --git a/src/game/entity/entity_pool.c b/src/game/entity/entity_pool.c
      block = entity_pool_slots;
      blocks_left = ENTITY_POOL_SLOT_COUNT - 1;
      do {
-@@ -205,8 +216,44 @@
+@@ -205,8 +216,44 @@ void Entity_FreeAllInGroup(int group_id) {
      }
  }
  
@@ -3040,7 +3027,7 @@ diff --git a/src/game/entity/entity_pool.c b/src/game/entity/entity_pool.c
      Entity_StartLoadsInRange();
      Entity_ActivateLoaded();
      Entity_DespawnOutOfRange();
-@@ -310,6 +357,10 @@
+@@ -310,6 +357,10 @@ void Entity_DespawnOutOfRange(void) {
          Entity *despawned;
  
          distance = Entity_SpawnDistanceToPlayer(entity);
@@ -3051,7 +3038,7 @@ diff --git a/src/game/entity/entity_pool.c b/src/game/entity/entity_pool.c
          entity->distance_to_player = distance;
          spawn_info = entity->spawn_info;
          height_difference = player_state[1] - spawn_info->spawn_y;
-@@ -366,13 +417,13 @@
+@@ -366,13 +417,13 @@ static void EntityPool_StepLoads(void) {
                  entity_type_file_header = *(EntityTypeFileHeader *)file_load_buffer;
                  chr_file_slot = -1;
                  if (entity_type_file_header.unk18 != 0 && entity_type_file_header.unk14 != 0) {
@@ -3069,7 +3056,7 @@ diff --git a/src/game/entity/entity_pool.c b/src/game/entity/entity_pool.c
                  } else {
                      slot->head.fields.kind = ENTITY_POOL_READY;
                  }
-@@ -426,8 +477,8 @@
+@@ -426,8 +477,8 @@ static void EntityPool_StepLoads(void) {
  
  /* Gives an entity whose pool block is ready its work area and model; FALSE if it has to wait. */
  static int Entity_TryActivate(Entity *entity) {
@@ -3080,7 +3067,7 @@ diff --git a/src/game/entity/entity_pool.c b/src/game/entity/entity_pool.c
      EntityPoolSlot *slot = &entity_pool_slots[entity->pool_slot_index];
      EntityPoolData *data = (EntityPoolData *)slot->base_address;
      ModelInstance *model;
-@@ -442,10 +493,11 @@
+@@ -442,10 +493,11 @@ static int Entity_TryActivate(Entity *entity) {
      }
      entity->work_area_index = work_index;
      work_address = Entity_ClaimWorkArea(work_index);
@@ -3093,18 +3080,17 @@ diff --git a/src/game/entity/entity_pool.c b/src/game/entity/entity_pool.c
      model->after_draw = NULL;
      if (entity->spawn_info->type_id == 0x47) {
          model->model_flags |= 0x200;
-@@ -453,16 +505,16 @@
+@@ -453,16 +505,16 @@ static int Entity_TryActivate(Entity *entity) {
          model->draw = Entity_PrepareScreenTexturedDraw;
          model->after_draw = func_00124AF8;
          screen_textured_entity_type = entity->spawn_info->type_id;
 -        work_address = (int)entity_work_area;
 -        work_address = (int)Model_SaveGsWordsAndUvs(model, (s64 *)work_address);
--    }
--    data_address = slot->base_address + (int)data->motion_offset;
--    ModelMotion_LoadFile(data_address, &work_address, ENTITY_MODEL(entity), 1);
 +        work_address = (char *)entity_work_area;
 +        work_address = (char *)Model_SaveGsWordsAndUvs(model, (s64 *)work_address);
-+    }
+     }
+-    data_address = slot->base_address + (int)data->motion_offset;
+-    ModelMotion_LoadFile(data_address, &work_address, ENTITY_MODEL(entity), 1);
 +    data_address = slot->base_address + data->motion_offset;
 +    ModelMotion_LoadFile((MotionFile *)data_address, (ModelChannel **)&work_address, ENTITY_MODEL(entity), 1);
      data_address = slot->base_address + data->texture_data;
@@ -3118,7 +3104,7 @@ diff --git a/src/game/entity/entity_pool.c b/src/game/entity/entity_pool.c
      entity->sound_bank = slot->sound_bank;
      EntityPool_AddUser(entity->pool_slot_index);
      ((void (*)(Entity *))Entity_ResetToSpawn)(entity); // match: declared without its argument elsewhere
-@@ -838,7 +890,7 @@
+@@ -838,7 +890,7 @@ static void EntityPool_CopyLoadedFile(EntityPoolSlot *slot) {
      } else if (size > 0x80000) {
          goto hang;
      }
@@ -3127,7 +3113,7 @@ diff --git a/src/game/entity/entity_pool.c b/src/game/entity/entity_pool.c
      return;
  hang:
      goto hang;
-@@ -941,24 +993,24 @@
+@@ -941,24 +993,24 @@ static int Entity_FindFreeWorkArea(void) {
  }
  
  /* Marks work area `index` in use, clears it, and returns its address. */
@@ -3159,7 +3145,7 @@ diff --git a/src/game/entity/entity_pool.c b/src/game/entity/entity_pool.c
  }
  
  /* Before an entity model is drawn (ModelInstance.draw): sets the GS Z buffer, test and alpha registers by the
-@@ -966,19 +1018,20 @@
+@@ -966,19 +1018,20 @@ static void Entity_FreeWorkArea(int index) {
  static void Entity_PrepareModelDraw(ModelInstance *model) {
      Packet_BeginGsRegisters();
      if (model->alpha >= 128.0f) {
@@ -3184,7 +3170,7 @@ diff --git a/src/game/entity/entity_pool.c b/src/game/entity/entity_pool.c
      ModelTexture_SendForModel(model);
  }
  
-@@ -986,7 +1039,7 @@
+@@ -986,7 +1039,7 @@ static void Entity_PrepareModelDraw(ModelInstance *model) {
     Nothing calls it. */
  void Entity_PrepareAdditiveDraw(ModelInstance *model) {
      Packet_BeginGsRegisters();
@@ -3193,7 +3179,7 @@ diff --git a/src/game/entity/entity_pool.c b/src/game/entity/entity_pool.c
      Packet_AddGsRegister(GS_REG_TEST_1, 0x50000);
      Packet_AddGsRegister(GS_REG_ALPHA_1, 0x48);
      Packet_EndGsRegisters();
-@@ -998,7 +1051,7 @@
+@@ -998,7 +1051,7 @@ void Entity_PrepareAdditiveDraw(ModelInstance *model) {
     coordinates back; then sets the GS registers by the model's alpha. */
  static void Entity_PrepareScreenTexturedDraw(ModelInstance *model) {
      if (model->draw_flags & MODEL_FLAG_800) {
@@ -3202,7 +3188,7 @@ diff --git a/src/game/entity/entity_pool.c b/src/game/entity/entity_pool.c
          Model_SetUvsFromScreen(model);
          GsDraw_CopyFrameToTexture(0x3540, 0, 0x100, 0x100);
          GsDraw_ResetDrawTarget();
-@@ -1010,27 +1063,37 @@
+@@ -1010,27 +1063,37 @@ static void Entity_PrepareScreenTexturedDraw(ModelInstance *model) {
      Packet_BeginGsRegisters();
  
      if (128.0f <= model->alpha) {
@@ -3252,7 +3238,6 @@ diff --git a/src/game/entity/entity_pool.c b/src/game/entity/entity_pool.c
  
  /* Clears a pool slot's model and work buffer, then builds the model from the slot's loaded data. */
 diff --git a/src/game/entity/entity_pools.c b/src/game/entity/entity_pools.c
-index 454fb7207c5e7983e7ddf1caef166a470ff9f00a..32007936320363c30a9946cb948e45a0ba4b1940 100644
 --- a/src/game/entity/entity_pools.c
 +++ b/src/game/entity/entity_pools.c
 @@ -5,9 +5,12 @@
@@ -3271,7 +3256,6 @@ index 454fb7207c5e7983e7ddf1caef166a470ff9f00a..32007936320363c30a9946cb948e45a0
 +   ModelChannel after the saved GS words, Entity_TryActivate) */
  s64 entity_work_area[0x2000] = { 0 }; /* 0x3D6E40 the work area Model_SaveGsWordsAndUvs builds a model in */
 diff --git a/src/game/entity/entity_type72.c b/src/game/entity/entity_type72.c
-index 838be074fded678c7c2a14e01c1c2588147802f4..eddffbdbd5fe8df9942dd2a5d0d388631d09e015 100644
 --- a/src/game/entity/entity_type72.c
 +++ b/src/game/entity/entity_type72.c
 @@ -2,12 +2,11 @@
@@ -3290,10 +3274,13 @@ index 838be074fded678c7c2a14e01c1c2588147802f4..eddffbdbd5fe8df9942dd2a5d0d38863
  static void EntityType72_Think(void);
  
 diff --git a/src/game/entity/entity_types.c b/src/game/entity/entity_types.c
-index d96bdada0a9d06660caa93fd252c407bf4594e93..22da47a2b800816f86ac52a0ba24273fbef20171 100644
 --- a/src/game/entity/entity_types.c
 +++ b/src/game/entity/entity_types.c
-@@ -88,60 +88,60 @@ void Entity_InitInert(Entity *entity);
+@@ -85,63 +85,64 @@ void Widdacona_Init(Entity *entity);
+ void WindElemental_Init(Entity *entity);
+ void Zombie_Init(Entity *entity);
+ void Entity_InitInert(Entity *entity);
++void VerdotCreature_Init(Entity *entity); /* PC: game/verdot_creature.c */
  void Entity_UpdateInert();
  
  /* 0x3E6E40 [type][0] set-up, [type][1] update; types without a row act as type 0 */
@@ -3394,7 +3381,7 @@ index d96bdada0a9d06660caa93fd252c407bf4594e93..22da47a2b800816f86ac52a0ba24273f
 +    Entity_InitInert, Entity_UpdateInert, Entity_InitInert, Entity_UpdateInert,
 +    Entity_InitInert, Entity_UpdateInert, Entity_InitInert, Entity_UpdateInert,
 +    Entity_InitInert, Entity_UpdateInert, Entity_InitInert, Entity_UpdateInert,
-+    Entity_InitInert, Entity_UpdateInert, Entity_InitInert, Entity_UpdateInert,
++    Entity_InitInert, Entity_UpdateInert, VerdotCreature_Init, EntityAi_Update, /* PC: 95, a mod's script is its mind */
  };
  
 -ModelInstanceBlock fire_lord_model[2] = { 0 }; /* 0x3E7140 the Fire Lord's model, copied for its two draws */
@@ -3407,7 +3394,6 @@ index d96bdada0a9d06660caa93fd252c407bf4594e93..22da47a2b800816f86ac52a0ba24273f
  /* 0x3E74C0 the Fire Lord's model matrix (second row zero in retail) */
  ModelMatrix fire_lord_model_matrix = {
 diff --git a/src/game/entity/entity_world.c b/src/game/entity/entity_world.c
-index fb60460a3876d71caa23331e952e6898f39cb22d..d57bfc75d3ac2f82eb95be00cab6a109cf8ea84e 100644
 --- a/src/game/entity/entity_world.c
 +++ b/src/game/entity/entity_world.c
 @@ -4,8 +4,17 @@
@@ -3574,10 +3560,9 @@ diff --git a/src/game/entity/npc.c b/src/game/entity/npc.c
  #include "entity/entity_events.h"
  #include "model/motion.h"
  #include "entity/entity_math.h"
--
--void EntityAi_SetUpdate(char *, s32);
 +#include <libvu0.h>
-+
+ 
+-void EntityAi_SetUpdate(char *, s32);
 +void EntityAi_SetUpdate(char *, void (*)(Entity *));
  int EntityAi_StartAction(Entity *entity, void (*handler)(Entity *), int run_now);
  void Vector_Copy(void *, void *);
@@ -3600,7 +3585,7 @@ diff --git a/src/game/entity/npc.c b/src/game/entity/npc.c
  void Vector_ApplyMatrix(void *, void *, void *);
  void Vector_Normalize(void *, void *);
  void Vector_Scale(float *, float *, float);
-@@ -33,8 +34,7 @@
+@@ -33,8 +34,7 @@ extern u32 frame_counter;
  void EntityAi_SensePlayer(Entity *, s32);
  void EntityAi_CheckFarFromSpawn(char *);
  
@@ -3610,7 +3595,7 @@ diff --git a/src/game/entity/npc.c b/src/game/entity/npc.c
  #define MOTION_BLEND_TO_POSE ((int (*)(EntityModel *, f32))Motion_BlendToPose)
  
  static void Npc_Animate(Entity *entity);
-@@ -52,7 +52,13 @@
+@@ -52,7 +52,13 @@ static void Npc_Death(Entity *entity);
  static void Npc_Move(Entity *entity);
  static void Npc_OnHitType81(Entity *entity);
  static void Npc_ThinkType81(Entity *entity, s32 run_now);
@@ -3625,7 +3610,7 @@ diff --git a/src/game/entity/npc.c b/src/game/entity/npc.c
  
  /* The set-up function of entity type 15, the talking characters (chr.prm): as EntityAi_InitDefaults, with the
     Npc_ handlers, its look part from EntityParams.type_param_1, and flag bit 16 set. */
-@@ -88,7 +94,7 @@
+@@ -88,7 +94,7 @@ void Npc_Init(Entity *entity) {
      if (ENTITY_PARAMS_BITS(entity)->bit25 || ENTITY_PARAMS_BITS(entity)->bit26) {
          ENTITY_FLAG_BITS(entity)->bit28 = TRUE;
      }
@@ -3634,7 +3619,7 @@ diff --git a/src/game/entity/npc.c b/src/game/entity/npc.c
          EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->dormant, 1);
      } else {
          EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->move, 0);
-@@ -145,7 +151,8 @@
+@@ -145,7 +151,8 @@ static void Npc_OnHit(Entity *entity) {
      entity->target = NULL;
      entity->flags &= ~ENTITY_FLAG_LOOK_AT_TARGET;
      EntityAi_SetReaction(entity, (void (*)(void))Npc_ReactionHeavy, 0);
@@ -3644,7 +3629,7 @@ diff --git a/src/game/entity/npc.c b/src/game/entity/npc.c
  }
  
  /* The think handler of type 15, while not busy: state 4 turns to the player, state 5 watches the player until
-@@ -485,9 +492,9 @@
+@@ -485,9 +492,9 @@ static void Npc_Death(Entity *entity) {
              ENTITY_FLAG_BITS(entity)->bits2 = 2;
              ENTITY_FLAG_BITS(entity)->bit4 = 1;
              EntityEvent_OnDeath(entity);
@@ -3657,7 +3642,7 @@ diff --git a/src/game/entity/npc.c b/src/game/entity/npc.c
              }
              entity->action_step++;
          }
-@@ -620,7 +627,7 @@
+@@ -620,7 +627,7 @@ void Npc_InitType81(Entity *entity) {
      if (ENTITY_PARAMS_BITS(entity)->bit25 || ENTITY_PARAMS_BITS(entity)->bit26) {
          ENTITY_FLAG_BITS(entity)->bit28 = TRUE;
      }
@@ -3666,7 +3651,7 @@ diff --git a/src/game/entity/npc.c b/src/game/entity/npc.c
          EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->dormant, 1);
      } else {
          EntityAi_StartAction(entity, (void (*)(Entity *))ai_state->move, 0);
-@@ -672,7 +679,7 @@
+@@ -672,7 +679,7 @@ static void Npc_ThinkType81(Entity *entity, s32 run_now) {
  }
  
  /* The think function of type 81 that stands: as Npc_ThinkStand. */

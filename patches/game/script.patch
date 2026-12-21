@@ -460,14 +460,15 @@ index 1d6ebfbbeabe340b2485e2b989f5f579b956e6f4..d20bcfb6b1a058045f00476c74afd592
      game_status, camera_state, player_state, view_ray_status,
      item_counts, trade_stock_1, trade_stock_2, trade_stock_3,
 diff --git a/src/game/script/script_world.c b/src/game/script/script_world.c
-index 73a59f5a4475c4976708eec0b8bbb67ab690f0f1..ac0ad97f2f2c8b1f84797f2bcca09f787b598f32 100644
+index 73a59f5a4475c4976708eec0b8bbb67ab690f0f1..f8634f82a14be0fb95002bb01903cc5b8f925f58 100644
 --- a/src/game/script/script_world.c
 +++ b/src/game/script/script_world.c
-@@ -13,9 +13,9 @@
+@@ -13,9 +13,10 @@
  #include "model/model.h"
  #include "player/player.h"
  #include "effect/shot.h"
 +#include <string.h>
++#include "content.h" /* PC: the items mods add */
  
 -void *memset(void *, int, u32);
 -int Script_StoreFloatResult(ScriptArg *target, double value); // match: the definition takes a float, but retail converts the argument to double here (fptodp): there was no prototype in scope
@@ -475,7 +476,7 @@ index 73a59f5a4475c4976708eec0b8bbb67ab690f0f1..ac0ad97f2f2c8b1f84797f2bcca09f78
  int MapItem_PlaceFixedById(int map, int item_id);
  int MapItem_StartPickupById(int item_id, int value);
  ItemNode *MapItem_GetFixedById(int item_id);
-@@ -30,14 +30,14 @@ int Attack_LaunchMagicEffect(u16, void *, void *, void *, void *);
+@@ -30,14 +31,14 @@ int Attack_LaunchMagicEffect(u16, void *, void *, void *, void *);
  void MapChange_StartToMap(int map_tag);
  int Sound_PlayCommonAt(float range, int sound, float *position);
  int Sound_PlayMapAtRange(u8 sound, u8 mode, float *position, float range);
@@ -492,7 +493,25 @@ index 73a59f5a4475c4976708eec0b8bbb67ab690f0f1..ac0ad97f2f2c8b1f84797f2bcca09f78
  
  extern int current_map_slot;
  extern int map_load_committed;
-@@ -625,7 +625,7 @@ void ScriptCmd_AddItem(ScriptPairCommand *command) {
+@@ -606,7 +607,7 @@ void ScriptCmd_AddItem(ScriptPairCommand *command) {
+ 
+     amount = command->second.value;
+     item = command->first.value;
+-    if (item < 381) {
++    if (Item_Kind(item) != ITEM_KIND_NONE) {
+         owned = &item_counts[item];
+         count = *owned + amount;
+         if (count >= 100) {
+@@ -616,7 +617,7 @@ void ScriptCmd_AddItem(ScriptPairCommand *command) {
+         } else {
+             *owned = count;
+         }
+-        if ((int)item < 150) {
++        if (!Item_IsEquipment(item)) {
+             def_offset = item << 5; // match: the byte offset of the item's ItemCommonDef, kept for both reads
+             def = (u8 *)item_common_defs + def_offset;
+             if (((ItemCommonDef *)def)->flags >> 1 & 1) {
+@@ -625,7 +626,7 @@ void ScriptCmd_AddItem(ScriptPairCommand *command) {
                  }
              }
              if (((u8 *)item_common_defs)[def_offset] == 3) {
@@ -501,7 +520,16 @@ index 73a59f5a4475c4976708eec0b8bbb67ab690f0f1..ac0ad97f2f2c8b1f84797f2bcca09f78
              }
          } else {
              if (item_counts[item] >= 2) {
-@@ -656,6 +656,9 @@ void ScriptCmd_AddPlayerHp(ScriptValueCommand *command) {
+@@ -642,7 +643,7 @@ void ScriptCmd_GetItemCount(ScriptQueryCommand *command) {
+     u32 index;
+ 
+     index = command->input.value;
+-    if (index < 380) {
++    if (Item_Kind(index) != ITEM_KIND_NONE) {
+         Script_StoreResult(&command->result, item_counts[index]);
+     } else {
+         Script_StoreResult(&command->result, -1);
+@@ -656,6 +657,9 @@ void ScriptCmd_AddPlayerHp(ScriptValueCommand *command) {
      s32 amount;
  
      amount = command->value.value + player->hp_now;
@@ -511,7 +539,7 @@ index 73a59f5a4475c4976708eec0b8bbb67ab690f0f1..ac0ad97f2f2c8b1f84797f2bcca09f78
      if (amount < 0) {
          player->hp_now = 0;
      } else if (player->hp_max < amount) {
-@@ -837,7 +840,7 @@ void ScriptCmd_SetPropColor(ScriptObjectValuesCommand *command) {
+@@ -837,7 +841,7 @@ void ScriptCmd_SetPropColor(ScriptObjectValuesCommand *command) {
  
      prop = Map_GetRecordById(current_map_slot, command->target_id.value);
      if (prop != NULL) {
@@ -520,7 +548,7 @@ index 73a59f5a4475c4976708eec0b8bbb67ab690f0f1..ac0ad97f2f2c8b1f84797f2bcca09f78
                        command->values[3].value);
      }
      command->active = 0;
-@@ -902,8 +905,8 @@ void ScriptCmd_MovePropTo(ScriptMoveCommand *command) {
+@@ -902,8 +906,8 @@ void ScriptCmd_MovePropTo(ScriptMoveCommand *command) {
          command->active = 0;
          return;
      }
@@ -531,7 +559,7 @@ index 73a59f5a4475c4976708eec0b8bbb67ab690f0f1..ac0ad97f2f2c8b1f84797f2bcca09f78
          command->z.value == model->position.z) {
          command->active = 0;
          return;
-@@ -914,9 +917,9 @@ void ScriptCmd_MovePropTo(ScriptMoveCommand *command) {
+@@ -914,9 +918,9 @@ void ScriptCmd_MovePropTo(ScriptMoveCommand *command) {
          frames = 1;
      }
      divisor = (f32)frames;
@@ -544,7 +572,7 @@ index 73a59f5a4475c4976708eec0b8bbb67ab690f0f1..ac0ad97f2f2c8b1f84797f2bcca09f78
      offset[3] = 0.0f;
      Map_OffsetRecord(prop, offset);
      if (--command->frames.value == 0) {
-@@ -933,17 +936,17 @@ void ScriptCmd_TurnPropTo(ScriptMoveCommand *command) {
+@@ -933,17 +937,17 @@ void ScriptCmd_TurnPropTo(ScriptMoveCommand *command) {
          command->active = 0;
          return;
      }
@@ -567,7 +595,7 @@ index 73a59f5a4475c4976708eec0b8bbb67ab690f0f1..ac0ad97f2f2c8b1f84797f2bcca09f78
      if (--command->frames.value == 0) {
          command->active = 0;
      }
-@@ -974,9 +977,9 @@ void ScriptCmd_TurnPropBy(ScriptMoveCommand *command) {
+@@ -974,9 +978,9 @@ void ScriptCmd_TurnPropBy(ScriptMoveCommand *command) {
          command->active = 0;
          return;
      }
@@ -580,7 +608,7 @@ index 73a59f5a4475c4976708eec0b8bbb67ab690f0f1..ac0ad97f2f2c8b1f84797f2bcca09f78
      steps_left = command->frames.value - 1;
      command->frames.value = steps_left;
      if (steps_left < 0) {
-@@ -991,9 +994,9 @@ void ScriptCmd_GetPropPosition(ScriptPointCommand *command) {
+@@ -991,9 +995,9 @@ void ScriptCmd_GetPropPosition(ScriptPointCommand *command) {
  
      prop = Map_GetRecordById(current_map_slot, command->object_id.value);
      if (prop != NULL) {
@@ -593,7 +621,7 @@ index 73a59f5a4475c4976708eec0b8bbb67ab690f0f1..ac0ad97f2f2c8b1f84797f2bcca09f78
      }
      command->active = 0;
  }
-@@ -1005,9 +1008,9 @@ void ScriptCmd_GetPropRotation(ScriptMoveCommand *command) {
+@@ -1005,9 +1009,9 @@ void ScriptCmd_GetPropRotation(ScriptMoveCommand *command) {
  
      prop = Map_GetRecordById(current_map_slot, command->target_id.value);
      if (prop != NULL) {
@@ -606,7 +634,7 @@ index 73a59f5a4475c4976708eec0b8bbb67ab690f0f1..ac0ad97f2f2c8b1f84797f2bcca09f78
      }
      command->active = 0;
  }
-@@ -1039,8 +1042,7 @@ void ScriptCmd_SetMapFog(ScriptFogCommand *command) {
+@@ -1039,8 +1043,7 @@ void ScriptCmd_SetMapFog(ScriptFogCommand *command) {
      blue = command->blue.value;
      if (block_index < 0x20) {
          span = far - near;
@@ -616,7 +644,7 @@ index 73a59f5a4475c4976708eec0b8bbb67ab690f0f1..ac0ad97f2f2c8b1f84797f2bcca09f78
          block->unk10 = (s64)((blue << 16) + (green << 8) + red);
          block->unk00 = block->unk04 = 0.0f;
          block->unk0C = far * near * (far_value - near_value) / span;
-@@ -1057,8 +1059,7 @@ void ScriptCmd_SetMapLight(ScriptLightCommand *command) {
+@@ -1057,8 +1060,7 @@ void ScriptCmd_SetMapLight(ScriptLightCommand *command) {
      MapLightBlockLights *lights;
  
      if ((u32)command->block.value < 0x20 && command->light.value >= 0 && command->light.value < 3) {
@@ -626,7 +654,7 @@ index 73a59f5a4475c4976708eec0b8bbb67ab690f0f1..ac0ad97f2f2c8b1f84797f2bcca09f78
          lights->directions[0][command->light.value] = command->dir_x.value;
          lights->directions[1][command->light.value] = command->dir_y.value;
          lights->directions[2][command->light.value] = command->dir_z.value;
-@@ -1079,8 +1080,7 @@ void ScriptCmd_SetMapAmbientLight(ScriptColorCommand *command) {
+@@ -1079,8 +1081,7 @@ void ScriptCmd_SetMapAmbientLight(ScriptColorCommand *command) {
      slot = &map_slots[current_map_slot];
      block_index = command->block.value;
      if (block_index < 0x20) {
@@ -636,7 +664,7 @@ index 73a59f5a4475c4976708eec0b8bbb67ab690f0f1..ac0ad97f2f2c8b1f84797f2bcca09f78
          lights->colors[3].x = (f32)command->red.value / 255.0f;
          lights->colors[3].y = (f32)command->green.value / 255.0f;
          lights->colors[3].z = (f32)command->blue.value / 255.0f;
-@@ -1120,7 +1120,7 @@ void ScriptCmd_PlaySoundAtPoint(ScriptPointSoundCommand *command) {
+@@ -1120,7 +1121,7 @@ void ScriptCmd_PlaySoundAtPoint(ScriptPointSoundCommand *command) {
  void ScriptCmd_PlayVoiceSoundAt(ScriptVoiceSoundCommand *command) {
      Vector4Arg position = { command->x.value, command->y.value, command->z.value, 1.0f };
  
@@ -645,7 +673,7 @@ index 73a59f5a4475c4976708eec0b8bbb67ab690f0f1..ac0ad97f2f2c8b1f84797f2bcca09f78
      command->active = 0;
  }
  
-@@ -1129,7 +1129,7 @@ void ScriptCmd_PlayVoiceSoundAt(ScriptVoiceSoundCommand *command) {
+@@ -1129,7 +1130,7 @@ void ScriptCmd_PlayVoiceSoundAt(ScriptVoiceSoundCommand *command) {
  void ScriptCmd_PlayVoiceSoundAtWithMode(ScriptVoiceSoundModeCommand *command) {
      Vector4Arg position = { command->x.value, command->y.value, command->z.value, 1.0f };
  

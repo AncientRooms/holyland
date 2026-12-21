@@ -1,5 +1,4 @@
 diff --git a/src/game/item/gold.c b/src/game/item/gold.c
-index 48ad07ab61cb8357851bf30452e13c32cf61cb8b..68378289e380abb76624716ae0fc51e5562fbef9 100644
 --- a/src/game/item/gold.c
 +++ b/src/game/item/gold.c
 @@ -7,12 +7,12 @@
@@ -151,13 +150,41 @@ index 48ad07ab61cb8357851bf30452e13c32cf61cb8b..68378289e380abb76624716ae0fc51e5
      // match: retail adds the tag row and the slot before the table base
      mark = (ObjectMark *)((u8 *)map_object_marks + (entry->tag * sizeof(map_object_marks[0]) + slot * sizeof(ObjectMark)));
      memset(mark, 0, sizeof(ObjectMark));
+diff --git a/src/game/item/item.h b/src/game/item/item.h
+--- a/src/game/item/item.h
++++ b/src/game/item/item.h
+@@ -83,6 +83,12 @@
+ #define ITEM_MYUS_NECKLACE          377
+ #define ITEM_COUNT                  380
+ 
++/* PC: the numbers from ITEM_COUNT on are items mods add (game/content.h says what each is). A number is an index into
++   every table, whatever the item's kind: a mod's weapon 400 is PlayerState.weapon 250 and weapon_defs[250]. */
++#define ITEM_ROOM                   4096
++#define ITEM_WEAPON_ROOM            (ITEM_ROOM - ITEM_WEAPON_FIRST)
++#define ITEM_WORN_ROOM              (ITEM_ROOM - ITEM_WORN_FIRST)
++
+ /* what PlayerState.weapon and PlayerState.equipment hold for an item */
+ #define ITEM_WEAPON_INDEX(item)     ((item) - ITEM_WEAPON_FIRST)
+ #define ITEM_WORN_INDEX(item)       ((item) - ITEM_WORN_FIRST)
 diff --git a/src/game/item/item_defs.c b/src/game/item/item_defs.c
-index 0594b38176e84720f45364fd6332ff2ec1cbb15c..269c10ab4d7dbd97a10bd25fe11ee901aae59a98 100644
 --- a/src/game/item/item_defs.c
 +++ b/src/game/item/item_defs.c
-@@ -9,6 +9,7 @@ ItemCommonDef item_common_defs[150] = { 0 };      /* 0x41A6F8 the common block,
- PlayerItemDef weapon_defs[70] = { 0 };      /* 0x41B9B8 param/item_wpn.prm */
- LevelRecordDef worn_defs[160] = { 0 };      /* 0x41E118 param/item_pct.prm */
+@@ -1,14 +1,16 @@
+ /* The item tables Map_LoadParamFiles loads from the param files: a row per item, per weapon and per worn item. */
+ #include "common.h"
+ #include "core/game.h"
++#include "item/item.h"
+ #include "map/map.h"
+ #include "player/player.h"
+ 
+-GameDefinition item_name_defs[380] = { 0 }; /* 0x4147F8 0x40 bytes per item, param/item_nam.prm */
+-ItemCommonDef item_common_defs[150] = { 0 };      /* 0x41A6F8 the common block, one per item */
+-PlayerItemDef weapon_defs[70] = { 0 };      /* 0x41B9B8 param/item_wpn.prm */
+-LevelRecordDef worn_defs[160] = { 0 };      /* 0x41E118 param/item_pct.prm */
++GameDefinition item_name_defs[ITEM_ROOM] = { 0 }; /* 0x4147F8 0x40 bytes per item, param/item_nam.prm */
++ItemCommonDef item_common_defs[ITEM_ROOM] = { 0 };      /* 0x41A6F8 the common block, one per item */
++PlayerItemDef weapon_defs[ITEM_WEAPON_ROOM] = { 0 };      /* 0x41B9B8 param/item_wpn.prm */
++LevelRecordDef worn_defs[ITEM_WORN_ROOM] = { 0 };      /* 0x41E118 param/item_pct.prm */
  
 -/* The weapons and the worn items inside item_name_defs (items 150 and 220 on). */
 -asm(".globl weapon_name_defs\nweapon_name_defs = item_name_defs + 0x2580\n");
@@ -169,16 +196,19 @@ index 0594b38176e84720f45364fd6332ff2ec1cbb15c..269c10ab4d7dbd97a10bd25fe11ee901
 diff --git a/src/game/item/map_item.c b/src/game/item/map_item.c
 --- a/src/game/item/map_item.c
 +++ b/src/game/item/map_item.c
-@@ -8,6 +8,8 @@
+@@ -8,6 +8,11 @@
  #include "ui/message.h"
  #include "input/pad.h"
  #include "map_object/map_object.h"
 +#include "port/generated_map_image.h"
++#include "content.h" /* PC: the items mods add */
++#include "item/item.h"
 +#include <string.h>
++#include "content.h" /* PC: the items mods add */
  
  void MapItem_ClearMap(int);
  s32 MapItem_Drop(s32, s32, s32, f32 *, f32, f32 *, f32 *, f32 *, u32);
-@@ -32,7 +34,7 @@
+@@ -32,7 +37,7 @@ ItemNode *MapItem_Unlink(ItemNode *);
  void Vector_Add(void *, void *, void *);
  int MapItem_GetFixedIndex(int, int);
  void Vector_Copy(void *, void *);
@@ -187,7 +217,7 @@ diff --git a/src/game/item/map_item.c b/src/game/item/map_item.c
  int Collision_FindFloorBelow(f32, void *);
  float Angle_Wrap(float);
  int MapItem_UniqueNotCarried(int);
-@@ -47,6 +49,7 @@
+@@ -47,6 +52,7 @@ void ModelMatrix_Build(ModelInstance *, Vector4 *, Vector4 *, f32 *);
  void ModelMatrix_BuildPartLocal(ModelInstance *, ModelPart *, ModelPart *);
  void ModelTexture_SendForModel(void *);
  void Model_DrawPosedDepthByPart(ModelInstance *);
@@ -195,16 +225,19 @@ diff --git a/src/game/item/map_item.c b/src/game/item/map_item.c
  void GsDraw_ClearDepth(void);
  void sceVu0CopyMatrix(void *, void *);
  void sceVu0RotMatrixX(float *, float *, float);
-@@ -63,7 +66,7 @@
+@@ -63,9 +69,9 @@ void Vector_Subtract(void *, void *, void *);
  int Angle_EaseToward(float, float *, int);
  int Player_CannotCarryItem(int);
  void Player_AddItem(int);
 -void *memset(void *, int, u32);
 +int rand(void);
  
- extern GameDefinition item_name_defs[380];
+-extern GameDefinition item_name_defs[380];
++extern GameDefinition item_name_defs[ITEM_ROOM];
  extern s32 item_drop_counter;
-@@ -82,7 +85,7 @@
+ extern ItemNode *lying_items;            /* the items lying in the maps, a list */
+ extern ItemNode *pickup_item;            /* the one being picked up */
+@@ -82,7 +88,7 @@ extern int current_map_slot;
  extern u8 map_item_pickup_counts[0x80][0x40];
  extern const Vector4Arg enemy_drop_scale;
  extern MapLoadState map_load_state;
@@ -213,7 +246,7 @@ diff --git a/src/game/item/map_item.c b/src/game/item/map_item.c
  extern MapDrawState map_draw_state;
  extern f32 identity_matrix[16];
  extern GameStatus game_status;
-@@ -91,8 +94,9 @@
+@@ -91,8 +97,9 @@ extern EventRunner view_ray_status;
  extern f32 pickup_view_pitch;
  extern int pickup_move_frames;
  extern int pickup_frames_left;
@@ -225,7 +258,7 @@ diff --git a/src/game/item/map_item.c b/src/game/item/map_item.c
  extern u8 item_counts[];
  extern u8 trade_stock_1[];
  extern u8 trade_stock_2[];
-@@ -109,9 +113,12 @@
+@@ -109,9 +116,12 @@ static ItemNode object_items[2][32];          /* 0x5807C0 the items the player m
  static ModelInstance fixed_item_models[2][64];     /* 0x5816C0 the models of the fixed items */
  static ModelInstance dropped_item_models[2][16];     /* 0x58F6C0 the models of the dropped items */
  static ModelInstance object_item_models[2][32];     /* 0x592EC0 the models of the pickup items */
@@ -241,7 +274,34 @@ diff --git a/src/game/item/map_item.c b/src/game/item/map_item.c
  static s8 fixed_item_by_id[2][0x100];             /* 0x5B5EC0 the node of each item slot, -1 for none */
  static f32 pickup_start_position[4];                   /* 0x5B60C0 where the item being picked up is */
  static f32 pickup_start_rotation[4];                   /* 0x5B60D0 its rotation */
-@@ -192,13 +199,15 @@
+@@ -133,7 +143,7 @@ void MapItem_Init(void) {
+     MapItem_ClearMap(0);
+     MapItem_ClearMap(1);
+     def = (LevelDef *)item_name_defs;
+-    for (i = 0; i < 0x17C; i++, def++) {
++    for (i = 0; i < Item_Limit(); i++, def++) {
+         if (def->state == 0) {
+             def->state = 1;
+         }
+@@ -156,7 +166,6 @@ void MapItem_InitMap(int map) {
+     MapHeader *header;
+     MapItemDef *def;
+     ItemNode *node;
+-    GameDefinition *definition;
+     ItemModelSource *source;
+     DroppedItemRecord *record;
+     s32 count;
+@@ -177,8 +186,7 @@ void MapItem_InitMap(int map) {
+     node = fixed_items[map];
+     for (i = 0; i < count; i++, def++, node++) {
+         fixed_item_by_id[map][def->slot_id] = i;
+-        definition = &item_name_defs[def->item];
+-        source = MapItem_FindModelSource(map, definition->model_file_number);
++        source = Content_LyingModel(map, def->item); /* PC: a mod's item's too */
+         if (source != NULL) {
+             ITEM_NODE_BITS(node)->map = map;
+             node->def = def;
+@@ -192,13 +200,15 @@ void MapItem_InitMap(int map) {
              Model_SetTextureBase((char *)node->model, 0x3B40, 0x3EC0);
              Model_SetVertexColour(node->model, 0xFF, 0xFF, 0xFF, -1);
              node->model->draw = (void (*)(ModelInstance *))MapItem_PrepareDraw;
@@ -260,7 +320,7 @@ diff --git a/src/game/item/map_item.c b/src/game/item/map_item.c
      position[3] = rotation[3] = scale[3] = 1.0f;
      record = saved.records;
      for (i = 0; i < 16; i++, record++) {
-@@ -313,7 +322,8 @@
+@@ -313,7 +323,8 @@ int MapItem_PlaceFixed(int map, int index) {
      Vector_Copy(&node->model->position, &node->def->position);
      Vector_Copy(&node->model->rotation, &node->def->rotation);
      Vector_Copy(&node->model->scale_x, &node->def->scale);
@@ -270,7 +330,7 @@ diff --git a/src/game/item/map_item.c b/src/game/item/map_item.c
  }
  
  /* Puts the fixed item with this id of a map in place (MapItem_PlaceFixed). */
-@@ -337,13 +347,13 @@
+@@ -337,13 +348,13 @@ s32 MapItem_DropFromEnemy(Entity *entity) {
      memset(rotation, 0, sizeof(rotation));
      rotation[3] = 1.0f;
      scale = enemy_drop_scale;
@@ -286,28 +346,28 @@ diff --git a/src/game/item/map_item.c b/src/game/item/map_item.c
      } else {
          if (entity->params->drop_item == 0xFFFF) {
              return FALSE;
-@@ -396,13 +406,13 @@
+@@ -396,16 +407,16 @@ s32 MapItem_Drop(s32 map, s32 item, s32 priority, f32 *position, f32 floor_y, f3
      s32 index;
      s32 i;
  
 -    if (!MapItem_UniqueNotCarried(item)) {
--        return FALSE;
--    }
--    if (!MapItem_UniqueNotInTradeStock(item)) {
--        return FALSE;
--    }
--    if (!MapItem_UniqueNotDropped(item)) {
 +    if (!port_generated_is_prize_drop(map_slots[map].tag, item) && !MapItem_UniqueNotCarried(item)) {
-+        return FALSE;
-+    }
+         return FALSE;
+     }
+-    if (!MapItem_UniqueNotInTradeStock(item)) {
 +    if (!port_generated_is_prize_drop(map_slots[map].tag, item) && !MapItem_UniqueNotInTradeStock(item)) {
-+        return FALSE;
-+    }
+         return FALSE;
+     }
+-    if (!MapItem_UniqueNotDropped(item)) {
 +    if (!port_generated_is_prize_drop(map_slots[map].tag, item) && !MapItem_UniqueNotDropped(item)) {
          return FALSE;
      }
-     source = MapItem_FindModelSource(map, (item_name_defs + item)->model_file_number);
-@@ -437,7 +447,8 @@
+-    source = MapItem_FindModelSource(map, (item_name_defs + item)->model_file_number);
++    source = Content_LyingModel(map, item); /* PC */
+     if (source == NULL) {
+         return FALSE;
+     }
+@@ -437,7 +448,8 @@ s32 MapItem_Drop(s32 map, s32 item, s32 priority, f32 *position, f32 floor_y, f3
      node->item = item;
      node->def = NULL;
      node->model = &dropped_item_models[map][index];
@@ -317,7 +377,7 @@ diff --git a/src/game/item/map_item.c b/src/game/item/map_item.c
      ITEM_NODE_BITS(node)->map = map;
      Vector_Copy(&node->model->position, position);
      Vector_Copy(&node->model->rotation, rotation);
-@@ -452,7 +463,7 @@
+@@ -452,7 +464,7 @@ s32 MapItem_Drop(s32 map, s32 item, s32 priority, f32 *position, f32 floor_y, f3
      Model_SetTextureBase((char *)node->model, 0x3B40, 0x3EC0);
      Model_SetVertexColour(node->model, 0xFF, 0xFF, 0xFF, -1);
      node->model->texture_slot = 2;
@@ -326,7 +386,7 @@ diff --git a/src/game/item/map_item.c b/src/game/item/map_item.c
      TextureTable_SetBasePointers(source->texture, 0x3B40, 0x3EC0);
      if (order == 0xFFFFFFFF) {
          order = item_drop_counter++;
-@@ -470,7 +481,7 @@
+@@ -470,7 +482,7 @@ s32 MapItem_Drop(s32 map, s32 item, s32 priority, f32 *position, f32 floor_y, f3
      node->record->priority = priority;
      node->record->used = TRUE;
      node->record->order = order;
@@ -335,7 +395,15 @@ diff --git a/src/game/item/map_item.c b/src/game/item/map_item.c
      return TRUE;
  }
  
-@@ -512,7 +523,7 @@
+@@ -505,14 +517,14 @@ ItemNode *MapItem_PutOutForObject(int map, int item, void *position, void *rotat
+     if (i >= 32) {
+         return NULL;
+     }
+-    source = MapItem_FindModelSource(map, (item_name_defs + item)->model_file_number);
++    source = Content_LyingModel(map, item); /* PC */
+     if (source == NULL) {
+         return NULL;
+     }
      model = &object_item_models[map][i];
      ITEM_NODE_MAP_BIT(node)->map = map;
      node->item = item;
@@ -344,7 +412,7 @@ diff --git a/src/game/item/map_item.c b/src/game/item/map_item.c
      node->model = model;
      Vector_Copy(&model->position, position);
      Vector_Copy(&node->model->rotation, rotation);
-@@ -523,18 +534,18 @@
+@@ -523,18 +535,18 @@ ItemNode *MapItem_PutOutForObject(int map, int item, void *position, void *rotat
      Model_SetTextureBase((char *)node->model, 0x3B40, 0x3EC0);
      Model_SetVertexColour(node->model, 0xFF, 0xFF, 0xFF, -1);
      node->model->texture_slot = 2;
@@ -367,7 +435,7 @@ diff --git a/src/game/item/map_item.c b/src/game/item/map_item.c
              return node;
          }
      }
-@@ -601,11 +612,13 @@
+@@ -601,11 +613,13 @@ void MapItem_DrawAll(int with_picked) {
          for (i = 0; i < count; i++, part++) {
              ModelMatrix_BuildPartLocal(node->model, part, part);
          }
@@ -383,7 +451,7 @@ diff --git a/src/game/item/map_item.c b/src/game/item/map_item.c
      }
  }
  
-@@ -654,11 +667,13 @@
+@@ -654,11 +668,13 @@ void MapItem_DrawPicked(int hidden) {
          sceVu0RotMatrixY((f32 *)part, (f32 *)part, wrap_angle(turn[1]));
          sceVu0TransMatrix((f32 *)part, (f32 *)part, offset);
      }
@@ -399,7 +467,7 @@ diff --git a/src/game/item/map_item.c b/src/game/item/map_item.c
      GsDraw_QueueFlush();
  }
  
-@@ -690,7 +705,7 @@
+@@ -690,7 +706,7 @@ int MapItem_IsPickable(ItemNode *node) {
      if ((head != node) && (node->prev == 0) && (node->next == 0)) {
          return 0;
      }
@@ -408,7 +476,7 @@ diff --git a/src/game/item/map_item.c b/src/game/item/map_item.c
      result = 1;
      if (object != 0) {
          result = MAP_OBJECT_DEF_KIND(object->definition) != 4;
-@@ -748,7 +763,7 @@
+@@ -748,7 +764,7 @@ void MapItem_PickupAim(void) {
      pickup_target_position[3] = 0.0f;
      pickup_view_pitch = atan2f(view_ray_status.view_origin[1] - pickup_target_position[1], 150.0f);
      Vector_Subtract(delta, pickup_target_position, pickup_start_position);
@@ -417,7 +485,7 @@ diff --git a/src/game/item/map_item.c b/src/game/item/map_item.c
      if (distance < 75.0f) {
          Vector_Scale(pickup_velocity, delta, 1.0f / distance);
          Vector_Scale(pickup_velocity, pickup_velocity, 5.0f);
-@@ -797,7 +812,13 @@
+@@ -797,7 +813,13 @@ void MapItem_PickupHold(void) {
              pickup_step++;
              return;
          }
@@ -432,7 +500,7 @@ diff --git a/src/game/item/map_item.c b/src/game/item/map_item.c
      } else if (!(pad_pressed[0] & PAD_CIRCLE) || pickup_no_put_back != 0) {
          return;
      }
-@@ -819,7 +840,7 @@
+@@ -819,7 +841,7 @@ void MapItem_PickupTake(void) {
      if (node->def != NULL && node->def->required_flag != 0) {
          map_item_pickup_counts[map_slots[node->flags & 1].tag][node->index]++;
      } else if (node->map_object != 0) {
@@ -441,7 +509,7 @@ diff --git a/src/game/item/map_item.c b/src/game/item/map_item.c
      } else if (node->record != NULL) {
          memset(node->record, 0, sizeof(DroppedItemRecord));
      }
-@@ -845,7 +866,7 @@
+@@ -845,7 +867,7 @@ void MapItem_PickupPutBack(void) {
      }
      Vector_Copy(&pickup_item->model->position, pickup_start_position);
      Vector_Copy(&pickup_item->model->rotation, pickup_start_rotation);
@@ -450,7 +518,15 @@ diff --git a/src/game/item/map_item.c b/src/game/item/map_item.c
      if (object != NULL && (object->state_flags & MAP_OBJECT_IN_USE) && object->definition->kind == 3) {
          MapItem_Unlink(pickup_item);
      }
-@@ -888,22 +909,24 @@
+@@ -863,6 +885,7 @@ void MapItem_ClearMap(int map) {
+     map_item_defs[map] = NULL;
+     map_item_model_kinds[map] = NULL;
+     memset(item_model_sources[map], 0, sizeof(item_model_sources[0]));
++    Content_ForgetLyingModels(map); /* PC */
+     memset(fixed_items[map], 0, sizeof(fixed_items[0]));
+     memset(dropped_items[map], 0, sizeof(dropped_items[0]));
+     memset(object_items[map], 0, sizeof(object_items[0]));
+@@ -888,22 +911,24 @@ void *MapItem_FindModelSource(int slot, int key) {
              return NULL;
          }
          if (value == key) {
@@ -480,12 +556,49 @@ diff --git a/src/game/item/map_item.c b/src/game/item/map_item.c
  }
  
  /* Takes an item off the list of items lying about, frees its object and drop record links, and returns
-@@ -983,7 +1006,7 @@
+@@ -947,7 +972,7 @@ int MapItem_GetFixedIndex(int slot, int object_id) {
+ /* Returns FALSE when the player carries the item and it is one of a kind (equipment, or ItemCommonDef.flags
+    bit 1). */
+ int MapItem_UniqueNotCarried(int item) {
+-    if (item_counts[item] != 0 && (item >= 0x96 || ((item_common_defs + item)->flags >> 1 & 1))) {
++    if (item_counts[item] != 0 && (Item_IsEquipment(item) || ((item_common_defs + item)->flags >> 1 & 1))) {
+         return 0;
+     }
+     return 1;
+@@ -955,19 +980,19 @@ int MapItem_UniqueNotCarried(int item) {
+ 
+ /* Returns FALSE when one of the five tables after item_counts holds the item and it is one of a kind. */
+ int MapItem_UniqueNotInTradeStock(int item) {
+-    if (trade_stock_1[item] != 0 && (item >= 0x96 || ((item_common_defs + item)->flags >> 1 & 1))) {
++    if (trade_stock_1[item] != 0 && (Item_IsEquipment(item) || ((item_common_defs + item)->flags >> 1 & 1))) {
+         return FALSE;
+     }
+-    if (trade_stock_2[item] != 0 && (item >= 0x96 || ((item_common_defs + item)->flags >> 1 & 1))) {
++    if (trade_stock_2[item] != 0 && (Item_IsEquipment(item) || ((item_common_defs + item)->flags >> 1 & 1))) {
+         return FALSE;
+     }
+-    if (trade_stock_3[item] != 0 && (item >= 0x96 || ((item_common_defs + item)->flags >> 1 & 1))) {
++    if (trade_stock_3[item] != 0 && (Item_IsEquipment(item) || ((item_common_defs + item)->flags >> 1 & 1))) {
+         return FALSE;
+     }
+-    if (trade_stock_4[item] != 0 && (item >= 0x96 || ((item_common_defs + item)->flags >> 1 & 1))) {
++    if (trade_stock_4[item] != 0 && (Item_IsEquipment(item) || ((item_common_defs + item)->flags >> 1 & 1))) {
+         return FALSE;
+     }
+-    if (trade_stock_5[item] != 0 && (item >= 0x96 || ((item_common_defs + item)->flags >> 1 & 1))) {
++    if (trade_stock_5[item] != 0 && (Item_IsEquipment(item) || ((item_common_defs + item)->flags >> 1 & 1))) {
+         return FALSE;
+     }
+     return TRUE;
+@@ -983,9 +1008,9 @@ int MapItem_UniqueNotDropped(int item) {
  
      common = item_common_defs + item;
      for (i = 0; i < 0x80; i++) {
 -        for (j = 0, record = (DroppedItemRecord *)(i * 0x140 + (int)base); j < 0x10; j++) {
 +        for (j = 0, record = (DroppedItemRecord *)(base + i * 0x140); j < 0x10; j++) {
              if (record->used != 0 && record->item == item) {
-                 if (item >= 0x96 || (common->flags >> 1 & 1)) {
+-                if (item >= 0x96 || (common->flags >> 1 & 1)) {
++                if (Item_IsEquipment(item) || (common->flags >> 1 & 1)) {
                      return 0;
+                 }
+             }

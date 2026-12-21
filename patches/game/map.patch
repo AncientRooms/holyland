@@ -1106,11 +1106,13 @@ diff --git a/src/game/map/map_draw_state.c b/src/game/map/map_draw_state.c
 diff --git a/src/game/map/map_init.c b/src/game/map/map_init.c
 --- a/src/game/map/map_init.c
 +++ b/src/game/map/map_init.c
-@@ -8,9 +8,11 @@
+@@ -8,9 +8,13 @@
  #include "sound/sound.h"
  #include "core/memory.h"
  #include "gfx/screen.h"
 +#include "port/generated_map_image.h"
++#include "item/item.h"
++#include "content.h" /* PC: the items mods add */
 +
 +double ReleaseText_ShownWeightPerKilogram(void); /* PC: game/release_text.c */
  
@@ -1119,7 +1121,7 @@ diff --git a/src/game/map/map_init.c b/src/game/map/map_init.c
  void Map_ParseFile(int);
  void Map_BuildModels(int);
  int Sound_LoadMapBank(MapSlot *);
-@@ -20,8 +22,9 @@ void MapItem_InitMap(int);
+@@ -20,11 +24,12 @@ void MapItem_InitMap(int);
  void Entity_AddGroupToWaiting(int);
  void MapItem_RollFixedItems(int);
  void MapSetup_RunForMap(int);
@@ -1129,17 +1131,24 @@ diff --git a/src/game/map/map_init.c b/src/game/map/map_init.c
 +void Script_Init(sptr);
  int Script_Start(int, int);
  extern char map_object_defs[];
- extern GameDefinition item_name_defs[380];
-@@ -81,7 +84,7 @@ void Map_LoadParamFiles(void) {
+-extern GameDefinition item_name_defs[380];
++extern GameDefinition item_name_defs[ITEM_ROOM];
+ extern u8 item_common_defs[];
+ extern u8 weapon_defs[];
+ extern char worn_defs[];
+@@ -79,9 +84,9 @@ void Map_LoadParamFiles(void) {
+     File_Read(handle, worn_defs, -1);
+     File_Close(handle);
      definition = item_name_defs;
-     for (i = 379; i >= 0; i--) {
+-    for (i = 379; i >= 0; i--) {
++    for (i = Item_Limit() - 1; i >= 0; i--) {
          if (definition->weight_tenths_of_kilogram != 0) {
 -            definition->weight_tenths_of_pound = (f32)definition->weight_tenths_of_kilogram * 2.2046; /* kilograms to pounds; the double is D_0043E568 */
 +            definition->weight_tenths_of_pound = (f32)definition->weight_tenths_of_kilogram * ReleaseText_ShownWeightPerKilogram(); /* kilograms to pounds; the double is D_0043E568 (PC: kilograms kept in the Japanese release) */
          } else {
              definition->weight_tenths_of_pound = 0;
          }
-@@ -91,7 +94,7 @@ void Map_LoadParamFiles(void) {
+@@ -91,7 +96,7 @@ void Map_LoadParamFiles(void) {
  
  /* Resets the game status, the map draw state and the camera. */
  void Map_ResetGameState(void) {
@@ -1148,7 +1157,7 @@ diff --git a/src/game/map/map_init.c b/src/game/map/map_init.c
      game_status.movement_input_enabled = 1;
      game_status.player_control = 1;
      game_status.unk01 = 1;
-@@ -130,16 +133,20 @@ void Map_LoadAtOnce(int map) {
+@@ -130,16 +135,20 @@ void Map_LoadAtOnce(int map) {
      int size;
      MapFogColor *fog;
  
@@ -1175,7 +1184,7 @@ diff --git a/src/game/map/map_init.c b/src/game/map/map_init.c
      slot->tag = map;
      slot->rounded_file_size = (size + 0x3FFFF) / 0x40000 * 0x40000;
      Map_ParseFile(0);
-@@ -154,6 +161,7 @@ void Map_LoadAtOnce(int map) {
+@@ -154,6 +163,7 @@ void Map_LoadAtOnce(int map) {
      map_slots[0].loaded = 1;
      current_map_slot = 0;
      map_draw_state.current_fog_block = *slot->fog_blocks;

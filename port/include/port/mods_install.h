@@ -40,6 +40,7 @@ typedef struct {
     char description[640];
     int api;         /* the API major it needs, 0 none */
     int has_plugin;  /* it names a plugin for some system */
+    int has_scripts; /* it has scripts (port/verdot.h) */
     int replaces;    /* a mod of that id is in the mods folder: installing updates it at the next start */
     long long bytes; /* its files' size unpacked */
 } PortModPackage;

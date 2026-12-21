@@ -1,5 +1,4 @@
 diff --git a/src/game/map_object/chest.c b/src/game/map_object/chest.c
-index 22c57f5f873812a6442640267f8592f88c9d1da3..2abd2ff5a45b1a599021b655fc66ce73e95bea78 100644
 --- a/src/game/map_object/chest.c
 +++ b/src/game/map_object/chest.c
 @@ -3,22 +3,22 @@
@@ -73,7 +72,6 @@ index 22c57f5f873812a6442640267f8592f88c9d1da3..2abd2ff5a45b1a599021b655fc66ce73
          bit = game_status.bit1;
          game_status.bit1 = 1;
 diff --git a/src/game/map_object/door.c b/src/game/map_object/door.c
-index ca11e10ff92986756121d2db0239f82cd2f37acd..3b975964d7b4ebe2cc384240012513d10cd3fa47 100644
 --- a/src/game/map_object/door.c
 +++ b/src/game/map_object/door.c
 @@ -1,6 +1,7 @@
@@ -141,7 +139,6 @@ index ca11e10ff92986756121d2db0239f82cd2f37acd..3b975964d7b4ebe2cc384240012513d1
              Vector_Subtract(&delta, object->model->parts[1].position, work);
              sine = sinf(-object->model->rotation.y);
 diff --git a/src/game/map_object/fade.c b/src/game/map_object/fade.c
-index b05ea38ab06a70cba70cd70a8d9079ef2c902800..8c7a16a37718d992e72f114cb25b030b1b96abe1 100644
 --- a/src/game/map_object/fade.c
 +++ b/src/game/map_object/fade.c
 @@ -1,9 +1,10 @@
@@ -175,7 +172,6 @@ index b05ea38ab06a70cba70cd70a8d9079ef2c902800..8c7a16a37718d992e72f114cb25b030b
          yaw = atan2f(-delta.x, -delta.z);
          part->position[0] = world.x;
 diff --git a/src/game/map_object/light.c b/src/game/map_object/light.c
-index 9a588f29bf8faf3a2c193f5c5fa8ebf9c4ad7203..7c9aa87feec6b946fb176acd99967e9fa013add2 100644
 --- a/src/game/map_object/light.c
 +++ b/src/game/map_object/light.c
 @@ -1,6 +1,7 @@
@@ -189,23 +185,25 @@ index 9a588f29bf8faf3a2c193f5c5fa8ebf9c4ad7203..7c9aa87feec6b946fb176acd99967e9f
 diff --git a/src/game/map_object/map_object.c b/src/game/map_object/map_object.c
 --- a/src/game/map_object/map_object.c
 +++ b/src/game/map_object/map_object.c
-@@ -1,3 +1,4 @@
+@@ -1,4 +1,7 @@
 +#include "port/generated_map_image.h"
  #include "map_object/map_object.h"
++#include "port/map_additions.h" /* PC: objects mods add */
++#include "verdot_game.h" /* PC: mods' scripts */
  #include "collision/collision.h"
  #include "effect/effect.h"
-@@ -9,8 +10,8 @@
+ #include "entity/entity.h"
+@@ -9,8 +12,8 @@
  #include "player/player.h"
  #include "gfx/scroll_texture.h"
  #include "model/model.h"
--
--void *memset(void *, int, u32);
 +#include <string.h>
-+
+ 
+-void *memset(void *, int, u32);
  float sinf(float);
  float sqrtf(float);
  float atan2f(float, float);
-@@ -51,9 +52,21 @@
+@@ -51,9 +54,21 @@ void ModelMatrix_Build(ModelInstance *, Vector4 *, Vector4 *, f32 *);
  int Script_Start(int, int);
  void Vector_Copy(void *, void *);
  void Vector_Add(void *, void *, void *);
@@ -228,7 +226,7 @@ diff --git a/src/game/map_object/map_object.c b/src/game/map_object/map_object.c
  extern MapSlot map_slots[];
  extern Vector4 map_object_glow_colors[4];
  extern u8 item_counts[];
-@@ -71,7 +84,7 @@
+@@ -71,7 +86,7 @@ extern int current_map_slot;
  static s32 sway_frame = 0;                      /* 0x4467A0 counts 0 to 59 */
  static s32 next_sound_channel = 0;              /* 0x4467A4 0 to 31, the next of the channels 0x20 to 0x3F */
  s32 map_objects_started[2] = { 0, 0 };         /* the objects of each map have been started */
@@ -237,7 +235,7 @@ diff --git a/src/game/map_object/map_object.c b/src/game/map_object/map_object.c
  s32 map_object_counts[2] = { 0, 0 };           /* how many objects each map has */
  
  static s32 glow_item_worn;                      /* 0x447078 Myu's Necklace is worn */
-@@ -105,7 +118,7 @@
+@@ -105,7 +120,7 @@ void MapObject_InitMap(int map) {
      for (; i < count; i++, object++) {
          MAP_OBJECT_BYTES(object)->step = 0;
          if (object->definition->model_index == 0xFFFF) {
@@ -246,7 +244,7 @@ diff --git a/src/game/map_object/map_object.c b/src/game/map_object/map_object.c
              object->model->update_bone_points = (void (*)(ModelInstance *))MapObject_UpdateNoBonePoints;
          }
          if (object->source->spawn_flags.bytes[2] != 0) {
-@@ -150,6 +163,9 @@
+@@ -150,6 +165,9 @@ void MapObject_InitMap(int map) {
                  break;
              case 1:
                  object->model->draw = MapObject_DrawModelWithAlpha;
@@ -256,7 +254,7 @@ diff --git a/src/game/map_object/map_object.c b/src/game/map_object/map_object.c
                  break;
              default:
                  object->model->draw = NULL;
-@@ -207,7 +223,7 @@
+@@ -207,7 +225,7 @@ void MapObject_StartMap(int map) {
      int count = map_object_counts[map];
      MapObject *object = map_slot_objects[map];
      int tag = map_slots[map].tag;
@@ -265,7 +263,16 @@ diff --git a/src/game/map_object/map_object.c b/src/game/map_object/map_object.c
      int in_use;
      int flag;
      MapObjectUnk08 *source;
-@@ -232,7 +248,7 @@
+@@ -218,7 +236,7 @@ void MapObject_StartMap(int map) {
+         source = object->source;
+         flag = 0;
+         in_use = ((s32)(source->spawn_flags.flags >> 49) ^ 1) & 1;
+-        if (visited) {
++        if (visited && !MapAdditions_IsNew(map, i)) { /* PC: not for an object a mod added since */
+             in_use = Game_GetObjectActive(tag, i);
+             flag = Game_GetObjectState(tag, i);
+             MAP_OBJECT_BITS(object)->bit18 = Game_GetObjectFlag(tag, i, 0);
+@@ -232,7 +250,7 @@ void MapObject_StartMap(int map) {
          if (Game_GetTriggerItem(tag, object->source->spawn_flags.bytes[2])) {
              flag = 1;
          }
@@ -274,18 +281,34 @@ diff --git a/src/game/map_object/map_object.c b/src/game/map_object/map_object.c
          if (in_use) {
              MapObject_Activate(object);
          } else {
-@@ -313,6 +329,10 @@
+@@ -257,6 +275,7 @@ void MapObject_UnloadMap(int map) {
+         Game_SetObjectFlag(tag, i, 1, MAP_OBJECT_BITS(object)->bit19);
+         MapObject_StopSound(object);
      }
++    MapAdditions_Remember(map); /* PC */
+     MapObject_ClearMap(map);
+ }
+ 
+@@ -281,6 +300,7 @@ void MapObject_SaveAllFlags(void) {
+                 Game_SetObjectFlag(tag, i, 0, (u8)MAP_OBJECT_BITS(object)->bit18);
+                 Game_SetObjectFlag(tag, i, 1, (u8)MAP_OBJECT_BITS(object)->bit19);
+             }
++            MapAdditions_Remember(map); /* PC */
+         }
+     }
+ }
+@@ -314,6 +334,10 @@ static inline s32 map_object_count(s32 map) {
      return 0;
  }
-+
+ 
 +int DrawDistance_RecordBehind(const void *record); /* PC (game/draw_distance.c) */
 +void DrawDistance_MarkObjectBehind(const MapObject *object); /* PC (game/draw_distance.c) */
 +void DrawDistance_KeepObjectsBehind(void); /* PC (game/draw_distance.c) */
- 
++
  /* Updates the map objects of both maps once a frame: remembers where each was,
     runs the step handler of its kind (map_object_step_handlers) and the kind's every-frame
-@@ -339,6 +359,7 @@
+    handler (map_object_update_hooks), works out whether it is in view, and starts or stops
+@@ -339,6 +363,7 @@ void MapObject_UpdateAll(void) {
      f32 delta_z;
  
      if (suspended_updates[0] & 8) {
@@ -293,7 +316,7 @@ diff --git a/src/game/map_object/map_object.c b/src/game/map_object/map_object.c
          return;
      }
      period = 60; // match: the divisor is a variable
-@@ -387,6 +408,8 @@
+@@ -387,6 +412,8 @@ void MapObject_UpdateAll(void) {
                      }
                  } else if (record->record_flags & 0x4000000) {
                      object->state_flags |= MAP_OBJECT_IN_VIEW;
@@ -302,7 +325,15 @@ diff --git a/src/game/map_object/map_object.c b/src/game/map_object/map_object.c
                  }
              }
              source = object->source;
-@@ -440,6 +463,8 @@
+@@ -433,6 +460,7 @@ int MapObject_UseItem(MapObject *object, int item) {
+ void MapObject_Signal(MapObject *object, int signal) {
+     if (object != NULL && !(object->state_flags & MAP_OBJECT_SCRIPTED)) {
+         map_object_signal_hooks[object->definition->kind](object, signal);
++        Verdot_ObjectSignalled(object, signal); /* PC: after the game has done what it does */
+     }
+ }
+ 
+@@ -440,6 +468,8 @@ void MapObject_Signal(MapObject *object, int signal) {
  #define RECORD_FLAGS(object) (((MapDrawRecord *)(object)->map_record)->flags)
  #define RECORD_MAP(object) ((u8)(((MapRecord *)(object)->map_record)->record_flags >> 27) & 1)
  
@@ -311,7 +342,7 @@ diff --git a/src/game/map_object/map_object.c b/src/game/map_object/map_object.c
  /* Draws the map objects of both maps (or of one, when only_one is set): first
     the jointed ones, then the plain ones. While the player wears item 0x9D the
     objects that allow it are lit with their light blocks blended towards
-@@ -455,7 +480,8 @@
+@@ -455,7 +485,8 @@ void MapObject_DrawAll(int mode, int only_one, int which) {
      MapObject *object;
  
      glow_item_was_worn = glow_item_worn;
@@ -321,7 +352,7 @@ diff --git a/src/game/map_object/map_object.c b/src/game/map_object/map_object.c
      if (glow_item_was_worn != glow_item_worn) {
          glow_frame = 0;
      } else if (glow_item_was_worn != 0) {
-@@ -518,7 +544,7 @@
+@@ -518,7 +549,7 @@ void MapObject_DrawAll(int mode, int only_one, int which) {
              continue;
          }
          for (object = jointed_draw_list[map]; object != NULL; object = object->next_in_draw_list) {
@@ -330,7 +361,7 @@ diff --git a/src/game/map_object/map_object.c b/src/game/map_object/map_object.c
                  continue;
              }
              if (mode != 0 && !(RECORD_FLAGS(object) & 0x20)) {
-@@ -535,19 +561,19 @@
+@@ -535,19 +566,19 @@ void MapObject_DrawAll(int mode, int only_one, int which) {
              }
              if ((MAP_OBJECT_DEF_WORD(object) & 0x4000) && glow_item_worn != 0) {
                  if ((s8)object->source->spawn_flags.bytes[5] != -1) {
@@ -356,7 +387,7 @@ diff --git a/src/game/map_object/map_object.c b/src/game/map_object/map_object.c
                  }
              }
              if ((s8)object->source->spawn_flags.bytes[4] != -1) {
-@@ -564,7 +590,7 @@
+@@ -564,7 +595,7 @@ void MapObject_DrawAll(int mode, int only_one, int which) {
              } else {
                  LinkedPoint_FindHitsForOwner(object->model, ((MapRecordInfo *)object->map_record)->flag_block_bit);
              }
@@ -365,7 +396,7 @@ diff --git a/src/game/map_object/map_object.c b/src/game/map_object/map_object.c
                  DrawList_Add(object->model, 0, mode);
              } else {
                  ModelTexture_SendForModel(object->model);
-@@ -577,7 +603,7 @@
+@@ -577,7 +608,7 @@ void MapObject_DrawAll(int mode, int only_one, int which) {
              continue;
          }
          for (object = plain_draw_list[map]; object != NULL; object = object->next_in_draw_list) {
@@ -374,7 +405,7 @@ diff --git a/src/game/map_object/map_object.c b/src/game/map_object/map_object.c
                  continue;
              }
              if (mode != 0 && !(RECORD_FLAGS(object) & 0x20)) {
-@@ -594,19 +620,19 @@
+@@ -594,19 +625,19 @@ void MapObject_DrawAll(int mode, int only_one, int which) {
              }
              if ((MAP_OBJECT_DEF_WORD(object) & 0x4000) && glow_item_worn != 0) {
                  if ((s8)object->source->spawn_flags.bytes[5] != -1) {
@@ -400,7 +431,7 @@ diff --git a/src/game/map_object/map_object.c b/src/game/map_object/map_object.c
                  }
              }
              if ((s8)object->source->spawn_flags.bytes[4] == -1) {
-@@ -625,7 +651,7 @@
+@@ -625,7 +656,7 @@ void MapObject_DrawAll(int mode, int only_one, int which) {
              } else {
                  LinkedPoint_FindHitsForOwner(object->model, ((MapRecordInfo *)object->map_record)->flag_block_bit);
              }
@@ -409,7 +440,7 @@ diff --git a/src/game/map_object/map_object.c b/src/game/map_object/map_object.c
                  DrawList_Add(object->model, 0, mode);
              } else {
                  ModelTexture_SendForModel(object->model);
-@@ -719,6 +745,7 @@
+@@ -719,6 +750,7 @@ s16 MapObject_StartAnim(MapObject *object, int anim) {
      channel->frame = 0;
      channel->frame_fixed = 0;
      MapObject_StepAnim(object);
@@ -417,7 +448,7 @@ diff --git a/src/game/map_object/map_object.c b/src/game/map_object/map_object.c
  }
  
  /* Advances a map object's animation one frame, starting the sounds tied to the
-@@ -740,8 +767,9 @@
+@@ -740,8 +772,9 @@ int MapObject_StepAnim(MapObject *object) {
                      Sound_PlayCommonAt(range, anim->sound, &model->position);
                      break;
                  case 1:
@@ -429,7 +460,7 @@ diff --git a/src/game/map_object/map_object.c b/src/game/map_object/map_object.c
                      break;
                  case 2:
                      Sound_StartTaggedAt((u8)next_sound_channel + 0x20, anim->sound, object->definition->sound_falloff_mode, range, (Vector4Arg *)&model->position);
-@@ -787,7 +815,7 @@
+@@ -787,7 +820,7 @@ void MapObject_MarkEmptied(MapObject *object) {
      u8 kind = object->definition->kind;
  
      if ((kind == 3 || kind == MAP_OBJECT_KIND_CHEST || kind == MAP_OBJECT_KIND_CONTAINER) &&
@@ -438,7 +469,7 @@ diff --git a/src/game/map_object/map_object.c b/src/game/map_object/map_object.c
          object->state_flags |= MAP_OBJECT_EMPTIED;
      }
  }
-@@ -800,7 +828,7 @@
+@@ -800,7 +833,7 @@ void MapObject_MarkEmptiedById(int map, int object_id) {
      if (object != NULL) {
          kind = object->definition->kind;
          if ((kind == 3 || kind == MAP_OBJECT_KIND_CHEST || kind == MAP_OBJECT_KIND_CONTAINER) &&
@@ -447,7 +478,7 @@ diff --git a/src/game/map_object/map_object.c b/src/game/map_object/map_object.c
              object->state_flags |= MAP_OBJECT_EMPTIED;
          }
      }
-@@ -862,11 +890,11 @@
+@@ -862,11 +895,11 @@ void MapObject_DrawModel(int *model) {
  void MapObject_DrawModelWithAlpha(ModelInstance *model) {
      Packet_BeginGsRegisters();
      if (model->alpha < 128.0f) {
@@ -464,7 +495,6 @@ diff --git a/src/game/map_object/map_object.c b/src/game/map_object/map_object.c
      Packet_AddGsRegister(GS_REG_ALPHA_1, 0x44);
      Packet_AddGsRegister(GS_REG_ALPHA_2, 9);
 diff --git a/src/game/map_object/map_object.h b/src/game/map_object/map_object.h
-index 873b079802537adf9d3e31bf712f41171c33faa8..2d99d1ead089e568535875f00c9f1c7477b3e606 100644
 --- a/src/game/map_object/map_object.h
 +++ b/src/game/map_object/map_object.h
 @@ -12,7 +12,7 @@
@@ -477,7 +507,6 @@ index 873b079802537adf9d3e31bf712f41171c33faa8..2d99d1ead089e568535875f00c9f1c74
  
  void MapObject_InitMap(int map);
 diff --git a/src/game/map_object/map_object_common.c b/src/game/map_object/map_object_common.c
-index 73cba8d9ff10855042a2d30b360fc1d21c83cafb..3660bf8df25e53fee52aad40322e6b51cb2e33ec 100644
 --- a/src/game/map_object/map_object_common.c
 +++ b/src/game/map_object/map_object_common.c
 @@ -1,6 +1,7 @@
@@ -516,7 +545,6 @@ index 73cba8d9ff10855042a2d30b360fc1d21c83cafb..3660bf8df25e53fee52aad40322e6b51
          }
      }
 diff --git a/src/game/map_object/map_object_tables.c b/src/game/map_object/map_object_tables.c
-index 69f416903456d037993d03a5cf47383ebfeb5376..714ec9a286bb33a4d3798d677a250f5cf8e96a21 100644
 --- a/src/game/map_object/map_object_tables.c
 +++ b/src/game/map_object/map_object_tables.c
 @@ -30,7 +30,7 @@ void MapObject_SetupItemHolder(MapObject *object);
@@ -541,7 +569,6 @@ index 69f416903456d037993d03a5cf47383ebfeb5376..714ec9a286bb33a4d3798d677a250f5c
  void (*map_object_step_handlers[0x20][16])(MapObject *) = { /* 0x3BDA30 the step handler of each object kind */
      MapObject_StartScenery, MapObject_UpdateScenery, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, MapObject_UpdateBreaking,
 diff --git a/src/game/map_object/map_trigger.c b/src/game/map_object/map_trigger.c
-index 53545751ccb2fff7dc3ec3720f5943d1ae7b01a9..5ab15bb2a9440dce64e51fd2a01720cc41acc90e 100644
 --- a/src/game/map_object/map_trigger.c
 +++ b/src/game/map_object/map_trigger.c
 @@ -4,6 +4,7 @@
@@ -588,7 +615,6 @@ index 53545751ccb2fff7dc3ec3720f5943d1ae7b01a9..5ab15bb2a9440dce64e51fd2a01720cc
          shot->fade_progress = 0.0f;
      }
 diff --git a/src/game/map_object/mechanism.c b/src/game/map_object/mechanism.c
-index 89cd2a5c30d294effb39bfd9050bd3baca32ce45..b5979108ccd58125af8794dc8a20948443d443b2 100644
 --- a/src/game/map_object/mechanism.c
 +++ b/src/game/map_object/mechanism.c
 @@ -5,14 +5,16 @@
@@ -611,7 +637,6 @@ index 89cd2a5c30d294effb39bfd9050bd3baca32ce45..b5979108ccd58125af8794dc8a209484
  extern u32 frame_counter;
  
 diff --git a/src/game/map_object/pedestal.c b/src/game/map_object/pedestal.c
-index 5810215d91f80b27586914ab5bcbc14c2c2c86b5..85ee79a2d891f88ee1d921e934e5327bf9a685cc 100644
 --- a/src/game/map_object/pedestal.c
 +++ b/src/game/map_object/pedestal.c
 @@ -23,7 +23,7 @@ void sceVu0RotMatrixY(float *, float *, float);
@@ -624,7 +649,6 @@ index 5810215d91f80b27586914ab5bcbc14c2c2c86b5..85ee79a2d891f88ee1d921e934e5327b
  extern EventRunner view_ray_status;
  extern f32 identity_matrix[16];
 diff --git a/src/game/map_object/sign.c b/src/game/map_object/sign.c
-index a893434f21df17435f4f6a42f7dc3b527a373b4b..8e01b4f8a6de8e48b946716264d06058ef98354d 100644
 --- a/src/game/map_object/sign.c
 +++ b/src/game/map_object/sign.c
 @@ -1,9 +1,12 @@
@@ -643,7 +667,6 @@ index a893434f21df17435f4f6a42f7dc3b527a373b4b..8e01b4f8a6de8e48b946716264d06058
  /* Step 0 of the things that are only examined (kind 0xB): takes the message (the definition's name when the
     source gives none) and, from the source, whether a sign picture goes with it; step 1. */
 diff --git a/src/game/map_object/socket.c b/src/game/map_object/socket.c
-index 332361ed7773a7f18078a870c81217554314c530..a617bafccf2aedd54857a1570ac1edfe53deab6c 100644
 --- a/src/game/map_object/socket.c
 +++ b/src/game/map_object/socket.c
 @@ -15,7 +15,8 @@ void Vector_Scale(float *, float *, float);
@@ -657,7 +680,6 @@ index 332361ed7773a7f18078a870c81217554314c530..a617bafccf2aedd54857a1570ac1edfe
  extern f32 identity_matrix[16];
  extern ItemCommonDef item_common_defs[];
 diff --git a/src/game/map_object/switch.c b/src/game/map_object/switch.c
-index dc4d6c684d966eec0a56f5d8d022fac88f69b0b9..5e0ae4ca53903b13177300b22804741825576d14 100644
 --- a/src/game/map_object/switch.c
 +++ b/src/game/map_object/switch.c
 @@ -4,8 +4,8 @@

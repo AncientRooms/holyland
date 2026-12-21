@@ -1,7 +1,7 @@
 diff --git a/src/game/player/attack.c b/src/game/player/attack.c
 --- a/src/game/player/attack.c
 +++ b/src/game/player/attack.c
-@@ -4,8 +4,18 @@
+@@ -4,8 +4,19 @@
  #include "player/player.h"
  #include "core/game.h"
  #include "player/magic_ladder.h"
@@ -10,6 +10,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
 +#include "item/item.h"
  #include "map_object/map_object.h"
  #include "effect/effect.h"
++#include "verdot_game.h" /* PC: mods' scripts */
 +#include <math.h>
 +#include <stdio.h>
 +#include <stdlib.h>
@@ -20,7 +21,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
  
  #define IS_PLAYER(owner) ((owner) == (Entity *)&player_state)
  #define LARGER(first, second) ((first) < (second) ? (second) : (first))
-@@ -24,7 +34,7 @@
+@@ -24,7 +35,7 @@
      if (strength - whole > 0.001f) { \
          (dest) = whole + 1; \
      }
@@ -29,7 +30,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
  
  s32 Attack_RunSphere(Unk1B1470Request *, Unk1B1470Extra *);
  int func_001B1B80(void);
-@@ -33,10 +43,9 @@ s32 Attack_RunSwept(Unk1B1470Request *, Unk1B1470Extra *);
+@@ -33,10 +44,9 @@ s32 Attack_RunSwept(Unk1B1470Request *, Unk1B1470Extra *);
  void Attack_HitPlayer(Unk1B1470Request *, Unk1B1470Extra *);
  void Attack_HitEntity(Unk1B1470Request *, Unk1B1470Extra *, Entity *, f32);
  void Attack_HitMapObject(Unk1B1470Request *, Unk1B1470Extra *, MapObject *);
@@ -41,7 +42,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
  void Vector_Scale(float *, float *, float);
  void Vector_Subtract(void *, void *, void *);
  void Vector_Copy(void *, void *);
-@@ -53,9 +62,6 @@ void Attack_WearArmorFromHit(int, Unk1B1470Request *);
+@@ -53,9 +63,6 @@ void Attack_WearArmorFromHit(int, Unk1B1470Request *);
  void Player_TakeDamage(int);
  void Player_KnockBackFromHit(void *, int);
  void Player_TiltViewFromHit(int);
@@ -51,7 +52,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
  int Attack_StrengthDamage(int, int, int, int);
  void Attack_RollEntityAilments(Entity *, EntityParamsUnk240PartUnk12 *);
  void Attack_WearWeapon(int, int);
-@@ -70,7 +76,6 @@ void Attack_WearWornItem(int idx, int amount);
+@@ -70,7 +77,6 @@ void Attack_WearWornItem(int idx, int amount);
  int File_Open(char *, int, int);
  int File_Read(int, void *, int);
  int File_Close(int);
@@ -59,7 +60,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
  s32 Attack_Run(Unk1B1470Request *, Unk1B1470Extra *);
  
  // match: declared without a size, so it is not addressed through $gp
-@@ -89,15 +94,15 @@ extern const VuVector4 y_axis_vector;
+@@ -89,15 +95,15 @@ extern const VuVector4 y_axis_vector;
  extern GameStatus game_status;
  extern Entity entity_pool[][0x80];
  extern u32 frame_counter;
@@ -78,7 +79,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
  extern char magic_param_path[];
  
  int Attack_TestMapModel(ModelInstance *, void *, f32);
-@@ -113,6 +118,9 @@ FxTableEntry fx_table[256] = { 0 };
+@@ -113,6 +119,9 @@ FxTableEntry fx_table[256] = { 0 };
  /* Runs an attack request against the world, by the request's shape (0 to 3). Only shapes
     0 and 3 do anything. */
  s32 Attack_Run(Unk1B1470Request *request, Unk1B1470Extra *extra) {
@@ -88,7 +89,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
      COLLISION_RESULT->floor_material = 6;
      switch ((u8)((Unk1B1470RequestWord *)request)->flags & 3) {
      case 0:
-@@ -220,7 +228,7 @@ s32 Attack_RunSphere(Unk1B1470Request *request, Unk1B1470Extra *extra) {
+@@ -220,7 +229,7 @@ s32 Attack_RunSphere(Unk1B1470Request *request, Unk1B1470Extra *extra) {
                      if (!(body->unk00.flags & ENTITY_BODY_USED)) {
                          continue;
                      }
@@ -97,7 +98,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
                      if (!(body->unk00.flags & ENTITY_BODY_ROUND)) {
                          Collision_SphereCylinder(point, request, body->radius * scale, body->height * ENTITY_MODEL(entity)->scale_y,
                                        request->radius);
-@@ -235,7 +243,7 @@ s32 Attack_RunSphere(Unk1B1470Request *request, Unk1B1470Extra *extra) {
+@@ -235,7 +244,7 @@ s32 Attack_RunSphere(Unk1B1470Request *request, Unk1B1470Extra *extra) {
              }
          }
      }
@@ -106,7 +107,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
          kind = 0;
      } else if (request->target_mask & 8) {
          kind = 1;
-@@ -265,10 +273,9 @@ s32 Attack_RunSphere(Unk1B1470Request *request, Unk1B1470Extra *extra) {
+@@ -265,10 +274,9 @@ s32 Attack_RunSphere(Unk1B1470Request *request, Unk1B1470Extra *extra) {
                      request->position[2] < record->lowest[2] - reach || record->highest[2] + reach < request->position[2]) {
                      continue;
                  }
@@ -119,7 +120,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
                      switch (result) {
                      case 1:
                          result = 8;
-@@ -381,7 +388,7 @@ s32 Attack_RunSwept(Unk1B1470Request *request, Unk1B1470Extra *extra) {
+@@ -381,7 +389,7 @@ s32 Attack_RunSwept(Unk1B1470Request *request, Unk1B1470Extra *extra) {
                      if (!(body->unk00.flags & ENTITY_BODY_USED)) {
                          continue;
                      }
@@ -128,7 +129,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
                      if (!(body->unk00.flags & ENTITY_BODY_ROUND)) {
                          if (IS_PLAYER(request->owner)) {
                              Collision_CylinderArcPitch(point, request, body->radius * width_scale, body->height * ENTITY_MODEL(entity)->scale_y,
-@@ -456,6 +463,26 @@ s32 Attack_RunSwept(Unk1B1470Request *request, Unk1B1470Extra *extra) {
+@@ -456,6 +464,26 @@ s32 Attack_RunSwept(Unk1B1470Request *request, Unk1B1470Extra *extra) {
      return 0;
  }
  
@@ -155,7 +156,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
  /* Tests a hit's sphere against four of a map model's strip lists (0, 1, 2 and 5). When it
     touches a triangle the result is left in the scratchpad and the list's number returned. */
  int Attack_TestMapModel(ModelInstance *model, void *request, f32 reach) {
-@@ -475,69 +502,35 @@ int Attack_TestMapModel(ModelInstance *model, void *request, f32 reach) {
+@@ -475,69 +503,35 @@ int Attack_TestMapModel(ModelInstance *model, void *request, f32 reach) {
      mesh = (CollisionMeshLists *)model->strips;
      COLLISION_RESULT->hit = 0;
      if (mesh == NULL) {
@@ -234,7 +235,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
                  if (COLLISION_RESULT->hit != 0) {
                      COLLISION_RESULT->floor_material = Collision_GetFloorMaterial(strip_point->material_first, strip_point->material_second, strip_point->material_third);
                      return lists.lists[list];
-@@ -547,6 +540,7 @@ int Attack_TestMapModel(ModelInstance *model, void *request, f32 reach) {
+@@ -547,6 +541,7 @@ int Attack_TestMapModel(ModelInstance *model, void *request, f32 reach) {
              strip = (CollisionStrip *)&strip_point[2];
          }
      }
@@ -242,7 +243,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
  }
  
  /* Attack_TestMapModel for strip lists 1 and 5 only: returns 1 when the sphere touches a triangle
-@@ -568,69 +562,35 @@ int Attack_TestMapModelFloors(ModelInstance *model, void *request, f32 reach) {
+@@ -568,69 +563,35 @@ int Attack_TestMapModelFloors(ModelInstance *model, void *request, f32 reach) {
      mesh = (CollisionMeshLists *)model->strips;
      COLLISION_RESULT->hit = 0;
      if (mesh == NULL) {
@@ -321,7 +322,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
                  if (COLLISION_RESULT->hit != 0) {
                      COLLISION_RESULT->floor_material = Collision_GetFloorMaterial(strip_point->material_first, strip_point->material_second, strip_point->material_third);
                      return 1;
-@@ -662,69 +622,35 @@ int Attack_TestMapModelWalls(ModelInstance *model, void *request, f32 reach) {
+@@ -662,69 +623,35 @@ int Attack_TestMapModelWalls(ModelInstance *model, void *request, f32 reach) {
      mesh = (CollisionMeshLists *)model->strips;
      COLLISION_RESULT->hit = 0;
      if (mesh == NULL) {
@@ -400,7 +401,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
                  if (COLLISION_RESULT->hit != 0) {
                      COLLISION_RESULT->floor_material = Collision_GetFloorMaterial(strip_point->material_first, strip_point->material_second, strip_point->material_third);
                      return 0;
-@@ -734,6 +660,7 @@ int Attack_TestMapModelWalls(ModelInstance *model, void *request, f32 reach) {
+@@ -734,6 +661,7 @@ int Attack_TestMapModelWalls(ModelInstance *model, void *request, f32 reach) {
              strip = (CollisionStrip *)&strip_point[2];
          }
      }
@@ -408,7 +409,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
  }
  
  /* A hit lands on the player: marks the attacking entity, works out the damage from the
-@@ -746,7 +673,7 @@ void Attack_HitPlayer(Unk1B1470Request *request, Unk1B1470Extra *extra) {
+@@ -746,7 +674,7 @@ void Attack_HitPlayer(Unk1B1470Request *request, Unk1B1470Extra *extra) {
      s32 percent;
      s32 damage;
  
@@ -417,7 +418,20 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
          if (extra->is_magic_shot == 0) {
              owner->flags |= ENTITY_FLAG_RAISE_ATTACK_WEIGHT;
          } else {
-@@ -913,7 +840,7 @@ void Attack_HitEntity(Unk1B1470Request *request, Unk1B1470Extra *extra, Entity *
+@@ -767,10 +695,10 @@ void Attack_HitPlayer(Unk1B1470Request *request, Unk1B1470Extra *extra) {
+         return;
+     }
+     percent = 100;
+-    if ((u8)(player_state.equipment[EQUIP_SHIELD] - 1) <= 1) {
++    if ((u16)(player_state.equipment[EQUIP_SHIELD] - 1) <= 1) {
+         percent = 120;
+     }
+-    if ((u8)(player_state.equipment[EQUIP_BOOT] - 0x6A) <= 1) {
++    if ((u16)(player_state.equipment[EQUIP_BOOT] - 0x6A) <= 1) {
+         percent += 20;
+     }
+     Attack_GetEffectiveStrengths(&attack, request, extra); // match: attack is filled here and never read; the terms below use request->unk50
+@@ -913,7 +841,7 @@ void Attack_HitEntity(Unk1B1470Request *request, Unk1B1470Extra *extra, Entity *
      }
  
      // match: the range test (not one of the entities) is always true for the player
@@ -426,7 +440,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
          entity->flags |= ENTITY_FLAG_HIT_BY_PLAYER;
      }
      if (extra->is_magic_shot == 1) {
-@@ -1018,11 +945,8 @@ void Attack_HitEntity(Unk1B1470Request *request, Unk1B1470Extra *extra, Entity *
+@@ -1018,11 +946,8 @@ void Attack_HitEntity(Unk1B1470Request *request, Unk1B1470Extra *extra, Entity *
              Player_BounceWeapon();
              return;
          }
@@ -440,7 +454,25 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
      }
  
      if (damage <= 0) {
-@@ -1210,12 +1134,12 @@ void Attack_HitMapObject(Unk1B1470Request *request, Unk1B1470Extra *extra, MapOb
+@@ -1035,6 +960,7 @@ void Attack_HitEntity(Unk1B1470Request *request, Unk1B1470Extra *extra, Entity *
+     }
+     entity->last_hit_damage = damage;
+     entity->hit_cooldown_frames = 15;
++    Verdot_EnemyHurt(entity, damage, by_weapon, by_magic ? extra->magic_id : -1); /* PC: mods' scripts */
+ 
+     percent = damage * 100.0f / entity->params->hit_points;
+     ENTITY_FLAG_HIT_BITS(entity)->hit_strength = percent < 33.3334f ? 1 : 2;
+@@ -1115,6 +1041,9 @@ void Attack_HitMapObject(Unk1B1470Request *request, Unk1B1470Extra *extra, MapOb
+     s32 by_weapon;
+     s32 damage;
+ 
++    if (IS_PLAYER(request->owner)) {
++        Verdot_ObjectStruck(object, extra->is_magic_shot == 1 ? extra->magic_id : -1); /* PC: mods' scripts */
++    }
+     if (object->source->def_index == 0x201) {
+         if (!IS_PLAYER(request->owner)) {
+             return;
+@@ -1210,12 +1139,12 @@ void Attack_HitMapObject(Unk1B1470Request *request, Unk1B1470Extra *extra, MapOb
  }
  
  /* An attack struck the map: the player's weapon wears and bounces off. */
@@ -455,7 +487,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
              }
          }
      }
-@@ -1252,7 +1176,7 @@ void Attack_GetEffectiveStrengths(EntityParamsUnk240PartUnk00 *out, Unk1B1470Req
+@@ -1252,7 +1181,7 @@ void Attack_GetEffectiveStrengths(EntityParamsUnk240PartUnk00 *out, Unk1B1470Req
              STORE_ROUNDED_UP(out->unk00[7], request->unk50.unk00[7] + (f32)extra->player_magic * request->unk50.unk00[7] / 50.0f + extra->worn_magic_bonus[4] / 50.0f);
              STORE_ROUNDED_UP(out->unk00[8], request->unk50.unk00[8] + (f32)extra->player_magic * request->unk50.unk00[8] / 50.0f + extra->worn_magic_bonus[5] / 50.0f);
          }
@@ -464,7 +496,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
          if (extra->is_magic_shot == 0) {
              *out = request->unk50;
          } else {
-@@ -1322,15 +1246,50 @@ void Attack_WearWeapon(int idx, int amount) {
+@@ -1322,15 +1251,50 @@ void Attack_WearWeapon(int idx, int amount) {
      PlayerItemDef *item;
      LevelRecord *rec;
      LevelDef *def;
@@ -517,7 +549,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
                  rec->level--;
                  if (rec->level < 0x33) {
                      rec->level = 0x32;
-@@ -1416,6 +1375,56 @@ void Attack_WearArmorFromHit(int damage, Unk1B1470Request *request) {
+@@ -1416,6 +1380,56 @@ void Attack_WearArmorFromHit(int damage, Unk1B1470Request *request) {
  void Attack_WearWornItem(int idx, int amount) {
      LevelRecord *rec = &worn_item_level_records[idx];
      LevelDef *def = &worn_name_defs[idx];
@@ -574,7 +606,7 @@ diff --git a/src/game/player/attack.c b/src/game/player/attack.c
  
      if (rec->level >= 0x33 && idx != ITEM_WORN_INDEX(ITEM_SHIELD_NONE) && idx != ITEM_WORN_INDEX(ITEM_HELM_NONE)
          && idx != ITEM_WORN_INDEX(ITEM_ARMOR_NONE) && idx != ITEM_WORN_INDEX(ITEM_GAUNTLET_NONE)
-@@ -1459,6 +1468,7 @@ int Attack_LaunchMagicEffect(u16 effect_id, void *shot, void *from, void *angles
+@@ -1459,6 +1473,7 @@ int Attack_LaunchMagicEffect(u16 effect_id, void *shot, void *from, void *angles
      if (entry->item_menu_magic != 0) {
          return 0;
      }
@@ -922,11 +954,12 @@ diff --git a/src/game/player/interact.c b/src/game/player/interact.c
 diff --git a/src/game/player/magic_ladder.c b/src/game/player/magic_ladder.c
 --- a/src/game/player/magic_ladder.c
 +++ b/src/game/player/magic_ladder.c
-@@ -3,10 +3,10 @@
+@@ -3,10 +3,11 @@
  #include "effect/effect.h"
  #include "effect/shot.h"
  #include "entity/entity.h"
 +#include "port/generated_map_image.h"
++#include "verdot_game.h" /* PC: mods' scripts */
 +#include <math.h>
 +#include <string.h>
  
@@ -936,7 +969,7 @@ diff --git a/src/game/player/magic_ladder.c b/src/game/player/magic_ladder.c
  
  extern PlayerState player_state;
  extern PlayerState player_previous;
-@@ -17,7 +17,8 @@ extern PlayerShot *channeled_shot;
+@@ -17,7 +18,8 @@ extern PlayerShot *channeled_shot;
  extern u32 frame_counter;
  /* 0x4145C8 the ladder's state handlers, one per LadderState (Ladder_DispatchPad picks one) */
  void (*ladder_state_handlers[6])(u16, u16) = {
@@ -946,7 +979,15 @@ diff --git a/src/game/player/magic_ladder.c b/src/game/player/magic_ladder.c
  };
  extern u16 forward_button;
  extern u16 back_button;
-@@ -137,16 +138,20 @@ int Player_CastMagic(int magic_id) {
+@@ -93,6 +95,7 @@ int Player_CastMagic(int magic_id) {
+     player_state.magic_gauge_delay = entry->gauge_refill_delay;
+     player_state.charging_magic = magic_id;
+     player_state.magic_gauge = 0;
++    Verdot_MagicCast(magic_id); /* PC: paid for, so cast */
+     if ((u32)(magic_id - 7) < 3) {
+         channeled_magic_warmup_frames = 30;
+         channeled_magic_active = 1;
+@@ -137,16 +140,20 @@ int Player_CastMagic(int magic_id) {
              player_state.timed_flags[5] = 0;
          }
          if (stats->heal_total >= 999) {
@@ -970,7 +1011,7 @@ diff --git a/src/game/player/magic_ladder.c b/src/game/player/magic_ladder.c
              if (player_state.hp_step_remaining == 0) {
                  player_state.hp_step_period = 0;
              } else {
-@@ -429,8 +434,8 @@ void Ladder_Start(ObjectReference *object, int from_far_end) {
+@@ -429,8 +436,8 @@ void Ladder_Start(ObjectReference *object, int from_far_end) {
      if ((s32)(player_state.status_bits >> 34) & 1) {
          return;
      }
@@ -981,7 +1022,7 @@ diff --git a/src/game/player/magic_ladder.c b/src/game/player/magic_ladder.c
      Vector_Subtract(&ladder_span, &ladder_top_point, &ladder_bottom_point);
      PLAYER_STATUS_BITS(&player_state)->bit36 = TRUE;
      PLAYER_STATUS_BITS(&player_state)->bit34 = FALSE;
-@@ -470,7 +475,7 @@ void Ladder_Start(ObjectReference *object, int from_far_end) {
+@@ -470,7 +477,7 @@ void Ladder_Start(ObjectReference *object, int from_far_end) {
  /* Clears ladder approach state when the player is knocked off during a climb. */
  void Ladder_CancelApproach(void) {
      ladder_state_index = 0;
@@ -990,7 +1031,7 @@ diff --git a/src/game/player/magic_ladder.c b/src/game/player/magic_ladder.c
  }
  
  /* Dispatches pad input to the ladder state handler when the player is on a ladder. */
-@@ -501,13 +506,13 @@ void Ladder_WalkToFoot(void) {
+@@ -501,13 +508,13 @@ void Ladder_WalkToFoot(void) {
  /* Waits on a rung; up/down input starts climbing or leaves the ladder. */
  void Ladder_WaitOnRung(u16 buttons) {
      if (!(ladder_object->flags & 0x10000)) {
@@ -1007,7 +1048,7 @@ diff --git a/src/game/player/magic_ladder.c b/src/game/player/magic_ladder.c
      }
      if (forward_button & buttons) {
          ladder_current_rung++;
-@@ -527,7 +532,7 @@ void Ladder_WaitOnRung(u16 buttons) {
+@@ -527,7 +534,7 @@ void Ladder_WaitOnRung(u16 buttons) {
              return;
          }
      }
@@ -1016,7 +1057,7 @@ diff --git a/src/game/player/magic_ladder.c b/src/game/player/magic_ladder.c
  }
  
  /* Moves the player one rung up along a sine ease and plays a step sound. */
-@@ -537,13 +542,13 @@ void Ladder_ClimbRungUp(u16 buttons) {
+@@ -537,13 +544,13 @@ void Ladder_ClimbRungUp(u16 buttons) {
      f32 fraction;
  
      if (!(ladder_object->flags & 0x10000)) {
@@ -1033,7 +1074,7 @@ diff --git a/src/game/player/magic_ladder.c b/src/game/player/magic_ladder.c
      }
      ladder_rung_anim_frame++;
      angle = 1.9198622f;
-@@ -567,13 +572,13 @@ void Ladder_ClimbRungDown(u16 buttons) {
+@@ -567,13 +574,13 @@ void Ladder_ClimbRungDown(u16 buttons) {
      f32 fraction;
  
      if (!(ladder_object->flags & 0x10000)) {
@@ -1050,7 +1091,7 @@ diff --git a/src/game/player/magic_ladder.c b/src/game/player/magic_ladder.c
      }
      ladder_rung_anim_frame--;
      angle = 1.6580628f;
-@@ -607,4 +612,5 @@ int Ladder_PlayStepSound(void) {
+@@ -607,4 +614,5 @@ int Ladder_PlayStepSound(void) {
              break;
          }
      }
@@ -1059,6 +1100,19 @@ diff --git a/src/game/player/magic_ladder.c b/src/game/player/magic_ladder.c
 diff --git a/src/game/player/player.h b/src/game/player/player.h
 --- a/src/game/player/player.h
 +++ b/src/game/player/player.h
+@@ -61,9 +61,9 @@ typedef struct {
+     s32 power_base;                 /* 0x28 ini "power"; raised by "Physical UP" */
+     s32 magic_base;                 /* 0x2C ini "magic"; raised by "Magic Power UP" */
+     s16 timed_flags[6];             /* 0x30 held at 0 while the matching timer runs */
+-    u8 weapon;                      /* 0x3C ini "equip_weapon": the weapon in hand, its item number less ITEM_WEAPON_FIRST (its row of weapon_defs) */
+-    u8 equipped_magic;              /* 0x3D ini "equip_magic": the magic in hand; passed to Sound_LoadMgBank at start-up */
+-    u8 equipment[8];                /* 0x3E what is worn, by EQUIP_ slot: the item number less ITEM_WORN_FIRST */
++    u8 image_weapon;                /* 0x3C PC: the save image's byte of `weapon` below (Game_WriteSaveImage); ini "equip_weapon": the weapon in hand, its item number less ITEM_WEAPON_FIRST (its row of weapon_defs) */
++    u8 image_equipped_magic;        /* 0x3D PC: the same of `equipped_magic`; ini "equip_magic": the magic in hand; passed to Sound_LoadMgBank at start-up */
++    u8 image_equipment[8];          /* 0x3E PC: the same of `equipment`: what is worn, by EQUIP_ slot: the item number less ITEM_WORN_FIRST */
+     u16 shortcut;                   /* 0x46 ini "equip_shortcut": the item or magic of the shortcut */
+     u8 shortcut_type;               /* 0x48 ini "equip_shortcut_type": 0 none, 1 an item, 2 a magic */
+     char pad49[0x03];
 @@ -144,9 +144,9 @@ typedef struct {
      s32 landing_dip_frames;         /* 0x1F8 how many frames the dip takes */
      s32 landing_dip_frame;          /* 0x1FC the frame of the dip; unk1F0 follows half a sine wave */
@@ -1072,16 +1126,23 @@ diff --git a/src/game/player/player.h b/src/game/player/player.h
      u8 floor_material;              /* 0x210 3: the second row of the movement tables is used; 6: see Player_FindFloorMaterial */
      u8 unk211;                      /* 0x211 set to 6 with unk210 before the floors are looked for (Player_CollideWithMap) */
      char pad212[0x02];
-@@ -204,6 +204,20 @@ typedef struct {
+@@ -203,7 +203,27 @@ typedef struct {
+     s32 rage_timer;                 /* 0x2EC frames magic 0x52 to 0x54 last */
      s32 rage_power_bonus;           /* 0x2F0 10, 20 or 30 for magic 0x52, 0x53, 0x54 */
      char pad2F4[0x0C];              /* the block is 0x300 bytes (Player_ResetForNewGame clears and copies that many) */
++    /* PC: what is held and worn, wide enough for the items mods add; one after the other, as the menus index them by
++       MenuItem.group from `weapon` */
++    u16 weapon;                     /* the weapon in hand, its item number less ITEM_WEAPON_FIRST (its row of weapon_defs) */
++    u16 equipped_magic;             /* the magic in hand */
++    u16 equipment[8];               /* what is worn, by EQUIP_ slot: the item number less ITEM_WORN_FIRST */
++    u16 after_equipment[6];         /* 0: the menus read on past it for the groups that have no slot (10 to 12) */
  } PlayerState;
 +/* Game_WriteSaveImage and Game_ReadSaveImage copy the fields up to 0xDC by these PS2 offsets */
 +LAYOUT_OFFSET(PlayerState, rotation, 0x10);
 +LAYOUT_OFFSET(PlayerState, hp_base, 0x20);
 +LAYOUT_OFFSET(PlayerState, magic_base, 0x2C);
 +LAYOUT_OFFSET(PlayerState, timed_flags, 0x30);
-+LAYOUT_OFFSET(PlayerState, weapon, 0x3C);
++LAYOUT_OFFSET(PlayerState, image_weapon, 0x3C);
 +LAYOUT_OFFSET(PlayerState, gold, 0x4C);
 +LAYOUT_OFFSET(PlayerState, experience, 0x50);
 +LAYOUT_OFFSET(PlayerState, level, 0x54);
@@ -1093,7 +1154,7 @@ diff --git a/src/game/player/player.h b/src/game/player/player.h
  
  /* weapon_trail_kinds[7]: colour and life of the weapon trail, one per kind (trail_kind picks one) */
  typedef struct {
-@@ -358,6 +372,7 @@ typedef struct {
+@@ -358,6 +378,7 @@ typedef struct {
  } PlayerArmPoints;
  
  /* an item_arm file (the model the player holds): up to three parts, each present when its size is not 0 */
@@ -1101,7 +1162,7 @@ diff --git a/src/game/player/player.h b/src/game/player/player.h
  typedef struct {
      s32 texture_size;               /* 0x00 */
      s32 model_size;                 /* 0x04 */
-@@ -367,6 +382,8 @@ typedef struct {
+@@ -367,6 +388,8 @@ typedef struct {
      s32 model_offset;               /* 0x18 */
      s32 motion_offset;              /* 0x1C */
  } PlayerArmFile;
@@ -1330,7 +1391,7 @@ diff --git a/src/game/player/player_collision.c b/src/game/player/player_collisi
 diff --git a/src/game/player/player_items.c b/src/game/player/player_items.c
 --- a/src/game/player/player_items.c
 +++ b/src/game/player/player_items.c
-@@ -2,10 +2,16 @@
+@@ -2,10 +2,18 @@
  #include "ui/message.h"
  #include "item/item.h"
  #include "core/game.h"
@@ -1345,10 +1406,12 @@ diff --git a/src/game/player/player_items.c b/src/game/player/player_items.c
 +#include <math.h>
 +#include <stdio.h>
 +#include <string.h>
++#include "content.h" /* PC: the items mods add */
++#include "verdot_game.h" /* PC: mods' scripts */
  
  int Script_IsRunning(int);
  int Script_Start(int, int);
-@@ -22,10 +28,79 @@ extern ItemCommonDef item_common_defs[];
+@@ -22,10 +30,79 @@ extern ItemCommonDef item_common_defs[];
  extern GameStatus game_status;
  extern EventRunner view_ray_status;
  extern PlayerState player_state;
@@ -1429,8 +1492,12 @@ diff --git a/src/game/player/player_items.c b/src/game/player/player_items.c
  
  /* TRUE when the player cannot take one more of the item ("Can't carry any more", MapItem_PickupHold): a one-of-a-kind
     item already carried, or 99 of another. */
-@@ -57,10 +132,18 @@ void Player_AddItem(int index) {
-     if (index >= ITEM_WORN_FIRST) {
+@@ -54,15 +131,23 @@ void Menu_AddKeyItem(int); // match: one argument is passed (ScriptCmd_AddItem d
+ void Player_AddItem(int index) {
+     ItemCommonDef *def;
+ 
+-    if (index >= ITEM_WORN_FIRST) {
++    if (Item_IsWorn(index)) {
          if (item_counts[index] == 0) {
              item_counts[index] = 1;
 +            if (worn_item_level_records[index - ITEM_WORN_FIRST].level == 0) {
@@ -1438,7 +1505,8 @@ diff --git a/src/game/player/player_items.c b/src/game/player/player_items.c
 +                worn_item_level_records[index - ITEM_WORN_FIRST].exp = 0;
 +            }
          }
-     } else if (index >= ITEM_WEAPON_FIRST) {
+-    } else if (index >= ITEM_WEAPON_FIRST) {
++    } else if (Item_IsWeapon(index)) {
          if (item_counts[index] == 0) {
              item_counts[index] = 1;
 +            if (weapon_level_records[index - ITEM_WEAPON_FIRST].level == 0) {
@@ -1446,9 +1514,12 @@ diff --git a/src/game/player/player_items.c b/src/game/player/player_items.c
 +                weapon_level_records[index - ITEM_WEAPON_FIRST].exp = 0;
 +            }
          }
-     } else if (index >= 0) {
+-    } else if (index >= 0) {
++    } else if (Item_Kind(index) == ITEM_KIND_CARRIED) {
          def = &item_common_defs[index];
-@@ -77,7 +160,11 @@ void Player_AddItem(int index) {
+         if (def->flags >> 1 & 1) {
+             if (item_counts[index] == 0) {
+@@ -77,23 +162,233 @@ void Player_AddItem(int index) {
                  Menu_AddKeyItem(index);
              }
          } else {
@@ -1461,7 +1532,12 @@ diff --git a/src/game/player/player_items.c b/src/game/player/player_items.c
          }
      }
  }
-@@ -89,11 +176,217 @@ void Player_RemoveOneItem(u32 index) {
+ 
+ /* Takes one of the item away, if the player has any. */
+ void Player_RemoveOneItem(u32 index) {
+-    if (index < 0x17C && item_counts[index] != 0) {
++    if (index < ITEM_ROOM && item_counts[index] != 0) {
+         item_counts[index]--;
      }
  }
  
@@ -1680,7 +1756,7 @@ diff --git a/src/game/player/player_items.c b/src/game/player/player_items.c
      Entity *entity;
      MapObject *object;
      MapObject *stood_on;
-@@ -106,7 +399,19 @@ void Player_UseItem(void) {
+@@ -106,7 +401,19 @@ void Player_UseItem(void) {
          game_status.bit6 = FALSE;
          game_status.item_use_cooldown = 1;
          if (item_counts[item] != 0) {
@@ -1700,7 +1776,7 @@ diff --git a/src/game/player/player_items.c b/src/game/player/player_items.c
              if (entity != NULL && entity->spawn_info->item_script_id != 0 && entity->group_id == current_map_slot) {
                  if (entity->spawn_info->talk_script_id != 0 && Script_IsRunning(entity->spawn_info->talk_script_id) != 0) {
                      return;
-@@ -123,13 +428,22 @@ void Player_UseItem(void) {
+@@ -123,13 +430,22 @@ void Player_UseItem(void) {
                  return;
              }
              Player_ApplyItem(item);
@@ -1725,7 +1801,7 @@ diff --git a/src/game/player/player_items.c b/src/game/player/player_items.c
                  if (player_state.mp_now > player_state.mp_max) {
                      player_state.mp_now = player_state.mp_max;
                  }
-@@ -168,7 +482,7 @@ void Player_UseItem(void) {
+@@ -168,7 +484,7 @@ void Player_UseItem(void) {
                  }
                  break;
              case 2:
@@ -1734,7 +1810,15 @@ diff --git a/src/game/player/player_items.c b/src/game/player/player_items.c
                  if (stood_on == NULL || stood_on->definition->kind != MAP_OBJECT_KIND_SYMBOL_OF_PASSAGE || !MapChange_StartPassage(item)) {
                      Message_ShowNotice(0, 0, 0, 1, 0x2D, MSG_NOTHING_HAPPENED);
                      return;
-@@ -217,7 +531,11 @@ void Player_ApplyItem(int kind) {
+@@ -199,6 +515,7 @@ void Player_UseItem(void) {
+                 item_counts[def->item]++;
+                 break;
+             }
++            Verdot_ItemUsed(item); /* PC: after the game has done all it does */
+         }
+     }
+ }
+@@ -217,7 +534,11 @@ void Player_ApplyItem(int kind) {
          break;
      case ITEM_WISE_MANS_FRUIT:
          if (player_state.magic_base < 999) {
@@ -1747,7 +1831,7 @@ diff --git a/src/game/player/player_items.c b/src/game/player/player_items.c
              player_state.magic_base++;
          } else {
              Message_ShowNotice(0, 0, 0, 1, 0x2D, MSG_NOTHING_HAPPENED);
-@@ -225,8 +543,12 @@ void Player_ApplyItem(int kind) {
+@@ -225,8 +546,12 @@ void Player_ApplyItem(int kind) {
          break;
      case ITEM_FOOLS_FRUIT:
          if (player_state.power_base < 999) {
@@ -1761,7 +1845,7 @@ diff --git a/src/game/player/player_items.c b/src/game/player/player_items.c
          } else {
              Message_ShowNotice(0, 0, 0, 1, 0x2D, MSG_NOTHING_HAPPENED);
          }
-@@ -279,11 +601,19 @@ void Player_ApplyItem(int kind) {
+@@ -279,11 +604,19 @@ void Player_ApplyItem(int kind) {
  /* Item 18 (Poison Water) poisons the player (timed_flags[0]) for 1800 frames. */
  void Player_ApplyPoisonWater(int kind) {
      if (kind == 0x12) {
@@ -1783,7 +1867,7 @@ diff --git a/src/game/player/player_items.c b/src/game/player/player_items.c
  /* Learns the next magic of a spell row: the first of its five slots at level 0 goes to 1. FALSE if all are learned. */
  int Player_LearnSpellInRow(int row) {
      int i;
-@@ -291,6 +621,7 @@ int Player_LearnSpellInRow(int row) {
+@@ -291,6 +624,7 @@ int Player_LearnSpellInRow(int row) {
      for (i = 0; i < 5; i++) {
          if (spell_levels[row][i] == 0) {
              spell_levels[row][i] = 1;
@@ -1812,11 +1896,14 @@ diff --git a/src/game/player/player_state.c b/src/game/player/player_state.c
 diff --git a/src/game/player/player_status.c b/src/game/player/player_status.c
 --- a/src/game/player/player_status.c
 +++ b/src/game/player/player_status.c
-@@ -5,9 +5,10 @@
+@@ -5,9 +5,13 @@
  #include "gfx/gs.h"
  #include "ui/message.h"
  #include "gfx/screen.h"
 +#include "port/generated_map_image.h"
++#include "item/item.h"
++#include "content.h" /* PC: the items mods add */
++#include "verdot_game.h" /* PC: mods' scripts */
  
  /* one of the nine values: the item's base plus what it gained, scaled by LevelRecord.level in percent */
 -#define ADD_SCALED(n) totals[n] += (def->base_values[n] + record->gained_values[n]) * record->level / 100
@@ -1824,7 +1911,7 @@ diff --git a/src/game/player/player_status.c b/src/game/player/player_status.c
  
  void Vector_Normalize(void *dst, void *src);
  void Input_StartRumble(u8, u8, u8);
-@@ -21,13 +22,12 @@ int ModelMotion_BlendInto(ModelInstance *model, u8 index, u16 speed);
+@@ -21,21 +25,21 @@ int ModelMotion_BlendInto(ModelInstance *model, u8 index, u16 speed);
  void Packet_BeginGsRegisters(void);
  void Packet_AddGsRegister(int, s64);
  void Packet_EndGsRegisters(void);
@@ -1841,7 +1928,9 @@ diff --git a/src/game/player/player_status.c b/src/game/player/player_status.c
  /* 0x414580 the tint the damage and the statuses fade the screen with (Player_DrawScreenTints draws it) */
  PlayerScreenTint player_screen_tint = { 0 };
  extern PlayerItemDef weapon_defs[];
-@@ -36,6 +36,7 @@ extern LevelRecord weapon_level_records[70];
+ extern FxTableEntry fx_table[];
+-extern LevelRecord weapon_level_records[70];
++extern LevelRecord weapon_level_records[ITEM_WEAPON_ROOM];
  extern LevelRecord worn_item_level_records[];
  extern LevelRecordDef worn_defs[];
  extern const PlayerLevelStep player_level_steps[];
@@ -1849,7 +1938,16 @@ diff --git a/src/game/player/player_status.c b/src/game/player/player_status.c
  extern GameStatus game_status;
  extern MapSlot map_slots[];
  extern DisplayContext *held_item_model_ptr;
-@@ -122,13 +123,13 @@ void Player_AddItemBonuses(int index) {
+@@ -106,7 +110,7 @@ void Player_AddItemBonuses(int index) {
+     int i;
+     u16 *rates;
+ 
+-    if (index >= ITEM_WORN_FIRST) {
++    if (Item_IsWorn(index)) {
+         kinds = worn_defs[ITEM_WORN_INDEX(index)].bonus_kinds;
+         amounts = worn_defs[ITEM_WORN_INDEX(index)].bonus_amounts;
+     } else {
+@@ -122,13 +126,13 @@ void Player_AddItemBonuses(int index) {
              player_state.worn_drain_active = 1;
              break;
          case 3:
@@ -1865,7 +1963,16 @@ diff --git a/src/game/player/player_status.c b/src/game/player/player_status.c
              break;
          case 6:
              player_state.mp_drain_period += amounts[i];
-@@ -175,7 +176,7 @@ void Player_TakeDamage(int damage)
+@@ -150,7 +154,7 @@ void Player_AddItemBonuses(int index) {
+             break;
+         }
+     }
+-    if (index >= ITEM_WORN_FIRST) {
++    if (Item_IsWorn(index)) {
+         rates = worn_defs[ITEM_WORN_INDEX(index)].worn_ailment_defence;
+         player_state.ailment_defence[0] += rates[0];
+         player_state.ailment_defence[1] += rates[1];
+@@ -175,11 +179,12 @@ void Player_TakeDamage(int damage)
  
      if (Player_LoseHp(damage) != 0) {
          Player_FlashDamage();
@@ -1874,7 +1981,12 @@ diff --git a/src/game/player/player_status.c b/src/game/player/player_status.c
          if (tint >= 0x100)
              tint = 0xFF;
          Input_StartRumble(tint, 4, 0);
-@@ -193,6 +194,9 @@ void Player_TakeDamageNoRumble(int value) {
+         recent_damage_frames = 6;
++        Verdot_PlayerHit(damage); /* PC */
+     }
+ }
+ 
+@@ -193,6 +198,9 @@ void Player_TakeDamageNoRumble(int value) {
     (GameStatus.player_control clear or bit 0 of unk30 set). */
  int Player_LoseHp(int amount) {
      if (amount > 0 && game_status.player_control != 0 && !(game_status.update_hold_flags & 1)) {
@@ -1884,7 +1996,7 @@ diff --git a/src/game/player/player_status.c b/src/game/player/player_status.c
          if (amount < player_state.hp_now) {
              player_state.hp_now -= amount;
          } else {
-@@ -250,10 +254,16 @@ void Player_TiltViewFromHit(int damage) {
+@@ -250,10 +258,16 @@ void Player_TiltViewFromHit(int damage) {
      PlayerState *player;
      int frames;
  
@@ -1902,7 +2014,7 @@ diff --git a/src/game/player/player_status.c b/src/game/player/player_status.c
              if (player->view_tilt_frames < frames) {
                  float angle = player->view_tilt_pitch;
  
-@@ -265,7 +275,7 @@ void Player_TiltViewFromHit(int damage) {
+@@ -265,7 +279,7 @@ void Player_TiltViewFromHit(int damage) {
      }
  }
  
@@ -1911,7 +2023,7 @@ diff --git a/src/game/player/player_status.c b/src/game/player/player_status.c
  
  /* Stops the last footstep sound (footstep_voice), if one plays. */
  void Player_StopFootstepSound(void) {
-@@ -277,7 +287,7 @@ void Player_StopFootstepSound(void) {
+@@ -277,7 +291,7 @@ void Player_StopFootstepSound(void) {
  
  /* Kills the player: HP and the drawn bar to 0, and the dying starts. */
  void Player_Kill(void) {
@@ -1920,7 +2032,7 @@ diff --git a/src/game/player/player_status.c b/src/game/player/player_status.c
          player_state.hp_now = 0;
          player_state.hp_bar_level = 0;
          Player_UpdateDying();
-@@ -368,9 +378,9 @@ void Player_UpdateScreenFade(void) {
+@@ -368,9 +382,9 @@ void Player_UpdateScreenFade(void) {
  
      slot = &map_slots[current_map_slot];
      player = &player_state;
@@ -1932,7 +2044,7 @@ diff --git a/src/game/player/player_status.c b/src/game/player/player_status.c
          player->screen_fade_step = -0x30;
      }
      step = player->screen_fade_step;
-@@ -401,7 +411,7 @@ void Player_DrawScreenFade(void) {
+@@ -401,7 +415,7 @@ void Player_DrawScreenFade(void) {
      if (player_state.screen_fade != 0.0f) {
          Packet_BeginGsRegisters();
          Packet_AddGsRegister(GS_REG_TEST_1, 0x30000);
@@ -1941,7 +2053,7 @@ diff --git a/src/game/player/player_status.c b/src/game/player/player_status.c
          Packet_EndGsRegisters();
          if (player_state.screen_fade > 0.0f) {
              GsDraw_FillScreen(0xFF, 0xFF, 0xFF, (int)player_state.screen_fade, 0x48);
-@@ -409,7 +419,7 @@ void Player_DrawScreenFade(void) {
+@@ -409,7 +423,7 @@ void Player_DrawScreenFade(void) {
              GsDraw_FillScreen(0, 0, 0, (int)-player_state.screen_fade, 0x44);
          }
          Packet_BeginGsRegisters();
@@ -1950,7 +2062,7 @@ diff --git a/src/game/player/player_status.c b/src/game/player/player_status.c
          Packet_EndGsRegisters();
      }
  }
-@@ -417,8 +427,12 @@ void Player_DrawScreenFade(void) {
+@@ -417,8 +431,12 @@ void Player_DrawScreenFade(void) {
  /* Adds experience (twice as much while Fortune is worn) and takes every level it now reaches ("Level UP"). */
  void Player_AddExperience(int amount) {
      int level;
@@ -1964,7 +2076,7 @@ diff --git a/src/game/player/player_status.c b/src/game/player/player_status.c
          amount *= 2;
      }
      player_state.experience += amount;
-@@ -426,13 +440,20 @@ void Player_AddExperience(int amount) {
+@@ -426,13 +444,20 @@ void Player_AddExperience(int amount) {
          player_state.experience = 999999;
      }
      for (level = player_state.level + 1; level < 100; level++) {
@@ -1991,7 +2103,7 @@ diff --git a/src/game/player/player_status.c b/src/game/player/player_status.c
          }
      }
  }
-@@ -445,6 +466,8 @@ void Player_CountMagicUse(int effect_id) {
+@@ -445,6 +470,8 @@ void Player_CountMagicUse(int effect_id) {
      int column;
      u32 uses;
      u16 clamped_uses;
@@ -2000,7 +2112,7 @@ diff --git a/src/game/player/player_status.c b/src/game/player/player_status.c
  
      slot = (effect_id - 1) / 3;
      row = slot / 5;
-@@ -465,10 +488,18 @@ void Player_CountMagicUse(int effect_id) {
+@@ -465,10 +492,18 @@ void Player_CountMagicUse(int effect_id) {
              uses = 150;
          }
          clamped_uses = uses;
@@ -2022,7 +2134,7 @@ diff --git a/src/game/player/player_status.c b/src/game/player/player_status.c
              if (player_state.equipped_magic == effect_id) {
                  player_state.equipped_magic = effect_id + 1;
              } else if (player_state.shortcut_type == 2 && player_state.shortcut == effect_id) {
-@@ -479,7 +510,13 @@ void Player_CountMagicUse(int effect_id) {
+@@ -479,7 +514,13 @@ void Player_CountMagicUse(int effect_id) {
      player_state.magic_use_count = (player_state.magic_use_count + 1) % 100;
      if (player_state.magic_use_count == 0 && player_state.magic_base < 999) {
          player_state.magic_base++;
@@ -2037,7 +2149,7 @@ diff --git a/src/game/player/player_status.c b/src/game/player/player_status.c
      }
  }
  
-@@ -491,15 +528,26 @@ void Player_CountWeaponUse(int weapon) {
+@@ -491,15 +532,26 @@ void Player_CountWeaponUse(int weapon) {
      int new_uses;
      int count;
      PlayerState *player;
@@ -2066,7 +2178,7 @@ diff --git a/src/game/player/player_status.c b/src/game/player/player_status.c
              }
          }
      }
-@@ -509,7 +557,13 @@ void Player_CountWeaponUse(int weapon) {
+@@ -509,7 +561,13 @@ void Player_CountWeaponUse(int weapon) {
      if (count == 0) {
          if (player->power_base < 0x3E7) {
              player->power_base++;
@@ -2084,7 +2196,13 @@ diff --git a/src/game/player/player_status.c b/src/game/player/player_status.c
 diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
 --- a/src/game/player/player_update.c
 +++ b/src/game/player/player_update.c
-@@ -8,12 +8,26 @@
+@@ -1,4 +1,5 @@
+ #include "player/player_update.h"
++#include "verdot_game.h" /* PC: mods' scripts */
+ #include "common.h"
+ #include "effect/effect.h"
+ #include "entity/entity.h"
+@@ -8,12 +9,27 @@
  #include "map/map.h"
  #include "model/model.h"
  #include "player/player.h"
@@ -2098,6 +2216,7 @@ diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
  #include "effect/shot.h"
  #include "sound/sound.h"
  #include "math/vu0.h"
++#include "item/item.h"
 +#include <math.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -2111,7 +2230,7 @@ diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
  static PlayerShot *item_shot;                     /* 0x44711C shot for projectile and bow handlers */
  static s32 bow_request_ring_index;                /* 0x447120 next slot in bow_shot_requests for bow shots */
  static f32 movement_top_speed;                    /* 0x447124 top walk speed this frame (for footsteps) */
-@@ -35,7 +49,8 @@ extern SoundLoadQueue sound_load_queue;
+@@ -35,7 +51,8 @@ extern SoundLoadQueue sound_load_queue;
  extern u16 pad_state[];
  extern u8 item_counts[];
  extern s8 game_options[];
@@ -2121,7 +2240,7 @@ diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
  extern int current_map_slot;
  extern u32 frame_counter;
  extern int sacrificial_mask_cooldown;              /* frames until the item 0x32 may launch its effect again */
-@@ -52,6 +67,29 @@ extern u16 step_right_button;              /* step right */
+@@ -52,6 +69,29 @@ extern u16 step_right_button;              /* step right */
  extern u16 step_left_button;              /* step left */
  extern u16 look_down_button;              /* look down */
  extern u16 look_up_button;              /* look up */
@@ -2151,7 +2270,7 @@ diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
  extern u16 attack_button;
  extern u16 magic_button;
  extern u16 action_button;              /* run; pressed: use what is in front */
-@@ -86,9 +124,6 @@ void (*item_step_handlers[8])(u16, u16) = {
+@@ -86,9 +126,6 @@ void (*item_step_handlers[8])(u16, u16) = {
      (void (*)(u16, u16))Player_HolsterWeapon, 0, 0, 0,
  };
  
@@ -2161,17 +2280,21 @@ diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
  int Sound_PlayFootstep(int);
  int Sound_PlayCommon(int);
  int Attack_LaunchMagicEffect(u16, void *, void *, void *, void *);
-@@ -114,8 +149,7 @@ void Attack_WearWeapon(int, int);
+@@ -114,10 +151,9 @@ void Attack_WearWeapon(int, int);
  void Attack_WearWornItem(int idx, int amount);
  
  extern u8 spell_levels[6][5];
 -extern u64 player_status_bits[];            /* player_previous.unk1C8 */
 -extern GameDefinition weapon_name_defs[70];
+-extern LevelRecord weapon_level_records[70];
+-extern LevelDef item_name_defs[0x17C];
 +extern GameDefinition *const weapon_name_defs;
- extern LevelRecord weapon_level_records[70];
- extern LevelDef item_name_defs[0x17C];
++extern LevelRecord weapon_level_records[ITEM_WEAPON_ROOM];
++extern LevelDef item_name_defs[ITEM_ROOM];
  
-@@ -145,8 +179,32 @@ extern LevelDef item_name_defs[0x17C];
+ #define STRIDE_LENGTH 0x1400
+ 
+@@ -145,8 +181,32 @@ extern LevelDef item_name_defs[0x17C];
          player_state.timed_flags[index] = 0; \
      }
  /* one of the nine values: the item's row for its level plus what it gained, scaled by LevelRecord.level in percent */
@@ -2205,7 +2328,7 @@ diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
  /* Sets the player up for a new game. */
  void Player_ResetForNewGame(void) {
      int i;
-@@ -253,12 +311,19 @@ void Player_Update(void) {
+@@ -253,12 +313,19 @@ void Player_Update(void) {
      }
      held = pad_state[0];
      pressed = pad_state[1];
@@ -2225,7 +2348,17 @@ diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
      if (game_status.player_control != 0 && !(game_status.update_hold_flags & 1)) {
          PLAYER_STATUS(&player_state)->bit38 = FALSE;
          PLAYER_STATUS(&player_state)->bit39 = FALSE;
-@@ -378,8 +443,15 @@ void Player_Update(void) {
+@@ -326,6 +393,9 @@ void Player_Update(void) {
+         if (game_status.bit6 || player_state.death_timer != 0) {
+             game_status.bit1 = FALSE;
+         }
++        if (game_status.bit1) {
++            Verdot_UsePressed(); /* PC: a map object's script */
++        }
+     }
+ 
+     /* running: the run button with forward or back, or with one of the two steps to the side */
+@@ -378,8 +448,15 @@ void Player_Update(void) {
      }
      if (game_status.player_control != 0 && !(game_status.update_hold_flags & 1)) {
          Player_Move(held, pressed);
@@ -2243,7 +2376,7 @@ diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
          Player_UpdateBreath();
          Player_UpdateAilmentImmunity();
          Player_UpdateDying();
-@@ -515,7 +587,7 @@ void Player_Update(void) {
+@@ -515,7 +592,7 @@ void Player_Update(void) {
      game_status.movement_input_enabled = 1;
  }
  
@@ -2252,7 +2385,7 @@ diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
  
  /* Draws the colours that lie over the screen (PlayerScreenTint). */
  void Player_DrawScreenTints(void) {
-@@ -716,6 +788,13 @@ void Player_UpdateScreenTints(void) {
+@@ -716,6 +793,13 @@ void Player_UpdateScreenTints(void) {
  void Player_UpdateActions(u16 held, u16 pressed) {
      PlayerItemDef *def;
  
@@ -2266,7 +2399,7 @@ diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
      player_state.cast_launched_shot = 0;
      def = &weapon_defs[player_state.weapon];
      player_state.magic1_asked = 0;
-@@ -890,11 +969,10 @@ void Player_SwingWeapon(u16 held, u16 pressed) {
+@@ -890,11 +974,10 @@ void Player_SwingWeapon(u16 held, u16 pressed) {
      }
  }
  
@@ -2279,7 +2412,7 @@ diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
  }
  
  /* Handler of an item that shoots: on the button, starts the motion and launches the item's shot. */
-@@ -921,7 +999,7 @@ void Player_FireProjectile(u16 held, u16 pressed) {
+@@ -921,7 +1004,7 @@ void Player_FireProjectile(u16 held, u16 pressed) {
      }
  }
  
@@ -2288,7 +2421,7 @@ diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
  static u8 D_0057A348[8] __attribute__((section(".bss")));  /* 0x57A348 the eight bytes before the requests */
  static Unk1B1470Request bow_shot_requests[32];                     /* 0x57A350 the bow's requests, one per shot */
  
-@@ -1019,11 +1097,12 @@ void Player_HolsterWeapon(void) {
+@@ -1019,11 +1102,12 @@ void Player_HolsterWeapon(void) {
      ModelMotion_Step(WEAPON_MODEL);
      if (MODEL_CHANNEL(WEAPON_MODEL)->blend_left == 0) {
          Effect_FreePlayerWeaponKinds();
@@ -2303,7 +2436,7 @@ diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
  
  int Player_CanFireAtAim(void) {
      float vec[4];
-@@ -1039,8 +1118,6 @@ int Player_CanFireAtAim(void) {
+@@ -1039,8 +1123,6 @@ int Player_CanFireAtAim(void) {
      return result;
  }
  
@@ -2312,7 +2445,7 @@ diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
  
  void Player_UpdateWeaponAim(void) {
      float vec[4];
-@@ -1060,11 +1137,6 @@ extern f32 identity_matrix[16];
+@@ -1060,11 +1142,6 @@ extern f32 identity_matrix[16];
  
  /* the pad bits of each control */
  
@@ -2324,7 +2457,7 @@ diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
  float Angle_Wrap(float);
  int Angle_Approach(float *, float, float);
  int Sound_PlayMap(int);
-@@ -1074,8 +1146,8 @@ void Player_FindFloorMaterial(void);
+@@ -1074,8 +1151,8 @@ void Player_FindFloorMaterial(void);
  void Player_CollideWithEntities(int);
  void Player_CollideWithMapObjects(int);
  
@@ -2335,7 +2468,7 @@ diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
  
  #define STEP_LENGTH 25.0f
  
-@@ -1348,6 +1420,30 @@ void Player_Move(u16 buttons, u16 unused_pressed) {
+@@ -1348,6 +1425,30 @@ void Player_Move(u16 buttons, u16 unused_pressed) {
          }
      }
  
@@ -2366,7 +2499,7 @@ diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
      /* falling */
      if (game_status.player_control != 0 && !(game_status.update_hold_flags & 1) && !((s32)(player_state.status_bits >> 36) & 1)) {
          if ((s32)(player_state.status_bits >> 33) & 1) {
-@@ -1365,6 +1461,21 @@ void Player_Move(u16 buttons, u16 unused_pressed) {
+@@ -1365,6 +1466,21 @@ void Player_Move(u16 buttons, u16 unused_pressed) {
          delta.x *= 0.5f;
          delta.y *= 0.5f;
      }
@@ -2388,7 +2521,7 @@ diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
      player_state.rotation.y = Angle_Wrap(player_state.rotation.y + delta.y);
      player_state.rotation.x += delta.x;
      if (player_state.rotation.x > 1.012291f) {
-@@ -1447,7 +1558,7 @@ void Player_Move(u16 buttons, u16 unused_pressed) {
+@@ -1447,7 +1563,7 @@ void Player_Move(u16 buttons, u16 unused_pressed) {
      }
  
      if ((s32)(player_state.status_bits >> 37) & 1) {
@@ -2397,7 +2530,7 @@ diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
          if (player_state.landing_dip_frame++ >= player_state.landing_dip_frames) {
              player_state.status_bits &= ~PLAYER_FLAG_37;
              player_state.landing_dip_offset = 0.0f;
-@@ -1500,7 +1611,7 @@ void Player_Move(u16 buttons, u16 unused_pressed) {
+@@ -1500,7 +1616,7 @@ void Player_Move(u16 buttons, u16 unused_pressed) {
          }
      }
  
@@ -2406,7 +2539,7 @@ diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
          player_state.hp_now = 0;
          player_state.hp_bar_level = 0;
          Player_UpdateDying();
-@@ -1509,7 +1620,7 @@ void Player_Move(u16 buttons, u16 unused_pressed) {
+@@ -1509,7 +1625,7 @@ void Player_Move(u16 buttons, u16 unused_pressed) {
  
  /* What the ground under the player does to him: death, poison (by chance or at once), damage, or experience. */
  void Player_ApplyGroundEffects(void) {
@@ -2415,7 +2548,7 @@ diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
          player_state.hp_now = 0;
          player_state.hp_bar_level = 0;
          if (player_state.death_timer == 0) {
-@@ -1575,7 +1686,7 @@ void Player_TakeFallDamage(float speed) {
+@@ -1575,7 +1691,7 @@ void Player_TakeFallDamage(float speed) {
      if (player_state.stepped_on_entity != 0) {
          amount = amount * 60 / 100;
      } else if ((player_state.status_bits >> 38 & 1) == 1) {
@@ -2424,7 +2557,7 @@ diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
              amount = amount * 80 / 100;
          }
      }
-@@ -1608,7 +1719,7 @@ void Player_StopWalking(void) {
+@@ -1608,7 +1724,7 @@ void Player_StopWalking(void) {
      player_state.look_speed = 0.0f;
      player_state.turn_speed = 0.0f;
      player_state.stride_phase = 0;
@@ -2433,7 +2566,7 @@ diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
  }
  
  /* The breath bar under water (status bit 39, which Player_CollideWithMap sets while the water surface, strip
-@@ -1623,7 +1734,7 @@ void Player_UpdateBreath(void) {
+@@ -1623,7 +1739,7 @@ void Player_UpdateBreath(void) {
      int filled;
  
      player = &player_state;
@@ -2442,7 +2575,7 @@ diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
      is_set = (player->status_bits >> 39) & 1;
      if (is_set != was_set) {
          if (is_set != 0) {
-@@ -1962,7 +2073,7 @@ void Player_RecomputeStats(void) {
+@@ -1962,7 +2078,7 @@ void Player_RecomputeStats(void) {
      player_state.magic = player_state.magic_base;
      Player_SumWornBonuses();
      player_state.max_weight = player_state.power * 3 + 80;
@@ -2451,7 +2584,7 @@ diff --git a/src/game/player/player_update.c b/src/game/player/player_update.c
      player_state.weight = item_name_defs[player_state.weapon + ITEM_WEAPON_FIRST].weight_tenths_of_pound;
      player_state.weight += item_name_defs[player_state.equipment[EQUIP_SHIELD] + ITEM_WORN_FIRST].weight_tenths_of_pound;
      player_state.weight += item_name_defs[player_state.equipment[EQUIP_HELM] + ITEM_WORN_FIRST].weight_tenths_of_pound;
-@@ -2096,7 +2207,10 @@ void Player_RecomputeStats(void) {
+@@ -2096,7 +2212,10 @@ void Player_RecomputeStats(void) {
      if (player_state.equipment[EQUIP_HELM] == ITEM_WORN_INDEX(ITEM_ANGELIC_CROWN)) {
          player_state.mp_max += player_state.mp_max / 5;
      }

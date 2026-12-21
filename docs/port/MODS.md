@@ -13,7 +13,7 @@ folder's mods too.
 
 Each folder inside is one mod. They are applied in name order, so where two mods change the same thing the later
 one wins. Holyland notes each overlap (`port_mods_overlaps`, kept per game file, message and name): the log says
-`[mods]   msg/m0034.tm2 replaces the copy from better-signs, which is not used` (and `3 messages or names replace
+`[mods]   msg/m0034.tm2 is used, not the copy from better-signs` (and `3 messages or names replace
 those from ...`), both mods show **On, overlaps** in the Mods tab (as do mods that hook the same game function), and
 each one's page says which mod's changes are used. Tests: `mods_test`. A folder whose name starts with `.` or `_` is skipped: rename `kf4-retranslation` to
 `_kf4-retranslation` to turn it off.
