@@ -18,4 +18,8 @@ void Verdot_ObjectStruck(MapObject *object, int magic);     /* Attack_HitMapObje
                                                                param/magic.prm that struck, -1: the weapon */                /* Player_CastMagic: the player cast magic (paid for it): its row */
 void Verdot_PlayerHit(int damage);               /* Player_TakeDamage */
 
+/* An enemy's handle for the scripts (port/verdot.h), -1: not one of entity_pool's; and its place there, -1 likewise */
+int64_t Verdot_EnemyHandle(Entity *entity);
+int Verdot_EnemyPlace(const Entity *entity);
+
 #endif

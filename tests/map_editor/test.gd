@@ -268,6 +268,7 @@ func _creatures(dock: Dock) -> void:
 	lord.size = 150
 	lord.resistances = PackedInt32Array([10, 10, 10, 0, 0, 0, 0, 0, -50])
 	lord.drop = load("res://mods/my-mod/items/bone_key.tres")
+	lord.thinks = true
 	ResourceSaver.save(lord)
 	var behaviour := BehaviourFiles.make_for(lord, notes)
 	_check("  its behaviour is made", behaviour == "res://mods/my-mod/scripts/bone_lord.gd"
@@ -282,7 +283,8 @@ func _creatures(dock: Dock) -> void:
 	var made: Dictionary = content.get("creatures", {}).get("bone_lord", {})
 	_check("content.json has the creature", made.get("like") == float(lord.like) and made.get("hit_points") == 900.0
 			and made.get("drop") == "my-mod/bone_key" and made.get("behaviour") == "scripts/bone_lord.gd"
-			and made.get("resistances", []).size() == 9 and content.get("creature_changes", {}).has("56") and notes.is_empty())
+			and made.get("resistances", []).size() == 9 and made.get("thinks") == true
+			and content.get("creature_changes", {}).has("56") and notes.is_empty())
 	if not notes.is_empty():
 		print("\n".join(notes))
 	# one with a body of its own, copied from the game's

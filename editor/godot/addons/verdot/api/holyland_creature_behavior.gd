@@ -23,3 +23,10 @@ func on_hurt(_hit: HolylandHit) -> void:
 ## It died
 func on_death() -> void:
 	pass
+
+
+## For a kind whose script thinks (content.json "thinks", Verdot's Thinks): each game frame it is free to act, what it
+## is to do: give `enemy` an order (walk_to, attack...). An order stands until it is done or another is given; with
+## none, it stands. Not called for other kinds, whose own code acts.
+func on_think() -> void:
+	pass

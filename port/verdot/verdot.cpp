@@ -323,6 +323,13 @@ PortVerdotValue value_of(GDExtensionConstVariantPtr v, std::string &text) {
         text = text_of(v);
         value = text_value(text.c_str());
         break;
+    case GDEXTENSION_VARIANT_TYPE_VECTOR3: {
+        float xyz[3] = {0.0f, 0.0f, 0.0f}; // (Godot's real_t: float in Holyland's build)
+        godot.to_type(GDEXTENSION_VARIANT_TYPE_VECTOR3)(xyz, const_cast<GDExtensionVariantPtr>(v));
+        value.type = PORT_VERDOT_VECTOR3;
+        std::memcpy(value.vector, xyz, sizeof(xyz));
+        break;
+    }
     default:
         break; // (NIL: what the game's functions take nothing else as)
     }

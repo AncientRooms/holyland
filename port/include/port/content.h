@@ -40,7 +40,9 @@
                      one of the game's that way). Its sounds stay its like's. "actions": which of its animations, by
                      name, each of the game's actions plays ("3": "Walk"), 0 to 31 as the like's code asks for them;
                      an action not named plays the animation of the like's number for it, or the first when the body
-                     has fewer.
+                     has fewer. "thinks": true makes its behaviour its mind: the like's code no longer runs, and each
+                     frame the behaviour's on_think gives it orders (game/verdot_creature.h); its attacks, guard,
+                     senses, hurt and death are still the game's, from its fields.
    creature_changes  the game's own kinds by number, as "changes" are for items; a "behaviour" too.
 
    magic          magic of the mod's own, named as items are: a copy of the game's row `like` of param/magic.prm (0 to
@@ -72,6 +74,7 @@ extern "C" {
 #define PORT_CONTENT_FIRST_MODEL 10000 /* LevelDef.file_number: from here on the files are made from mods' models */
 #define PORT_CONTENT_ENDLESS 255
 #define PORT_CONTENT_DISC_CREATURES 256 /* param/chr.prm's records: kinds of creature */
+#define PORT_CONTENT_SCRIPT_MIND 0x5F   /* EntityParams.entity_type of a kind whose script thinks (game/verdot_creature.h) */
 
 /* One past the last item: 380 with no mods' items */
 int port_content_item_limit(void);

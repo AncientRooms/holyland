@@ -15,6 +15,7 @@
 #include "port/mods.h"
 #include "port/platform.h"
 #include "port/verdot.h"
+#include "verdot_creature.h"
 #include "verdot_game.h"
 
 #define POOL_SLOTS 2
@@ -62,6 +63,10 @@ static void count_lives(void) {
         }
         present[i] = now[i];
     }
+}
+
+int Verdot_EnemyPlace(const Entity *entity) {
+    return place_of(entity);
 }
 
 int64_t Verdot_EnemyHandle(Entity *entity) {
@@ -124,6 +129,11 @@ static int64_t told_object(const MapObject *object) {
 static void put_int(PortVerdotValue *result, int64_t number) {
     result->type = PORT_VERDOT_INT;
     result->number = number;
+}
+
+static void put_float(PortVerdotValue *result, double real) {
+    result->type = PORT_VERDOT_FLOAT;
+    result->real = real;
 }
 
 static void put_bool(PortVerdotValue *result, int yes) {
@@ -407,6 +417,89 @@ static const char *object_signal(const PortVerdotValue *args, int count, PortVer
     return problem;
 }
 
+/* An order to one of a kind whose script thinks (game/verdot_creature.h): (enemy, what, a number or a place) */
+static const char *enemy_order(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    static const struct {
+        const char *name;
+        VerdotOrderKind kind;
+        int takes; /* 0 nothing, 1 a number, 2 a place, 3 a place or "player" */
+    } kOrders[] = {
+        {"stand", VERDOT_ORDER_STAND, 0}, {"walk", VERDOT_ORDER_WALK, 3},     {"run", VERDOT_ORDER_RUN, 3},
+        {"turn", VERDOT_ORDER_TURN, 3},   {"melee", VERDOT_ORDER_MELEE, 1},   {"ranged", VERDOT_ORDER_RANGED, 1},
+        {"guard", VERDOT_ORDER_GUARD, 0}, {"dodge", VERDOT_ORDER_DODGE, 0},   {"act", VERDOT_ORDER_ACT, 1},
+    };
+    VerdotOrder order = {VERDOT_ORDER_STAND, 0, {0.0f, 0.0f, 0.0f}, 0};
+    const char *problem = NULL;
+    Entity *enemy;
+    size_t i;
+
+    (void)result;
+    if (count < 2 || args[0].type != PORT_VERDOT_INT || args[1].type != PORT_VERDOT_TEXT) {
+        return "enemy_order takes the enemy and what it is to do";
+    }
+    enemy = enemy_asked(args, 1, 1, &problem);
+    if (enemy == NULL) {
+        return problem;
+    }
+    if (!VerdotCreature_Is(enemy)) {
+        return "only a creature of a kind whose script thinks (\"thinks\": true) takes orders";
+    }
+    for (i = 0; i < sizeof(kOrders) / sizeof(kOrders[0]) && strcmp(kOrders[i].name, args[1].text) != 0; i++) {
+    }
+    if (i == sizeof(kOrders) / sizeof(kOrders[0])) {
+        return "an order is stand, walk, run, turn, melee, ranged, guard, dodge or act";
+    }
+    order.kind = kOrders[i].kind;
+    if (kOrders[i].takes == 1 && count == 3 && args[2].type == PORT_VERDOT_INT) {
+        order.number = (int)clamp_int(args[2].number, -1, 0x100);
+    } else if (kOrders[i].takes == 3 && count == 3 && args[2].type == PORT_VERDOT_TEXT && strcmp(args[2].text, "player") == 0) {
+        order.to_player = 1;
+    } else if (kOrders[i].takes >= 2 && count == 3 && args[2].type == PORT_VERDOT_VECTOR3) {
+        order.place[0] = args[2].vector[0] / METRES;
+        order.place[1] = -args[2].vector[1] / METRES;
+        order.place[2] = -args[2].vector[2] / METRES;
+    } else if (kOrders[i].takes != 0 || count != 2) {
+        return kOrders[i].takes == 1 ? "that order takes a number" : "that order takes a place (Vector3) or \"player\"";
+    }
+    if (!VerdotCreature_Give(enemy, &order)) {
+        return order.kind == VERDOT_ORDER_ACT ? "an action is 0 to 31" : "an attack is 0 to 2";
+    }
+    return NULL;
+}
+
+/* An action or attack of its own running (busy), or none: (enemy) */
+static const char *enemy_busy(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    const char *problem;
+    const Entity *enemy = enemy_asked(args, count, 1, &problem);
+
+    if (enemy != NULL) {
+        put_bool(result, enemy->busy_flags != 0);
+    }
+    return problem;
+}
+
+/* How far the player is, in metres, along the ground: (enemy) */
+static const char *enemy_player_distance(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    const char *problem;
+    const Entity *enemy = enemy_asked(args, count, 1, &problem);
+
+    if (enemy != NULL) {
+        put_float(result, enemy->distance_to_player * METRES);
+    }
+    return problem;
+}
+
+/* It notices the player now (the game's kinds' senses, every 10 frames: sight in front, nearness, being hit): (enemy) */
+static const char *enemy_sees_player(const PortVerdotValue *args, int count, PortVerdotValue *result) {
+    const char *problem;
+    const Entity *enemy = enemy_asked(args, count, 1, &problem);
+
+    if (enemy != NULL) {
+        put_bool(result, (int)((u64)enemy->flags >> 33) & 1);
+    }
+    return problem;
+}
+
 const PortVerdotFunction port_verdot_game_functions[] = {
     {"player_hp", player_hp},
     {"player_max_hp", player_max_hp},
@@ -427,6 +520,10 @@ const PortVerdotFunction port_verdot_game_functions[] = {
     {"enemy_max_hp", enemy_max_hp},
     {"enemy_kind", enemy_kind},
     {"enemy_position", enemy_position},
+    {"enemy_order", enemy_order},
+    {"enemy_busy", enemy_busy},
+    {"enemy_player_distance", enemy_player_distance},
+    {"enemy_sees_player", enemy_sees_player},
     {"object_here", object_here},
     {"object_position", object_position},
     {"object_signal", object_signal},

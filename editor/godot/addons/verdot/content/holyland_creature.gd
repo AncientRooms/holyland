@@ -13,6 +13,9 @@ extends Resource
 @export var changes_the_game_s := false
 ## What each creature of the kind does in the game: a script in the mod's folder that extends HolylandCreatureBehavior
 @export var behaviour: Script
+## The behaviour is its mind: the code of the kind it is like no longer runs, and each frame the behaviour's on_think
+## gives it orders (walk_to, attack, guard...). Its attacks, senses, hurt and death are still the game's.
+@export var thinks := false
 
 @export_range(-1, 65535) var hit_points := -1
 @export_range(-1, 65535) var experience := -1
@@ -70,6 +73,8 @@ func fields(names: Callable) -> Dictionary:
 		out["drop"] = drop_the_game_s
 	if resistances.size() == 9:
 		out["resistances"] = Array(resistances)
+	if thinks:
+		out["thinks"] = true
 	if model != "" and not changes_the_game_s and not actions.is_empty():
 		var named := {}
 		for action: int in actions:

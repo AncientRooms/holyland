@@ -210,7 +210,8 @@ static void creatures() {
                                "resistances": [100, 0, 0, 0, 0, 0, 0, 0, -20], "behaviour": "scripts/lord.gd"},
                       "Bad": {"like": 5}, "far": {"like": 256}, "odd": {"like": 5, "wings": 2},
                       "shaped": {"like": 5, "model": "bodies/shaped.glb", "actions": {"0": "Stand", "3": "Walk", "4": "Fly", "40": "Walk"}},
-                      "unshaped": {"like": 5, "model": "bodies/none.glb"}},
+                      "unshaped": {"like": 5, "model": "bodies/none.glb"},
+                      "mindful": {"like": 5, "thinks": true, "behaviour": "scripts/mind.gd"}, "mindless": {"like": 5, "thinks": true}},
         "creature_changes": {"5": {"experience": 77, "behaviour": "scripts/five.gd"}, "300": {"experience": 1}}})",
                       game.tools),
           "a mod with creatures is taken");
@@ -227,11 +228,15 @@ static void creatures() {
     const std::uint8_t like_flags_high = chr[5 * kRecord + 0x11];
     check(content.creatures().build(chr, content, make_body, game.tools.problem), "chr.prm is made");
     const int lord = content.creatures().number("m/lord");
-    check(lord == 256 && content.creatures().number("m/odd") == 257 && content.creatures().limit() == 260,
+    check(lord == 256 && content.creatures().number("m/odd") == 259 && content.creatures().limit() == 262,
           "the kinds have numbers after the disc's, by name");
-    check(chr.size() == before.size() + 4 * kRecord, "  chr.prm is four records longer");
-    check(std::equal(before.begin() + kRecords, before.end(), chr.begin() + kRecords + 4 * kRecord),
+    check(chr.size() == before.size() + 6 * kRecord, "  chr.prm is six records longer");
+    check(std::equal(before.begin() + kRecords, before.end(), chr.begin() + kRecords + 6 * kRecord),
           "  what followed the disc's records is after them");
+    const std::uint8_t *mindful = chr.data() + static_cast<std::size_t>(content.creatures().number("m/mindful")) * kRecord;
+    check(mindful[2] == PORT_CONTENT_SCRIPT_MIND && chr[static_cast<std::size_t>(lord) * kRecord + 2] == chr[5 * kRecord + 2],
+          "a kind that thinks has the script's entity type; the others their like's");
+    check(game.told("mindless") && game.told("no behaviour"), "  one that thinks with no behaviour is told");
     const std::uint8_t *shaped = chr.data() + static_cast<std::size_t>(content.creatures().number("m/shaped")) * kRecord;
     const std::uint8_t *unshaped = chr.data() + static_cast<std::size_t>(content.creatures().number("m/unshaped")) * kRecord;
     check(bodies.size() == 1 && bodies[0].like_file == (chr[5 * kRecord] | chr[5 * kRecord + 1] << 8) && bodies[0].mod == "m" &&
@@ -256,8 +261,8 @@ static void creatures() {
           "  the kind has its fields, its drop by the item's name");
     check(get16(made + 0x0E) == 77, "  and is like the kind as it was changed");
     check(std::equal(made + 0x240, made + kRecord, chr.data() + 5 * kRecord + 0x240), "  the rest is the like's");
-    check(get32(chr.data() + 5 * kRecord + 0x1B4) == sound + static_cast<std::int32_t>(4 * kRecord) &&
-              get32(made + 0x1B4) == sound + static_cast<std::int32_t>(4 * kRecord),
+    check(get32(chr.data() + 5 * kRecord + 0x1B4) == sound + static_cast<std::int32_t>(6 * kRecord) &&
+              get32(made + 0x1B4) == sound + static_cast<std::int32_t>(6 * kRecord),
           "  offsets into the moved data are moved, the copy's too");
     check(std::string(content.creatures().behaviour(lord)) == "m/scripts/lord.gd" &&
               std::string(content.creatures().behaviour(5)) == "m/scripts/five.gd" &&

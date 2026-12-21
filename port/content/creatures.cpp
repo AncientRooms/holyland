@@ -4,6 +4,8 @@
 #include <charconv>
 #include <cstring>
 
+#include "port/content.h"
+
 namespace port::content {
 namespace {
 
@@ -115,7 +117,7 @@ void Creatures::set_fields(const std::string &what, const std::string &mod, cons
     const ItemsOfMod names(items, mod);
     for (const cJSON *value = json->child; value != nullptr; value = value->next) {
         const std::string_view name = value->string;
-        if (name == "like" || name == "behaviour" || name == "name" || name == "model" || name == "actions") {
+        if (name == "like" || name == "behaviour" || name == "name" || name == "model" || name == "actions" || name == "thinks") {
             continue;
         }
         const auto fields = creature_fields();
@@ -176,6 +178,24 @@ void Creatures::set_body(const Kind &kind, std::uint8_t *record, const MakeBody 
     }
 }
 
+void Creatures::set_mind(const std::string &what, const cJSON *json, std::uint8_t *record, const Problem &problem) {
+    constexpr std::size_t kTypeAt = 0x02; // (decomp: EntityParams.entity_type)
+    const cJSON *thinks = get(json, "thinks");
+    if (thinks == nullptr) {
+        return;
+    }
+    if (!cJSON_IsBool(thinks)) {
+        problem(what + ": \"thinks\" is left out: it is true or false");
+        return;
+    }
+    if (cJSON_IsTrue(thinks)) {
+        if (!cJSON_IsString(get(json, "behaviour"))) {
+            problem(what + ": it thinks with no behaviour: it will stand where it is");
+        }
+        record[kTypeAt] = PORT_CONTENT_SCRIPT_MIND;
+    }
+}
+
 bool Creatures::build(Bytes &chr_prm, const Names &items, const MakeBody &make_body, const Problem &problem) {
     if (empty()) {
         return true;
@@ -194,6 +214,8 @@ bool Creatures::build(Bytes &chr_prm, const Names &items, const MakeBody &make_b
     for (const Change &change : changes_) { // (first: a kind like a changed one is like it as the game has it now)
         set_fields(change.mod + ": creature " + std::to_string(change.kind), change.mod, change.json, items,
                    out.data() + static_cast<std::size_t>(change.kind) * kRecord, problem);
+        set_mind(change.mod + ": creature " + std::to_string(change.kind), change.json,
+                 out.data() + static_cast<std::size_t>(change.kind) * kRecord, problem);
     }
     for (const Kind &kind : kinds_) {
         const std::size_t at = out.size();
@@ -201,6 +223,7 @@ bool Creatures::build(Bytes &chr_prm, const Names &items, const MakeBody &make_b
                    out.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(kind.like + 1) * kRecord));
         set_fields(kind.name, kind.mod, kind.json, items, out.data() + at, problem);
         set_body(kind, out.data() + at, make_body, problem);
+        set_mind(kind.name, kind.json, out.data() + at, problem);
     }
     out.insert(out.end(), chr_prm.begin() + kDiscRecords, chr_prm.end());
     // every record's offsets into what followed the disc's records, now that it is `added` further on

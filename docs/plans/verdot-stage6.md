@@ -57,6 +57,11 @@ names a part by number (to check per kind: `Model_GetSkinnedBonePoint` with a co
    melee hit from a point over frames, a shot from a point, guard. Collision, damage, death, drops and saving are the
    game's as for any kind.
 
+Done (2026-12-20, feat/verdot-bodies): 1 and 2 (`port/map_file/creature_gltf.hpp`), 3 (`port/content/creatures.hpp`)
+and 4 (`game/verdot_creature.h`: content.json's `"thinks": true` sets the kind's entity type to 95, a free row; its
+behaviour's `on_think` gives `HolylandEnemy` orders). Attacks are the like's three melee and three ranged records
+(`chr.prm` 0x240 and 0x3D8); content.json does not set them yet: that is what is left of 4.
+
 Not planned: vertices blended between two bones (the game has none), more than 32 motions, motions for the player's
 hands (`.arm` files have their own motions: a later step).
 

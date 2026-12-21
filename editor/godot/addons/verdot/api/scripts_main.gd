@@ -122,6 +122,9 @@ func event(what: int, a := 0, b := 0, c := 0, d := 0) -> void:
 		11: _tell(_object(a), "on_use", [])
 		12: _tell(_object(a), "on_signal", [b])
 		13: _tell(_object(a), "on_struck", ["" if b < 0 else _magic_name(b)])
+		14:
+			if _creatures.has(a):
+				_tell([_creatures[a]], "on_think", [])
 	_count_failures()
 	_say_if_slow(Time.get_ticks_usec() - started)
 
