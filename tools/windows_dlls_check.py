@@ -12,6 +12,8 @@ WINDOWS_DLLS below (for a cross build on Linux, where there is no system folder 
 program starts to use goes in WINDOWS_DLLS; a DLL from the compiler or a library goes beside the program
 (CMakeLists.txt, "put the DLLs the program needs next to it").
 """
+from __future__ import annotations
+
 import os
 import subprocess
 import sys
