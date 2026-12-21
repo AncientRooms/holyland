@@ -7,6 +7,13 @@
 using namespace std::chrono_literals;
 int main(){
     uint8_t uuid[16]={1,2,3};std::vector<uint8_t> blob;
+    if (sizeof(size_t) >= 8) {
+        assert(pcr::cache_capacity_ok(1073741824u, pcr::cache_limit));
+        assert(pcr::cache_capacity_ok(2147483648u, pcr::cache_limit));
+    }
+    assert(pcr::cache_capacity_ok(pcr::cache_limit - 24, pcr::cache_limit));
+    assert(!pcr::cache_capacity_ok(pcr::cache_limit - 23, pcr::cache_limit));
+    assert(!pcr::cache_capacity_ok(1, 16));
     // Reproduce the real Intel cache: estimate 512 bytes, return only 288.
     int calls=0;
     assert(pcr::read_cache_blob([&](size_t *n,void *dst){

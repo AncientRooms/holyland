@@ -3044,7 +3044,8 @@ Legacy Vulkan cache snapshots use the actual byte count returned by the driver,
 not the earlier size estimate. Otherwise unused allocation padding can invalidate
 Granite's checksum on the next launch. Existing caches with a checksum-verified
 prefix followed only by unused zero padding are repaired in memory. The cache
-limit is 1 GiB, increased from 256 MiB to accommodate the modern pipeline set.
+limit is 4 GiB on 64-bit builds and 1 GiB on 32-bit builds. The saver checks for
+changes every two minutes, at warm-up completion and on shutdown.
 
 Checkpoints pause warm workers between jobs before reading the shared driver
 cache. Cache replacement uses the Windows-safe helper, failed saves are retried,

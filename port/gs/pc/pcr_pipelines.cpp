@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <atomic>
@@ -79,7 +80,7 @@ struct Record {
     uint32_t subgroup_size_tag;
 };
 constexpr size_t RECORDS_MOST = 4096;           // (the list's length at most: the oldest dropped past it)
-constexpr size_t CACHE_BYTES_MOST = size_t(1024) << 20; // retain a full modern renderer cache (old 256 MiB cap was insufficient)
+constexpr size_t CACHE_BYTES_MOST = cache_limit;
 // (no pipeline made before play for this long: the driver is stuck on one, and play goes on without the rest)
 constexpr int64_t PRECOMPILE_STALL_NS = 30'000'000'000;
 
@@ -141,13 +142,14 @@ struct Store {
     std::thread saver;
     std::condition_variable wake;
     bool stopping = false;
+    bool preparation_finished = false;
     uint64_t loaded_cache_bytes = 0;
     std::atomic<uint64_t> saves{0};
     size_t loaded_records = 0;
     const char *cache_state = "off";
 } store;
 
-constexpr auto SAVE_EVERY = std::chrono::seconds(10);
+constexpr auto SAVE_EVERY = std::chrono::seconds(120);
 
 uint64_t record_key(const Record &r) {
     Util::Hasher h;
@@ -295,13 +297,20 @@ std::vector<uint8_t> read_file(const std::string &path, size_t most) {
     if (!f) {
         return bytes;
     }
-    if (fseek(f, 0, SEEK_END) == 0) {
-        long size = ftell(f);
-        if (size > 0 && size_t(size) <= most && fseek(f, 0, SEEK_SET) == 0) {
-            bytes.resize(size_t(size));
-            if (fread(bytes.data(), 1, bytes.size(), f) != bytes.size()) {
+#ifdef _WIN32
+    const auto size = _fseeki64(f, 0, SEEK_END) == 0 ? _ftelli64(f) : -1;
+#else
+    const auto size = fseeko(f, 0, SEEK_END) == 0 ? ftello(f) : -1;
+#endif
+    if (size > 0 && uint64_t(size) <= most && fseek(f, 0, SEEK_SET) == 0) {
+        bytes.resize(size_t(size));
+        for (size_t pos = 0; pos < bytes.size();) {
+            size_t n = std::min<size_t>(bytes.size() - pos, 64u << 20);
+            if (fread(bytes.data() + pos, 1, n, f) != n) {
                 bytes.clear();
+                break;
             }
+            pos += n;
         }
     }
     fclose(f);
@@ -329,7 +338,12 @@ bool write_file(const std::string &path, const void *head, size_t head_size, con
     if (!f) {
         return false;
     }
-    bool ok = fwrite(head, 1, head_size, f) == head_size && (body_size == 0 || fwrite(body, 1, body_size, f) == body_size);
+    bool ok = fwrite(head, 1, head_size, f) == head_size;
+    for (size_t pos = 0;ok && pos < body_size;) {
+        size_t n = std::min<size_t>(body_size - pos, 64u << 20);
+        ok = fwrite(static_cast<const uint8_t *>(body) + pos, 1, n, f) == n;
+        pos += n;
+    }
     ok = fclose(f) == 0 && ok;
     std::error_code error;
     if (ok) {
@@ -428,14 +442,17 @@ void save_locked() {
     if (compiles != store.compiles_saved) {
         std::vector<uint8_t> data;
         bool got=false;
+        size_t requested=0;
         VkPipelineCache cache=CommandBuffer::kf4_pipeline_cache(&device);
         if(cache!=VK_NULL_HANDLE){
             got=read_cache_blob([&](size_t *bytes,void *dst){
                 VkResult result=device.get_device_table().vkGetPipelineCacheData(device.get_device(),cache,bytes,dst);
+                if(!dst && result==VK_SUCCESS) requested=*bytes;
                 return result==VK_SUCCESS?CacheRead::ok:result==VK_INCOMPLETE?CacheRead::incomplete:CacheRead::error;
             },device.get_gpu_properties().pipelineCacheUUID,CACHE_BYTES_MOST,data);
         }else{
             size_t size=device.get_pipeline_cache_size();
+            requested=size;
             if(size&&size<=CACHE_BYTES_MOST){data.resize(size);got=device.get_pipeline_cache_data(data.data(),size);}
         }
         if(got){
@@ -446,7 +463,10 @@ void save_locked() {
                 store.saves++;store.compiles_saved=compiles;cache_note("cache saved");
             }
         }else{
-            cache_note("driver cache snapshot unavailable or exceeds 1 GiB; will retry");
+            char note[192];
+            snprintf(note, sizeof(note), "driver snapshot failed: requested=%llu limit=%llu bytes; will retry",
+                     (unsigned long long)requested, (unsigned long long)CACHE_BYTES_MOST);
+            cache_note(note);
         }
     }
     if (store.records_dirty) {
@@ -466,7 +486,8 @@ void saver() {
     port_name_thread("kf4-pc-save");
     std::unique_lock<std::mutex> hold(store.lock);
     while (!store.stopping) {
-        store.wake.wait_for(hold, SAVE_EVERY);
+        store.wake.wait_for(hold, SAVE_EVERY, [] { return store.stopping || store.preparation_finished; });
+        store.preparation_finished = false;
         if(store.stopping)break;
         hold.unlock();
         store.checkpoint.checkpoint([&]{
@@ -704,7 +725,12 @@ void start_ahead(const std::vector<Record> &list, std::vector<Program *> compute
                 store.checkpoint.leave();
                 store.ahead_progress_ns = steady_ns();
                 if (++store.ahead_done == total) {
-                    cache_note("shader preparation completed");
+                    {
+                        std::lock_guard<std::mutex> guard(store.lock);
+                        cache_note("shader preparation completed");
+                        store.preparation_finished = true;
+                    }
+                    store.wake.notify_one();
                     store.ahead_wall_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
                                               std::chrono::steady_clock::now() - store.ahead_start)
                                               .count();

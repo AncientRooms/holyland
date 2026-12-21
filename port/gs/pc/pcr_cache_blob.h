@@ -3,6 +3,11 @@
 #include <cstring>
 #include <vector>
 namespace pcr {
+// Leave room for the file header on 32-bit targets.
+constexpr size_t cache_limit = sizeof(size_t) >= 8 ? size_t(4ull << 30) : size_t(1u << 30);
+inline bool cache_capacity_ok(size_t bytes, size_t limit) {
+    return bytes && limit >= 24 && bytes <= limit - 24;
+}
 enum class CacheRead { ok, incomplete, error };
 inline uint64_t cache_blob_hash(const uint8_t *data,size_t bytes){
     uint64_t hash=0xcbf29ce484222325ull;
@@ -15,7 +20,7 @@ template<class Query> bool read_cache_blob(Query query,const uint8_t uuid[16],
     size_t maximum,std::vector<uint8_t> &out){
     for(int attempt=0;attempt<3;attempt++){
         size_t capacity=0;
-        if(query(&capacity,nullptr)!=CacheRead::ok||!capacity||capacity>maximum-24)return false;
+        if(query(&capacity,nullptr)!=CacheRead::ok||!cache_capacity_ok(capacity,maximum))return false;
         out.resize(capacity+24);size_t written=capacity;
         CacheRead result=query(&written,out.data()+24);
         if(result==CacheRead::incomplete)continue;
