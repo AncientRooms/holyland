@@ -176,13 +176,14 @@ static int build_ceiling_zones(const FloorPlan *p,const uint8_t *cuts,const uint
         if(zones&&height!=corridor_height)
         for(int row=0;row<p->height;row++)for(int col=0;col<p->width;col++)if(floor_at(p,col,row)){
             int here=zones[row*p->width+col]==2;
+            int facing=here^(corridor_height>height); /* orient away from the higher zone */
             if(col+1<p->width&&floor_at(p,col+1,row)&&
                here!=(zones[row*p->width+col+1]==2)){
                 float xx=(col+1)*GENERATED_CELL_SIZE,z0=row*GENERATED_CELL_SIZE,z1=z0+GENERATED_CELL_SIZE;
                 float low=floor_y-fminf(height,corridor_height),high=floor_y-fmaxf(height,corridor_height);
                 if(!put(&builder,GENERATED_WALL,col,row,
-                    (GeneratedVertex){xx,low,here?z1:z0},(GeneratedVertex){xx,high,here?z1:z0},
-                    (GeneratedVertex){xx,high,here?z0:z1},(GeneratedVertex){xx,low,here?z0:z1}))goto fail;
+                    (GeneratedVertex){xx,low,facing?z1:z0},(GeneratedVertex){xx,high,facing?z1:z0},
+                    (GeneratedVertex){xx,high,facing?z0:z1},(GeneratedVertex){xx,low,facing?z0:z1}))goto fail;
                 out->surfaces[out->count-1].collision_enabled=0;
             }
             if(row+1<p->height&&floor_at(p,col,row+1)&&
@@ -190,8 +191,8 @@ static int build_ceiling_zones(const FloorPlan *p,const uint8_t *cuts,const uint
                 float zz=(row+1)*GENERATED_CELL_SIZE,x0=col*GENERATED_CELL_SIZE,x1=x0+GENERATED_CELL_SIZE;
                 float low=floor_y-fminf(height,corridor_height),high=floor_y-fmaxf(height,corridor_height);
                 if(!put(&builder,GENERATED_WALL,col,row,
-                    (GeneratedVertex){here?x0:x1,low,zz},(GeneratedVertex){here?x0:x1,high,zz},
-                    (GeneratedVertex){here?x1:x0,high,zz},(GeneratedVertex){here?x1:x0,low,zz}))goto fail;
+                    (GeneratedVertex){facing?x0:x1,low,zz},(GeneratedVertex){facing?x0:x1,high,zz},
+                    (GeneratedVertex){facing?x1:x0,high,zz},(GeneratedVertex){facing?x1:x0,low,zz}))goto fail;
                 out->surfaces[out->count-1].collision_enabled=0;
             }
         }
@@ -380,6 +381,30 @@ static int beam_box(Builder *b,int cell_x,int cell_y,GeneratedVertex a,Generated
     }
     return 1;
 }
+/* A full-height post covers part of the overhang's front plane. Bias only
+   its visual front by one unit to prevent coplanar wall/beam texture flicker;
+   the solid collision and the clear opening retain their exact dimensions. */
+static void door_post_visual_front(Builder *b,size_t first,GeneratedVertex a,GeneratedVertex d){
+    float span=hypotf(d.x-a.x,d.z-a.z),nx=(d.z-a.z)/span,nz=-(d.x-a.x)/span;
+    for(size_t i=first;i<b->out->count;i++)for(int k=0;k<4;k++){
+        GeneratedVertex *v=&b->out->surfaces[i].corners[k];
+        if(fabsf((v->x-a.x)*nx+(v->z-a.z)*nz)<0.01f){v->x-=nx;v->z-=nz;}
+    }
+}
+/* Each door only adds to the inward beam extent; its outer edge and depth
+   stay unchanged. Match original run endpoints regardless of wall direction. */
+static float door_beam_extension(const GeneratedWallTrimmings *trim,GeneratedVertex endpoint,GeneratedVertex along){
+    for(size_t i=0;i<trim->door_gap_count;i++){
+        const GeneratedDoorGap *gap=&trim->door_gaps[i];
+        if(hypotf(endpoint.x-gap->x0,endpoint.z-gap->z0)>0.01f&&
+           hypotf(endpoint.x-gap->x1,endpoint.z-gap->z1)>0.01f)continue;
+        float dx=gap->x1-gap->x0,dz=gap->z1-gap->z0;
+        if(fabsf(dx*(along.z-endpoint.z)-dz*(along.x-endpoint.x))>0.01f)continue;
+        float span=hypotf(dx,dz);
+        return fmaxf(0,(span-gap->width)*0.5f);
+    }
+    return 0;
+}
 static int higher_floor(const FloorPlan *p,const uint8_t *zones,int x,int y,float height,float corridor_height,
                         float low_height){
     if(!floor_at(p,x,y))return 0;
@@ -448,6 +473,7 @@ int generated_geometry_build_trimmings_zones(const FloorPlan *p,const uint8_t *c
         }
         return 1;
     }
+    if(trim->door_gap_count&&!trim->door_gaps){generated_geometry_free(out);return 0;}
     if(trim->wall_depth<0||trim->wall_depth>64||trim->wall_depth%4||
        trim->corridor_wall_depth<0||trim->corridor_wall_depth>64||trim->corridor_wall_depth%4||
        trim->sill_height<0||trim->sill_height>64||trim->sill_height%4||
@@ -539,15 +565,20 @@ int generated_geometry_build_trimmings_zones(const FloorPlan *p,const uint8_t *c
                 fminf(beam_depth/length,0.49f):0;
             float beam_top=floor_y-(settings->beam_to_low_ceiling?
                 fminf(height,corridor_height):fmaxf(height,corridor_height));
-            /* Both horizontal dimensions equal the wall's inset depth. */
+            /* Door posts retain their outer edge and extend symmetrically
+               into the opening. Added floor-space posts need solid collision. */
             if(beam_left>0){
-                if(!beam_box(&b,s.cell_x,s.cell_y,a,d,-beam_depth,0,
-                             0,beam_depth,floor_y,beam_top,0,GENERATED_BEAM,0))goto fail;
+                float extension=door_beam_extension(trim,a,d);size_t first=b.out->count;
+                if(!beam_box(&b,s.cell_x,s.cell_y,a,d,-beam_depth,extension,
+                             0,beam_depth,floor_y,beam_top,extension>0,GENERATED_BEAM,0))goto fail;
+                if(extension>0&&!settings->beam_to_low_ceiling)door_post_visual_front(&b,first,a,d);
             }
             if(beam_right>0){
+                float extension=door_beam_extension(trim,d,a);size_t first=b.out->count;
                 if(!beam_box(&b,s.cell_x,s.cell_y,a,d,
-                             length,length+beam_depth,
-                             0,beam_depth,floor_y,beam_top,0,GENERATED_BEAM,0))goto fail;
+                             length-extension,length+beam_depth,
+                             0,beam_depth,floor_y,beam_top,extension>0,GENERATED_BEAM,0))goto fail;
+                if(extension>0&&!settings->beam_to_low_ceiling)door_post_visual_front(&b,first,a,d);
             }
             if(beam_left&&(settings->sill_enabled&&settings->sill_height>0||
                            settings->transom_enabled&&settings->transom_height>0)){

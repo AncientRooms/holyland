@@ -167,7 +167,9 @@ up to that zone's Ceiling Height; Dome is smooth and seed independent, while
 Cave varies the crest with Perlin noise. The lower-zone ceiling remains in place.
 There are no hidden ceiling caps over wall regions, no extra surface records,
 and no added collision. Narrow walls limit the inward curl to avoid crossing the
-opposite wall. Entrance headers stay anchored. Portal regeneration retains both
+opposite wall. Entrance headers curl away from the higher zone over the lower zone, with their
+lower edge anchored to the lower ceiling and their upper corners shared with
+adjoining wall curves. Portal regeneration retains both
 zones' controls.
 Cave ceilings use 128-unit mesh samples to shape formations within a floor cell.
 
@@ -177,10 +179,15 @@ Prefab Spawn / Door Placement places native doors at straight Chamber/Corridor
 interfaces framed by vertical beams. Place Doors is enabled by default. Small
 Door maximum width defaults to 1 room unit, inclusive; wider openings use Big
 Door. The defaults resolve object 055 for Small Door and object 026 for Big Door.
-Both selectors expose searchable native door prefabs from the catalogue.
+Both selectors expose searchable native door prefabs from the catalogue. Each
+selector has Door Width in world units, from 200 to 1000: Small defaults to 200,
+Big to 300. The existing beams extend equally inward to leave that clear gap.
+If the requested width exceeds the existing opening, the original gap is kept;
+beams never shrink or move outward. Only successfully placed doors extend posts,
+and the added floor-space beam sections have solid collision.
 
 The opening's full floor-plan width determines its category. Each selected door
-is fitted from its closed animated model bounds to the opening width and the
+is fitted from its closed animated model bounds to the final clear gap and the
 lower ceiling height, accounting for enabled Sill/Transom heights. Placement
 follows the beam orientation and depth. Closed, unlocked native interaction and
 animations are retained; donor event links are cleared. Doorway cells on both

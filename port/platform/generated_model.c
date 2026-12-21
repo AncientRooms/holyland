@@ -180,8 +180,9 @@ static int cave_grid_build(CaveGrid *grid,const GeneratedGeometry *g,float low){
 }
 
 static int open_crest(const GeneratedSurface *s,const PortSurfaceNoise *n){
-    if(!n||!n->ceiling_open_top||s->kind!=GENERATED_WALL||
-       (!s->collision_enabled&&s->corners[0].y< -0.01f))return 0;
+    /* Entrance overhangs belong to the higher zone too. Their visible top
+       must share the outward curl; their lower edge stays on the low roof. */
+    if(!n||!n->ceiling_open_top||s->kind!=GENERATED_WALL)return 0;
     int z=s->zone==2;
     return n->ceiling_style[z]&&n->ceiling_height[z]>0&&
         n->ceiling_zone_height[z]>n->ceiling_zone_height[!z]&&
@@ -220,6 +221,8 @@ static GeneratedVertex crest_vertex(const GeneratedGeometry *g,const GeneratedSu
         float rock=perlin3(p.x/410+0.31f,0.57f,p.z/410+0.19f,n->cave_seed);
         amplitude*=fminf(1,fmaxf(0.35f,0.7f+rock*0.6f));
     }
+    /* Different wall bottoms must produce exactly the same shared crest row. */
+    fraction=roundf(fraction*65536.0f)/65536.0f;
     float theta=fraction*1.57079632679f;
     float depth=fmaxf(0,fminf(amplitude,limit))*(1-cosf(theta));
     p.x+=nx*depth;p.z+=nz*depth;

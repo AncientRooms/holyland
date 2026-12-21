@@ -3007,3 +3007,20 @@ For the owner:
 - Step 3: unlocked's default without VRR is mailbox (no tearing; **the owner's choice**, 2026-10-28); immediate
   stays an option. Whether fixed rates leave the settings page's main list is still open.
 - The targets above.
+
+### Ancient Rooms shader startup
+
+Shader preparation completes before gameplay by default. There is no automatic
+startup timeout that silently shifts unfinished jobs into gameplay. Explicit
+`KF4_PC_PRECOMPILE=0` retains upstream's opt-out for diagnostic use.
+
+Legacy Vulkan cache snapshots use the actual byte count returned by the driver,
+not the earlier size estimate. Otherwise unused allocation padding can invalidate
+Granite's checksum on the next launch. Existing caches with a checksum-verified
+prefix followed only by unused zero padding are repaired in memory. The cache
+limit is 1 GiB, increased from 256 MiB to accommodate the modern pipeline set.
+
+Checkpoints pause warm workers between jobs before reading the shared driver
+cache. Cache replacement uses the Windows-safe helper, failed saves are retried,
+and diagnostics are recorded in `shader_startup.log` beside `pc_pipelines.bin`.
+No saved games or shader-cache files are deleted by this change.

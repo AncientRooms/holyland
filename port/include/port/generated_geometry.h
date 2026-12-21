@@ -12,6 +12,8 @@ typedef enum { GENERATED_FLOOR=0, GENERATED_WALL=1, GENERATED_CEILING=2,
                GENERATED_DADO=3, GENERATED_RAIL=4, GENERATED_CORNICE=5,
                GENERATED_BEAM=6 } GeneratedSurfaceKind;
 typedef struct { int enabled, height, depth, position; } GeneratedTrim;
+/* Original straight opening endpoints and its final clear door width. */
+typedef struct { float x0,z0,x1,z1,width; } GeneratedDoorGap;
 typedef struct {
     int wall_depth;
     GeneratedTrim trim[3];
@@ -25,6 +27,8 @@ typedef struct {
     int transom_enabled, transom_height;
     int corridor_wall_depth; /* independent corridor inset */
     int cave_beam_depth;
+    const GeneratedDoorGap *door_gaps; /* borrowed, only for successfully placed doors */
+    size_t door_gap_count;
 } GeneratedWallTrimmings;
 typedef struct {
     GeneratedVertex corners[4];

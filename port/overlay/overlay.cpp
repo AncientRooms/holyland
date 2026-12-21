@@ -1947,13 +1947,13 @@ static void scan_prefab_catalogue(){
         index++;
     }
 }
-struct DoorPrefabChoice { int map=-1,index=-1,object_id=26; };
+struct DoorPrefabChoice { int map=-1,index=-1,object_id=26,width=300; };
 struct DoorPlacementOptions {
     bool enabled=true;int small_max_width=1;
-    DoorPrefabChoice big{},small{-1,-1,55};
+    DoorPrefabChoice big{},small{-1,-1,55,200};
 };
 struct GeneratedDoorPlacement {
-    float x,z,yaw,width,height;bool small;std::vector<int> cells;
+    float x,z,yaw,width,height;bool small;std::vector<int> cells;GeneratedDoorGap gap;
 };
 static std::vector<GeneratedDoorPlacement> plan_doors(const FloorPlan &p,const std::vector<uint8_t> &zones,
     const DoorPlacementOptions &o,const GeneratedWallTrimmings &trim,float chamber_height,float corridor_height){
@@ -1975,14 +1975,18 @@ static std::vector<GeneratedDoorPlacement> plan_doors(const FloorPlan &p,const s
             int orientation=side(axis,line,at);if(!orientation){at++;continue;}
             int begin=at;while(at<(axis?p.width:p.height)&&side(axis,line,at)==orientation)at++;
             int span=at-begin;GeneratedDoorPlacement d{};
-            /* Vertical beams sit outside the run endpoints, leaving its full width clear.
-               Both beams project toward the Corridor side of the transition wall. */
-            float normal_offset=orientation*depth*0.5f;
+            /* The base beams sit outside the run endpoints. Door Width adds
+               equal inward extensions, on the lower zone's side of the wall. */
+            float normal_offset=orientation*(chamber_height>corridor_height?1:-1)*depth*0.5f;
             d.x=axis?(begin+span*0.5f)*256:line*256+normal_offset;
             d.z=axis?line*256+normal_offset:(begin+span*0.5f)*256;
             d.yaw=axis?0:1.57079632679f;d.width=span*256;
             d.height=std::min(chamber_height,corridor_height)-(trim.sill_enabled?trim.sill_height:0)-(trim.transom_enabled?trim.transom_height:0);
             d.small=span<=o.small_max_width;
+            const int requested=std::clamp(d.small?o.small.width:o.big.width,200,1000);
+            d.width=std::min(d.width,float(requested)); // never enlarge the existing beam gap
+            d.gap=axis?GeneratedDoorGap{begin*256.0f,line*256.0f,at*256.0f,line*256.0f,d.width}:
+                       GeneratedDoorGap{line*256.0f,begin*256.0f,line*256.0f,at*256.0f,d.width};
             for(int k=begin;k<at;k++){
                 d.cells.push_back(axis?(line-1)*p.width+k:k*p.width+line-1);
                 d.cells.push_back(axis?line*p.width+k:k*p.width+line);
@@ -2061,6 +2065,7 @@ struct PackedPrefabs {
     std::vector<ImVec2> positions;
     PortPrefabImage image{};
     std::vector<uint8_t> records,plain,skinned,collisions,motions;
+    std::vector<GeneratedDoorGap> door_gaps;
 };
 static bool pack_prefabs(const FloorPlan &plan,const std::vector<uint8_t> &zones,
     int entrance,int trader,const std::vector<PrefabSpawnChoice> &choices,
@@ -2230,6 +2235,7 @@ static bool pack_prefabs(const FloorPlan &plan,const std::vector<uint8_t> &zones
             }
             if(door){
                 const auto &d=doors[choice.door_index];
+                out.door_gaps.push_back(d.gap);
                 float scales[3]={d.width/(door_high[0]-door_low[0]),d.height/(door_high[1]-door_low[1]),1};
                 float center_x=(door_low[0]+door_high[0])*0.5f*scales[0];
                 float center_z=(door_low[2]+door_high[2])*0.5f;
@@ -2263,6 +2269,7 @@ static bool pack_prefabs(const FloorPlan &plan,const std::vector<uint8_t> &zones
             out.image.count++;
         }
     }
+    out.image.door_gaps=out.door_gaps.data();out.image.door_gap_count=out.door_gaps.size();
     out.image.placements=out.records.data();
     out.image.plain_models=out.plain.data();out.image.plain_bytes=out.plain.size();
     out.image.skinned_models=out.skinned.data();out.image.skinned_bytes=out.skinned.size();
@@ -2992,6 +2999,9 @@ void map_generator_section(bool background=false) {
                         }
                     ImGui::EndCombo();
                 }
+                ImGui::InputInt("Door Width (world units)",&choice.width);
+                choice.width=bound(choice.width,200,1000);
+                tooltip("Beams extend inward to this width. A larger width never widens the existing opening.");
                 ImGui::PopID();
             };
             select_door("Big Door",door_options.big);select_door("Small Door",door_options.small);

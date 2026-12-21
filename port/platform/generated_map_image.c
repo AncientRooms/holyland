@@ -847,6 +847,13 @@ static int map_image_build_zones_impl(const FloorPlan *plan,const uint8_t *cuts,
     const PortAtmosphereOverride *atmosphere,uint8_t **image,size_t *length,
     const unsigned primary_models[13],const unsigned blend_models[13],
     const PortEnemySpawnOptions *enemies,const PortItemSpawnOptions *items){
+    GeneratedWallTrimmings door_trimmings;
+    if(trimmings&&items&&items->prefabs){
+        door_trimmings=*trimmings;
+        door_trimmings.door_gaps=items->prefabs->door_gaps;
+        door_trimmings.door_gap_count=items->prefabs->door_gap_count;
+        trimmings=&door_trimmings;
+    }
     PortSurfaceNoise roof_noise;
     if(noise){
         roof_noise=*noise;roof_noise.ceiling_open_top=!ceiling_enabled;

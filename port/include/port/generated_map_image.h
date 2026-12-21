@@ -37,6 +37,8 @@ typedef struct {
     const uint8_t *placements,*plain_models,*skinned_models,*collisions,*motions;
     size_t plain_bytes,skinned_bytes,collision_bytes,motion_bytes;
     uint16_t count,plain_count,skinned_count,collision_count,motion_count;
+    const GeneratedDoorGap *door_gaps;
+    size_t door_gap_count;
 } PortPrefabImage;
 typedef struct {
     const PortItemWeight *rare,*chamber,*corridor;

@@ -3,14 +3,14 @@
 // Between runs: a pipeline is made from the GPU's own code for it, which the driver compiles (0.2 to 1 s each for the
 // canvas's programs on this machine), at the first draw that needs it: as a run starts and as a map first draws with a
 // state not drawn yet, the picture stands still that long. So (store_open) Granite's Vulkan pipeline cache is kept in the
-// data folder (pc_pipelines.bin: read at the start, written again every ten seconds when new pipelines were made, and at
+// data folder (pc_pipelines.bin: read at the start, checkpointed between warm jobs every ten seconds, and at
 // the end), and with it the list of the canvas's pipelines drawn with (pc_pipeline_list.bin: each named by the canvas's
 // program index, its state and its attachments' formats, so that it holds across builds where the shaders
 // changed and the cache does not). As the canvas's programs are made (warm_watch), the list's pipelines are made on threads
 // of their own, through the cache, so that the draws find them made. Nothing waits for them: a draw that wants one not made
 // yet makes it, as without them. Plain Vulkan 1.0 (a VkPipelineCache), no extension: on every GPU the same. The files are
 // only read when they are this GPU's, this driver's and this build's layout (else started afresh, silently); the cache
-// is checked by its UUID and hash besides (Granite), and is never read past 256 MB. KF4_PC_PIPELINE_CACHE=0: neither file
+// is checked by its UUID and hash besides (Granite), and is never read past 1 GiB. KF4_PC_PIPELINE_CACHE=0: neither file
 // read nor written (as before: no cache); KF4_PC_WARM_AHEAD=0: the list's pipelines not made ahead.
 //
 // Made before play (precompile): the list holds only what this data folder drew, so a first start (or one after a
@@ -20,7 +20,8 @@
 // state only. At every start, once the settings are set (gs.c) and the canvas's programs made, the seed's pipelines
 // for this device (its depth format and dynamic state put in) and the list's are made on every core but one, through
 // the cache, while the game waits at its first vblank ("Preparing shaders... N%" in the window; with the cache good,
-// a fraction of a second of cache hits). A pipeline that fails is left: its draw makes it as before. KF4_PC_PRECOMPILE=0: not made before play (the
+// a fraction of a second of cache hits). Ancient Rooms waits for the whole batch and checkpoints the driver's
+// exact returned byte count between warm jobs, so partial progress also survives an interrupted run. A pipeline that fails is left: its draw makes it as before. KF4_PC_PRECOMPILE=0: not made before play (the
 // list made ahead while the game runs, as before).
 //
 // (The port drew with MSAA until 2026-11-16. The seed and the lists made before then hold records of multisampled

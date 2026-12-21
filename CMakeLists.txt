@@ -1002,6 +1002,13 @@ if(KF4_TESTS)
     add_test(NAME file_replace COMMAND file_replace_test ${CMAKE_CURRENT_BINARY_DIR})
 endif()
 
+# Shader cache serialization and warm-up checkpoints, without a GPU.
+add_executable(pipeline_startup_test tests/pipeline_startup_test.cpp)
+set_target_properties(pipeline_startup_test PROPERTIES CXX_STANDARD 17)
+if(KF4_TESTS)
+    add_test(NAME pipeline_startup COMMAND pipeline_startup_test)
+endif()
+
 # The releases' table and the data fixes (port/platform/disc_release.c, disc_fixes.c; docs/port/DISCS.md)
 add_executable(disc_release_test tests/disc_release_test.c port/platform/disc_release.c port/platform/disc_fixes.c)
 target_include_directories(disc_release_test PRIVATE port/include)

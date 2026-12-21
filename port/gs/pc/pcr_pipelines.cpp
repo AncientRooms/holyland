@@ -1,5 +1,7 @@
 // The PC renderer's pipelines kept between runs and made ahead (pcr_pipelines.h)
 #include "pcr_pipelines.h"
+#include "pcr_startup.h"
+#include "pcr_cache_blob.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,6 +27,7 @@
 
 extern "C" {
 #include "port/crash_note.h"
+#include "port/file_replace.h"
 #include "port/profile.h"
 #include "port/thread_name.h"
 #include "port/zones.h"
@@ -76,7 +79,7 @@ struct Record {
     uint32_t subgroup_size_tag;
 };
 constexpr size_t RECORDS_MOST = 4096;           // (the list's length at most: the oldest dropped past it)
-constexpr size_t CACHE_BYTES_MOST = 256u << 20; // (a cache file larger than this is not read: made afresh)
+constexpr size_t CACHE_BYTES_MOST = size_t(1024) << 20; // retain a full modern renderer cache (old 256 MiB cap was insufficient)
 // (no pipeline made before play for this long: the driver is stuck on one, and play goes on without the rest)
 constexpr int64_t PRECOMPILE_STALL_NS = 30'000'000'000;
 
@@ -124,7 +127,7 @@ struct Store {
     std::unordered_set<uint64_t> hashes; // (the pipelines asked of the threads making ahead: each made once)
     // made before play (precompile): asked for with the settings, started once the canvas's programs are known too
     bool pre_on = true, pre_asked = false;
-    std::atomic<bool> pre_wanted{false}, pre_gave_up{false};
+    std::atomic<bool> pre_wanted{false},pre_stall_reported{false};
     std::chrono::steady_clock::time_point pre_asked_at;
     size_t pre_seed = 0, pre_list = 0; // (the pipelines asked for: from the seed for these settings, from the list)
     std::vector<FullscreenPipeline> pre_fullscreen;
@@ -133,10 +136,13 @@ struct Store {
     std::mutex images_lock;
     std::map<std::pair<VkFormat, VkFormat>, std::pair<ImageHandle, ImageHandle>> images;
     // the saver: every SAVE_EVERY, the files written again when something is new
+    // Pause warm workers between driver calls before serializing the shared cache.
+    PipelineCheckpoint checkpoint;
     std::thread saver;
     std::condition_variable wake;
     bool stopping = false;
-    uint64_t loaded_cache_bytes = 0, saves = 0;
+    uint64_t loaded_cache_bytes = 0;
+    std::atomic<uint64_t> saves{0};
     size_t loaded_records = 0;
     const char *cache_state = "off";
 } store;
@@ -302,6 +308,20 @@ std::vector<uint8_t> read_file(const std::string &path, size_t most) {
     return bytes;
 }
 
+// Direct launches do not write the launcher's game.log. Keep short cache
+// diagnostics beside the cache so failures can be investigated without a new run.
+void cache_note(const char *event){
+    if(store.cache_path.empty())return;
+    auto path=std::filesystem::path(store.cache_path).parent_path()/"shader_startup.log";
+    if(FILE *f=fopen(path.string().c_str(),"a")){
+        fprintf(f,"%s | cache=%s read=%llu bytes jobs=%zu/%zu compiled=%llu saves=%llu\n",event,
+            store.cache_state,(unsigned long long)store.loaded_cache_bytes,
+            size_t(store.ahead_done.load()),size_t(store.ahead_total.load()),
+            (unsigned long long)store.compiles.load(),(unsigned long long)store.saves.load());
+        fclose(f);
+    }
+}
+
 // Written whole to a file beside, then put in its place (a run stopped while writing leaves the old file)
 bool write_file(const std::string &path, const void *head, size_t head_size, const void *body, size_t body_size) {
     std::string temp = path + ".new";
@@ -313,10 +333,11 @@ bool write_file(const std::string &path, const void *head, size_t head_size, con
     ok = fclose(f) == 0 && ok;
     std::error_code error;
     if (ok) {
-        std::filesystem::rename(temp, path, error);
-        ok = !error;
+        ok = port_replace_file(temp.c_str(), path.c_str()) != 0;
     }
     if (!ok) {
+        fprintf(stderr,"[pcr] could not save shader cache file %s; retaining the previous file and retrying later\n",path.c_str());
+        cache_note("cache write failed; will retry");
         std::filesystem::remove(temp, error);
     }
     return ok;
@@ -374,13 +395,27 @@ void load_cache() {
                     store.cache_path.c_str());
         }
     }
-    // (Granite copies what it is given; its own check, the cache's UUID and hash, may refuse it and start empty)
+    std::vector<uint8_t> repaired;
+    bool recovered=false;
+    if(payload&&payload_size>=24&&memcmp(payload,props.pipelineCacheUUID,16)==0){
+        uint64_t expected;memcpy(&expected,payload+16,8);
+        if(cache_blob_hash(payload+24,payload_size-24)!=expected){
+            repaired.assign(payload,payload+payload_size);
+            if(repair_cache_padding(repaired)){
+                fprintf(stderr,"[pcr] recovered cached shaders by removing %zu unused trailing bytes\n",payload_size-repaired.size());
+                payload=repaired.data();payload_size=repaired.size();recovered=true;
+            }else{
+                fprintf(stderr,"[pcr] cache checksum is invalid and no verified padding repair is possible\n");
+            }
+        }
+    }
+    // Granite copies the bytes and checks the GPU UUID and checksum itself too.
     if (!device.init_pipeline_cache(payload, payload_size)) {
         store.cache_state = "none (no Vulkan pipeline cache made)";
         return;
     }
     store.loaded_cache_bytes = payload_size;
-    store.cache_state = payload ? "read" : "new";
+    store.cache_state = recovered ? "repaired" : payload ? "read" : "new";
 }
 
 // (store.lock held) The two files written again where anything is new since they were
@@ -391,23 +426,28 @@ void save_locked() {
     Device &device = *store.device;
     uint64_t compiles = store.compiles.load();
     if (compiles != store.compiles_saved) {
-        size_t size = device.get_pipeline_cache_size();
-        if (size && size <= CACHE_BYTES_MOST) {
-            std::vector<uint8_t> data(size);
-            if (device.get_pipeline_cache_data(data.data(), size)) {
-                const VkPhysicalDeviceProperties &props = device.get_gpu_properties();
-                CacheHeader head;
-                head.vendor = props.vendorID;
-                head.device = props.deviceID;
-                head.driver = props.driverVersion;
-                head.api = props.apiVersion;
-                head.bytes = size;
-                if (write_file(store.cache_path, &head, sizeof(head), data.data(), size)) {
-                    store.saves++;
-                }
-            }
+        std::vector<uint8_t> data;
+        bool got=false;
+        VkPipelineCache cache=CommandBuffer::kf4_pipeline_cache(&device);
+        if(cache!=VK_NULL_HANDLE){
+            got=read_cache_blob([&](size_t *bytes,void *dst){
+                VkResult result=device.get_device_table().vkGetPipelineCacheData(device.get_device(),cache,bytes,dst);
+                return result==VK_SUCCESS?CacheRead::ok:result==VK_INCOMPLETE?CacheRead::incomplete:CacheRead::error;
+            },device.get_gpu_properties().pipelineCacheUUID,CACHE_BYTES_MOST,data);
+        }else{
+            size_t size=device.get_pipeline_cache_size();
+            if(size&&size<=CACHE_BYTES_MOST){data.resize(size);got=device.get_pipeline_cache_data(data.data(),size);}
         }
-        store.compiles_saved = compiles; // (not tried again until something new: a failing write fails again)
+        if(got){
+            const VkPhysicalDeviceProperties &props=device.get_gpu_properties();
+            CacheHeader head;head.vendor=props.vendorID;head.device=props.deviceID;
+            head.driver=props.driverVersion;head.api=props.apiVersion;head.bytes=data.size();
+            if(write_file(store.cache_path,&head,sizeof(head),data.data(),data.size())){
+                store.saves++;store.compiles_saved=compiles;cache_note("cache saved");
+            }
+        }else{
+            cache_note("driver cache snapshot unavailable or exceeds 1 GiB; will retry");
+        }
     }
     if (store.records_dirty) {
         if (store.records.size() > RECORDS_MOST) {
@@ -415,28 +455,24 @@ void save_locked() {
         }
         ListHeader head;
         head.count = uint32_t(store.records.size());
-        write_file(store.list_path, &head, sizeof(head), store.records.data(), store.records.size() * sizeof(Record));
-        store.records_dirty = false;
+        if(write_file(store.list_path, &head, sizeof(head), store.records.data(), store.records.size() * sizeof(Record)))
+            store.records_dirty = false;
     }
 }
 
-// (store.lock held) Whether threads are making pipelines ahead now
-bool making_ahead() {
-    return store.ahead_started && store.ahead_done.load() < store.ahead_total.load() && !store.ahead_stop;
-}
-
-// (its own thread) The files written every SAVE_EVERY. Not while pipelines are made ahead: the cache read out
-// (vkGetPipelineCacheData) while a dozen threads add to it is allowed, but it is where a driver's own locking is
-// tested hardest (a player's crash in AMD's Windows driver at 76% of "Preparing shaders", 2026-11-19), for no gain:
-// the next tick after they are done writes them.
+// Checkpoint even during a long warm-up, with no warm driver's compile in flight.
+// Do not hold store.lock while waiting: compile callbacks can need that lock.
 void saver() {
     port_name_thread("kf4-pc-save");
     std::unique_lock<std::mutex> hold(store.lock);
     while (!store.stopping) {
         store.wake.wait_for(hold, SAVE_EVERY);
-        if (!store.stopping && !making_ahead()) {
-            save_locked();
-        }
+        if(store.stopping)break;
+        hold.unlock();
+        store.checkpoint.checkpoint([&]{
+            hold.lock();save_locked();hold.unlock();
+        });
+        hold.lock();
     }
 }
 
@@ -633,6 +669,7 @@ void start_ahead(const std::vector<Record> &list, std::vector<Program *> compute
             // other use of it, so the canvas thread's index stands in, as an unregistered thread's would)
             Util::register_thread_index(0);
             for (size_t i = (*next)++; i < total && !store.ahead_stop; i = (*next)++) {
+                if(!store.checkpoint.enter(store.ahead_stop))break;
                 char note[192];
                 if (i < compute_programs->size()) {
                     snprintf(note, sizeof note, "making pipeline %zu of %zu ahead (compute program %zu)", i + 1, total,
@@ -664,8 +701,10 @@ void start_ahead(const std::vector<Record> &list, std::vector<Program *> compute
                     make_ahead(*device, job.record, job.program);
                 }
                 port_crash_note_set("");
+                store.checkpoint.leave();
                 store.ahead_progress_ns = steady_ns();
                 if (++store.ahead_done == total) {
+                    cache_note("shader preparation completed");
                     store.ahead_wall_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
                                               std::chrono::steady_clock::now() - store.ahead_start)
                                               .count();
@@ -965,32 +1004,23 @@ void precompile(std::vector<FullscreenPipeline> fullscreen, std::vector<Program 
 }
 
 bool precompile_running() {
-    if (!store.pre_wanted || store.pre_gave_up) {
+    if (!store.pre_wanted) {
         return false;
     }
     if (store.ahead_threads == 0) {
-        // (asked for, the canvas's programs not made yet: they are as the renderer starts; not waited for past 20 s)
-        std::lock_guard<std::mutex> hold(store.lock);
-        if (store.ahead_threads == 0 && store.pre_wanted &&
-            std::chrono::steady_clock::now() - store.pre_asked_at > std::chrono::seconds(20)) {
-            store.pre_gave_up = true;
-            fprintf(stderr, "[pcr] the pipelines before play did not start: not waited for\n");
-            return false;
-        }
-        return store.pre_wanted;
+        return store.pre_wanted; // never silently start play before preparation has begun
     }
     if (store.ahead_done.load() >= store.ahead_total.load() || store.ahead_stop) {
         return false;
     }
     // (a driver that never returns from one pipeline: the game is not held on a black screen for it)
-    if (steady_ns() - store.ahead_progress_ns.load() > PRECOMPILE_STALL_NS && !store.pre_gave_up.exchange(true)) {
+    if (steady_ns() - store.ahead_progress_ns.load() > PRECOMPILE_STALL_NS && !store.pre_stall_reported.exchange(true)) {
         fprintf(stderr,
-                "[pcr] the pipelines before play stopped at %zu of %zu: no pipeline made for %lld s, not waited for\n",
+                "[pcr] the pipelines before play is still at %zu of %zu: no pipeline made for %lld s; continuing to wait for the driver\n",
                 size_t(store.ahead_done.load()), store.ahead_total.load(),
                 (long long)(PRECOMPILE_STALL_NS / 1000000000));
-        return false;
     }
-    return !store.pre_gave_up;
+    return true;
 }
 
 bool precompile_progress(int *done, int *total) {
@@ -1023,12 +1053,13 @@ void store_open(Device &device, const char *cache_path) {
     store.pre_on = store.ahead_on && !(pre && strcmp(pre, "0") == 0);
     load_cache();
     load_list();
+    cache_note("startup cache opened");
     store.open = true;
     // (the hooks from here: the list is kept from the first pipeline drawn with; warm_watch sets them too)
     Vulkan::kf4_on_compile = on_compile;
     Vulkan::kf4_on_render_pass = on_render_pass;
     store.saver = std::thread(saver);
-    if (warm.log || getenv("KF4_PC_PIPELINE_LOG")) {
+    {
         fprintf(stderr, "[pcr] pipeline cache %s: %s (%llu bytes), %zu pipelines listed to make ahead\n",
                 store.cache_path.c_str(), store.cache_state, (unsigned long long)store.loaded_cache_bytes,
                 store.loaded_records);
@@ -1044,6 +1075,7 @@ void store_close() {
         store.stopping = true;
     }
     store.ahead_stop = true;
+    store.checkpoint.notify_stop();
     store.wake.notify_all();
     if (store.saver.joinable()) {
         store.saver.join();
@@ -1067,7 +1099,7 @@ void warm_print_counts() {
                 store.cache_state, (unsigned long long)store.loaded_cache_bytes, store.records.size(),
                 store.loaded_records, (unsigned long long)store.ahead_made.load(), store.ahead_total.load(),
                 (unsigned long long)store.ahead_skipped.load(), double(store.ahead_ns.load()) / 1e6,
-                double(store.ahead_wall_ns.load()) / 1e6, (unsigned long long)store.saves);
+                double(store.ahead_wall_ns.load()) / 1e6, (unsigned long long)store.saves.load());
     }
 }
 
