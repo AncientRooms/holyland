@@ -9,16 +9,8 @@
 #include <unordered_set>
 
 #include "pcr_dynamic_state.h"
-#ifdef KF4_MACOS_SHADERS // (macOS: the shaders made with PCR_MOLTENVK in the build folder, docs/port/MACOS.md)
-#include "macos_shaders/pcr_shaders.h"
-#else
 #include "pcr_shaders.h"
-#endif
-#ifdef KF4_MACOS_SHADERS
-#include "macos_shaders/scn_shaders.h"
-#else
 #include "scn_shaders.h"
-#endif
 
 extern "C" {
 #include "port/platform.h"
@@ -115,14 +107,13 @@ Drawer::Drawer(Device &device, pcr::GpuTimes &times)
     indirect_on_ = indirect_on_ && records_on_ && f.enabled_features.multiDrawIndirect &&
                    f.enabled_features.drawIndirectFirstInstance;
     max_run_ = indirect_on_ ? std::max(device_.get_gpu_properties().limits.maxDrawIndirectCount, 1u) : 1u;
-    // (the player menu's Depth, --scene-depth, or developers' KF4_SCN_DEPTH=gpu and KF4_SCN_SETTLE=0|nearer:
-    // port/scene_depth.h) exact Z needs the GPU's depth clamp and 64-bit integers (pcr_exact_z.h)
+    // (the player menu's Depth, --scene-depth, or developers' KF4_SCN_DEPTH=gpu and KF4_SCN_SETTLE=0:
+    // port/scene_depth.h) exact Z needs the GPU's depth clamp
     const int mode = port_scene_depth_with_env(port_options.scene_depth, getenv("KF4_SCN_DEPTH"), getenv("KF4_SCN_SETTLE"));
-    exact_z_ = f.enabled_features.depthClamp && f.enabled_features.shaderInt64 && mode != PORT_SCENE_DEPTH_GPU;
+    exact_z_ = f.enabled_features.depthClamp && mode != PORT_SCENE_DEPTH_GPU;
     settle_decals_ = exact_z_ && mode != PORT_SCENE_DEPTH_UNSETTLED;
-    settle_nearer_ = exact_z_ && mode == PORT_SCENE_DEPTH_NEARER;
     fprintf(stderr, "[scn] depth: %s%s\n", port_scene_depth(mode)->name,
-            !exact_z_ && mode != PORT_SCENE_DEPTH_GPU ? " asked, the GPU's here (no depth clamp or 64-bit integers)" : "");
+            !exact_z_ && mode != PORT_SCENE_DEPTH_GPU ? " asked, the GPU's here (no depth clamp)" : "");
     make_programs();
     if (const char *log = getenv("KF4_SCN_RUNS_LOG")) {
         runs_log_ = fopen(log, "w");
@@ -255,19 +246,23 @@ void Drawer::make_programs() {
     // (slice 3d: program 0x280's two passes as one draw, pcr_prim.h's SCN_FUSE_280; the early tests: nothing discarded)
     fused_280_ = device_.request_program(SCN_REC_SHADER(pcr_nd280_vert_fuse, &batch_vert),
                                          SCN_REC_SHADER(pcr_prim_early_frag_fuse, &frag));
-#undef SCN_REC_SHADER
-#undef SCN_REC_SHADER_ONE
-#undef SCN_PCR_SHADER_XZ
-#undef SCN_PCR_SHADER
     Shader *layerfs = device_.request_shader(scn_spv_scn_picture_layer_frag, sizeof(scn_spv_scn_picture_layer_frag),
                                              &frag);
     picture_layer_ = device_.request_program(vs[size_t(Program::gif)], layerfs);
     if (exact_z_) {
         Shader *resetfs = device_.request_shader(pcr_spv_pcr_depth_reset_frag, sizeof(pcr_spv_pcr_depth_reset_frag), &frag);
+        // (the plain shader cut down to what it discards, pcr_prim.h's SCN_HOLES_ONLY, without exact Z whatever the mode:
+        // the depth is the GPU's)
+        Shader *cutfs = SCN_REC_SHADER_ONE(pcr_prim_frag_holes, &frag);
         for (size_t v = 0; v < size_t(Program::count); v++) {
             depth_reset_rec_[v] = device_.request_program(vs_rec[v], resetfs);
+            own_cut_rec_[v] = device_.request_program(vs_rec[v], cutfs);
         }
     }
+#undef SCN_REC_SHADER
+#undef SCN_REC_SHADER_ONE
+#undef SCN_PCR_SHADER_XZ
+#undef SCN_PCR_SHADER
     Shader *flatfs = device_.request_shader(scn_spv_scn_flat_frag, sizeof(scn_spv_scn_flat_frag), &frag);
     for (size_t v = 0; v < size_t(Program::count); v++) {
         flat_[v] = device_.request_program(vs[v], flatfs);
@@ -469,7 +464,7 @@ void Drawer::prepare(const Scene &scene) {
         for (uint32_t i = 0; i < p.own_offset; i++) {
             pcr::PrimPush own = records[i];
             // (no plane worked out: the GPU's own depth)
-            own.flags = (own.flags & ~(pcr::F_DECAL | pcr::F_EXACT_Z)) | pcr::F_SCN_OWN_DEPTH;
+            own.flags = (own.flags & ~(pcr::F_DECAL | pcr::F_EXACT_Z | pcr::F_SCN_SURFACE_TIE)) | pcr::F_SCN_OWN_DEPTH;
             records.push_back(own);
         }
     }
@@ -1152,8 +1147,6 @@ void Drawer::flush_run(CommandBuffer &c) {
     draw_run(r, c);
     if (r.key.stencil == RunKey::Stencil::mark_won) {
         settle_run(r, c);
-    } else if (r.key.stencil == RunKey::Stencil::own_after) {
-        own_depth_after(r, c);
     }
 }
 
@@ -1329,7 +1322,7 @@ void Drawer::record_draw(const Scene &scene, const Pass &pass, uint32_t index, C
             key.op = key.op_alpha = VK_BLEND_OP_MIN;
             key.mask = 0x1;
         } else {
-            bool early = ap.mode == 0 && !(m.push.flags & pcr::F_DATE);
+            const bool early = !discards((m.push.flags & ~(3u << pcr::F_PASS_SHIFT)) | ap.mode << pcr::F_PASS_SHIFT);
             key.program = m.fuse != no_material && records ? fused_280_
                           : m.picture_layer               ? picture_layer_
                           : pass.kind == PassKind::darken ? (records ? first_rec_[v] : first_[v])
@@ -1356,10 +1349,6 @@ void Drawer::record_draw(const Scene &scene, const Pass &pass, uint32_t index, C
             // (program 0x280's decals, about 1,900 a picture at 009's fire: their own depth first, then their colour
             // writing none, own_depth_first; pcr_canvas.cpp's decal_depth_first)
             key.stencil = RunKey::Stencil::own_first;
-            key.zwrite = false;
-        } else if (key.stencil == RunKey::Stencil::mark_won && settle_nearer_) {
-            // (PORT_SCENE_DEPTH_NEARER: the colour writing no depth, then the own depth where nearer)
-            key.stencil = RunKey::Stencil::own_after;
             key.zwrite = false;
         }
         canonical(key);
@@ -1395,6 +1384,12 @@ void Drawer::record_draw(const Scene &scene, const Pass &pass, uint32_t index, C
     }
 }
 
+// Whether a call of these flags may leave out pixels its triangles cover (its alpha test's pass, DATE): it is drawn by
+// the plain programs, the others by the early ones (record_draw)
+bool Drawer::discards(uint32_t flags) {
+    return (flags & (3u << pcr::F_PASS_SHIFT | pcr::F_DATE)) != 0;
+}
+
 bool Drawer::settles(const Pass &pass, const Material &m, uint32_t record) const {
     return m.settle && m.fuse == no_material && !m.picture_layer && pass.kind == PassKind::plain && record != no_record &&
            depth_reset_rec_[size_t(m.program)] != nullptr && !flat_on_;
@@ -1414,6 +1409,12 @@ bool Drawer::settles(const Pass &pass, const Material &m, uint32_t record) const
 // the exact depth's. (Settled as the PC renderer does it, the own depth the shader's, map 063 took 3.53 ms of GPU a
 // picture against 2.64 unsettled; the own depth written by the first fragment alone, no reset, let a rock's far side
 // through to the sky; 2026-11-21.)
+// A run whose calls discard (an alpha test: the forest's leaves, map 00D) is reset to the farthest, then given its own
+// depth by a shader that discards as it did (own_depth), so that only the pixels it drew count: with every pixel of its
+// triangles, the holes in a leaf's picture hid what was drawn behind them later, whole cards at a time as the view moved
+// (issue 336). (Their depth first instead, own_depth_first by that shader: 1.34 ms of GPU a picture at the forest
+// against 1.80, as RADV turns RDNA4's HiZ off for a pass that uses the stencil, but the leaves' soft edges came out
+// thinner, 8,000 pixels a picture at 2x; 2026-12-19.)
 void Drawer::settle_run(const Pending &r, CommandBuffer &c) {
     size_t v = 0;
     while (v < size_t(Program::count) && r.key.program != early_rec_[v] && r.key.program != plain_rec_[v]) {
@@ -1435,7 +1436,7 @@ void Drawer::settle_run(const Pending &r, CommandBuffer &c) {
     // is the depth it writes farther than what is there: 1.4 ms a picture there, as the own pass's nearer writes at
     // the same pixels cost a few tenths.)
     reset.viewport.minDepth = 0.0f;
-    reset.viewport.maxDepth = own_depth_most_;
+    reset.viewport.maxDepth = r.key.program == plain_rec_[v] ? 0.0f : own_depth_most_;
     set_call_state(reset, c);
     c.set_viewport(reset.viewport);
     c.set_depth_compare(VK_COMPARE_OP_ALWAYS);
@@ -1443,20 +1444,7 @@ void Drawer::settle_run(const Pending &r, CommandBuffer &c) {
     // triangle's provoking vertex, which the run's own records would have)
     push_record(c, r.first_record + prepared_.own_offset);
     draw_run(r, c);
-    RunKey own = reset;
-    own.stencil = RunKey::Stencil::off;
-    own.zcompare = VK_COMPARE_OP_GREATER_OR_EQUAL;
-    own.viewport.maxDepth = own_depth_most_;
-    set_call_state(own, c);
-    c.set_viewport(own.viewport);
-    c.set_depth_compare(VK_COMPARE_OP_GREATER_OR_EQUAL);
-    push_record(c, r.first_record + prepared_.own_offset);
-    draw_run(r, c);
-    set_call_state(r.key, c);
-    c.set_viewport(r.key.viewport);
-    c.set_depth_compare(r.key.zcompare);
-    push_record(c, r.first_record);
-    counts_.settled_runs++;
+    own_depth(r, VK_COMPARE_OP_GREATER_OR_EQUAL, c);
 }
 
 // A run of program 0x280's decals with its depth given first (pcr_canvas.cpp's decal_depth_first): its calls drawn with
@@ -1470,17 +1458,8 @@ void Drawer::own_depth_first(const Pending &r, CommandBuffer &c) {
     own_depth(r, VK_COMPARE_OP_GREATER_OR_EQUAL, c);
 }
 
-// (PORT_SCENE_DEPTH_NEARER) A run of settled decals drawn writing no depth (tested with the top fine part, so
-// that each ties with the surface of its whole Z under it), then its calls again with no colour and their own depth
-// (the GPU's, as settle_run's), GREATER: written only where the decal is nearer than what is there. A decal lying on
-// its surface leaves the surface's depth, which a later draw on that plane ties with by the fine part as it would
-// without the decal; one in front of what is under it hides what comes after behind it. One draw more a run and no
-// stencil, against settle_run's two and the stencil's marks. Overlapping decals within the run are drawn as with the
-// settle: each tested against the depth from before the run.
-void Drawer::own_depth_after(const Pending &r, CommandBuffer &c) {
-    own_depth(r, VK_COMPARE_OP_GREATER, c);
-}
-
+// A run's calls drawn again with no colour and their own depth. Where they discard nothing, by the GPU's depth, tested
+// before a shader that does nothing; else by own_cut_rec_, the same depth at the pixels the run's shader kept alone.
 void Drawer::own_depth(const Pending &r, VkCompareOp compare, CommandBuffer &c) {
     size_t v = 0;
     while (v < size_t(Program::count) && r.key.program != early_rec_[v] && r.key.program != plain_rec_[v]) {
@@ -1490,7 +1469,7 @@ void Drawer::own_depth(const Pending &r, VkCompareOp compare, CommandBuffer &c) 
         return; // (not a program of the records)
     }
     RunKey own = r.key;
-    own.program = depth_reset_rec_[v];
+    own.program = r.key.program == plain_rec_[v] ? own_cut_rec_[v] : depth_reset_rec_[v];
     own.ztest = own.zwrite = true;
     own.blend = false;
     own.mask = 0;
@@ -1498,6 +1477,7 @@ void Drawer::own_depth(const Pending &r, VkCompareOp compare, CommandBuffer &c) 
     own.zcompare = compare;
     own.viewport.minDepth = 0.0f;
     own.viewport.maxDepth = own_depth_most_;
+    canonical(own);
     set_call_state(own, c);
     c.set_viewport(own.viewport);
     c.set_depth_compare(compare);
@@ -1688,7 +1668,17 @@ std::vector<DeferredPipelineCompile> Drawer::pipeline_set(std::span<const VkForm
                 key.stencil = RunKey::Stencil::off; // (the own depth)
                 key.zcompare = VK_COMPARE_OP_GREATER_OR_EQUAL;
                 list(key);
-                key.zcompare = VK_COMPARE_OP_GREATER; // (PORT_SCENE_DEPTH_NEARER's own depth, own_depth_after)
+            }
+            for (Vulkan::Program *program : own_cut_rec_) {
+                if (!settle || !program) {
+                    continue;
+                }
+                RunKey key; // (the own depth of the runs that discard)
+                key.program = program;
+                key.ztest = key.zwrite = true;
+                key.zcompare = VK_COMPARE_OP_GREATER_OR_EQUAL;
+                key.mask = 0;
+                canonical(key);
                 list(key);
             }
             cmd->end_render_pass();

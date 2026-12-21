@@ -28,6 +28,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 
 #include "emulator_saves.hpp"
 #include "game_menu_art.hpp"
@@ -166,6 +167,7 @@ struct Menu {
     // what each part of the page was last given, so RmlUi lays out again only what changed
     std::string tabs_rml, heading_rml, version_rml, rows_rml, help_rml, prompts_rml, hint_rml, notice_rml, building_rml;
     bool body_setup = false; // the document's body.setup, as last set
+    bool body_no_help = false; // body.no-help (a page with an intro in place of the help column), as last set
     int scrolled_row = -2; // the row last scrolled into view
     bool scroll_wanted = false;
     Device device = Device::keyboard;
@@ -184,6 +186,9 @@ struct Menu {
     float pixels_per_unit = 1.0f;
     bool drawn = false;
     uint64_t next_link_look_ms = 0; // when to look for a mods site's link next (take_mod_link)
+    // the menus' thread (HL_THREAD_UI): the one that made the RmlUi context and draws it. Above 60 pictures a second
+    // the pictures' thread (kf4-between) asks port_player_ui_visible too, and must not run the mods' poll (issue 352)
+    std::thread::id thread;
 };
 Menu menu;
 
@@ -538,10 +543,36 @@ std::string tabs_rml() {
     return out;
 }
 
+// The section's title; on a page whose rows share one help (SettingTab::intro), that help under it, and a line for
+// what the help column would have said of the focused row beyond it: its own help (Reset to Defaults) or that it was
+// changed. The line is always there, so the rows do not move as the focus does.
 std::string heading_rml() {
     const ui::SettingTab &tab = menu.rows.tab(menu.model.tab());
     std::string out;
     escaped(out, tab.title != nullptr ? tab.title() : tab.name);
+    if (tab.intro == nullptr) {
+        return out;
+    }
+    std::string_view intro = tab.intro;
+    out += "<intro>";
+    for (char c : intro) {
+        if (c == '\n') {
+            out += ' '; // (the help's paragraphs run on as one)
+        } else {
+            escaped(out, std::string_view(&c, 1));
+        }
+    }
+    out += "</intro><intro class=\"row-help\">";
+    int row = menu.model.row();
+    if (row >= 0) {
+        const ui::SettingRow &r = menu.rows.row(menu.model.tab(), row);
+        if (r.help != nullptr && r.help[0] != 0 && std::string_view(r.help) != intro) {
+            escaped(out, r.help);
+        } else if (menu.rows.changed_from_default(menu.model.tab(), row)) {
+            out += "Changed from the default.";
+        }
+    }
+    out += "</intro>";
     return out;
 }
 
@@ -578,7 +609,7 @@ std::string prompts_rml() {
     std::string back = input_rml(PadButton::east, "Escape");
     std::string sections = input_rml(PadButton::left_shoulder, "Q") + input_rml(PadButton::right_shoulder, "E");
     if (port_controls_listening(nullptr, nullptr)) {
-        prompt(out, "", menu.model.slot() == BINDING_PAD_SLOT ? "Press a controller button" : "Press a key or mouse button");
+        prompt(out, "", menu.model.slot() >= BINDING_PAD_SLOT ? "Press a controller button" : "Press a key or mouse button");
         prompt(out, key_rml("Delete"), "Clear");
         prompt(out, key_rml("F1"), "Cancel");
         return out;
@@ -682,6 +713,12 @@ void write_page() {
     if (menu.body_setup != menu.in_setup) {
         menu.document->SetClass("setup", menu.in_setup);
         menu.body_setup = menu.in_setup;
+    }
+    // (kf4.rcss: a page with an intro has no help column, the rows take its width)
+    bool no_help = !menu.in_setup && menu.rows.tab(menu.model.tab()).intro != nullptr;
+    if (menu.body_no_help != no_help) {
+        menu.document->SetClass("no-help", no_help);
+        menu.body_no_help = no_help;
     }
     set_part("version", menu.version_rml, version_rml());
     ui::disc_choice_poll(); // (a disc chosen in the file chooser: checked and added)
@@ -1089,6 +1126,7 @@ extern "C" void port_player_ui_init(void *sdl_window) {
         return;
     }
     menu.window = static_cast<SDL_Window *>(sdl_window);
+    menu.thread = std::this_thread::get_id();
     menu.system.set_language(port_own_language()); // (the disc is open)
     Rml::SetSystemInterface(&menu.system);
     Rml::SetFileInterface(&menu.files);
@@ -1244,10 +1282,11 @@ extern "C" int port_player_ui_pauses(void) {
     return menu.ready && menu.open; // (a mod's page keeps the game running: the mod holds the world if it wants)
 }
 
-// The mods are asked each picture whether their pages open (HL_EVENT_UI_POLL), once a vblank
+// The mods are asked each picture whether their pages open (HL_EVENT_UI_POLL), once a vblank, and only on the menus'
+// thread: a mod loads and shows its RmlUi pages there, and RmlUi and its fonts are that thread's alone
 void poll_mods() {
     static uint64_t polled = UINT64_MAX;
-    if (!menu.ready || polled == port_vblank_count()) {
+    if (!menu.ready || std::this_thread::get_id() != menu.thread || polled == port_vblank_count()) {
         return;
     }
     polled = port_vblank_count();
@@ -1383,6 +1422,7 @@ extern "C" int port_player_ui_setup_open(void) {
 }
 
 extern "C" void port_player_ui_vblank(void) {
+    poll_mods(); // (each vblank on the menus' thread, before its picture is drawn, whichever thread shows pictures)
     take_mod_link();
 }
 

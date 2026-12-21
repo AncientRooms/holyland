@@ -211,9 +211,14 @@ int port_detailed_notices(void);
    (nor taken off), so there is nothing to come back for, and he asks gold in place of the wait (settings.json's
    mods.instant_smith, the Gameplay page; off by default). Items left with him before keep their wait. */
 int port_instant_smith(void);
+/* port_smith_jobs(): 1 while the smith's Receive lists every item left with him: Receive is open while he holds any, the
+   ones still being worked on are greyed with the time left and can't be taken (settings.json's mods.smith_jobs, the
+   Gameplay page; off by default: retail lists only finished items and refuses Receive with none). */
+int port_smith_jobs(void);
 /* port_attack_tracking_scale(): how many times faster an enemy's attack turns at the player before it strikes, 1 (the
    PS2's) to 4. The setting (settings.json's mods.attack_tracking, the Gameplay page's Difficulty) is a multiplier, or
-   Auto: PORT_ATTACK_TRACKING_MOUSE while the mouse is turning the view (port_mouse_turning), else 1. Read by
+   Auto (the default): PORT_ATTACK_TRACKING_MOUSE while the mouse is turning the view (port_mouse_turning), else the
+   Stick Turn Speed's multiplier (port_twin_stick_view_scale: 1 unless twin-stick play has it faster). Read by
    game/attack_tracking.c (game/attack_tracking.h). */
 float port_attack_tracking_scale(void);
 #define PORT_ATTACK_TRACKING_AUTO 0    /* port_options.attack_tracking: Auto; otherwise the multiplier in hundredths */

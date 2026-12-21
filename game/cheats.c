@@ -147,6 +147,32 @@ static void test_ailments(void) {
     }
 }
 
+static void trim_spaces(char *text) {
+    size_t n = strlen(text);
+
+    while (n > 0 && text[n - 1] == ' ') {
+        text[--n] = 0;
+    }
+}
+
+/* Takes the last part's separator off the message: "; ", French's " ; " or Japanese's "、 " */
+static void trim_separator(char *text) {
+    static const char *const separators[] = {";", "、"};
+    size_t i, n;
+
+    trim_spaces(text);
+    n = strlen(text);
+    for (i = 0; i < sizeof(separators) / sizeof(separators[0]); i++) {
+        size_t length = strlen(separators[i]);
+
+        if (n >= length && strcmp(text + n - length, separators[i]) == 0) {
+            text[n - length] = 0;
+            trim_spaces(text);
+            return;
+        }
+    }
+}
+
 void Cheat_Poll(void) {
     char text[320];
     int cheats, n;
@@ -185,9 +211,7 @@ void Cheat_Poll(void) {
                                player_state.mp_max,
                                player_state.magic);
     }
-    if (at >= 2 && at < sizeof(text)) {
-        text[at - 2] = 0; /* the last "; " */
-    }
+    trim_separator(text);
     port_event("cheat: %s", text);
     port_cheat_set_message(text);
 }

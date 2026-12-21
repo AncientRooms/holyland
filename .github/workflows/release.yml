@@ -54,14 +54,13 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - name: Check out the submodules and what paraLLEl-GS needs
-        run: |
-          git submodule update --init --depth 1
-          git -C third_party/parallel-gs submodule update --init Granite
-          git -C third_party/parallel-gs/Granite submodule update --init third_party/volk third_party/khronos/vulkan-headers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/submodules.sh
       - name: Install what SDL3's build needs
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build cmake libfuse2 desktop-file-utils libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxtst-dev \
+          sudo apt-get install -y ninja-build cmake glslang-tools libfuse2 desktop-file-utils libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxtst-dev \
             libxfixes-dev libxi-dev libxss-dev libxinerama-dev libxkbcommon-dev libwayland-dev libegl-dev \
             libdecor-0-dev libpulse-dev libasound2-dev libpipewire-0.3-dev libdbus-1-dev libudev-dev libdrm-dev libgbm-dev
       - name: The version
@@ -109,12 +108,15 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - name: Check out the submodules and what paraLLEl-GS needs
-        run: |
-          git submodule update --init --depth 1
-          git -C third_party/parallel-gs submodule update --init Granite
-          git -C third_party/parallel-gs/Granite submodule update --init third_party/volk third_party/khronos/vulkan-headers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/submodules.sh
       - name: The version
         run: bash tools/version.sh
+      - name: Install glslang (the build makes the shaders)
+        run: |
+          /c/msys64/usr/bin/pacman -Sy --noconfirm mingw-w64-x86_64-glslang
+          echo "GLSLANG=C:/msys64/mingw64/bin/glslangValidator.exe" >> "$GITHUB_ENV"
       - name: Inno Setup on PATH
         run: echo "C:/Program Files (x86)/Inno Setup 6" >> "$GITHUB_PATH"
       - name: Restore the downloads
@@ -155,11 +157,10 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - name: Check out the submodules and what paraLLEl-GS needs
-        run: |
-          git submodule update --init --depth 1
-          git -C third_party/parallel-gs submodule update --init Granite
-          git -C third_party/parallel-gs/Granite submodule update --init third_party/volk third_party/khronos/vulkan-headers
-      - name: glslang (the macOS shaders are made here, not on the player's Mac)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/submodules.sh
+      - name: glslang (the shaders are made here, not on the player's Mac)
         run: brew install glslang
       - name: The version
         run: bash tools/version.sh

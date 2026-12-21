@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Compiles the PC renderer's shaders (port/gs/pc/shaders/) to SPIR-V and writes them into port/gs/pc/pcr_shaders.h.
-The file is committed: building the port needs no shader compiler, only changing a shader does.
+and the scene renderer's into scn_shaders.h. Neither file is committed: the build runs this (CMakeLists.txt), and
+packaging/payload.sh makes them for a release's source.
 
     python tools/build_shaders.py [--glslang PATH] [--define NAME ...] [--pc-out FILE] [--scene-out FILE]
 
---define adds a define to every shader, and --pc-out and --scene-out write the two files elsewhere: macOS's build
-makes its own with --define PCR_MOLTENVK into its build folder (docs/port/MACOS.md); the committed files have none.
+--define adds a define to every shader (macOS: PCR_MOLTENVK, docs/port/MACOS.md). --pc-out and --scene-out say where
+the two files are written (without them: beside the sources, ignored by git).
 
 glslang is Khronos' glslangValidator (or `glslang`): from the Vulkan SDK, a distribution's glslang
 package, or built from third_party/parallel-gs/Granite/third_party/glslang. Without --glslang it is
@@ -69,10 +70,14 @@ SCENE_AGAIN = [
     # (developers' bound, KF4_SCN_ND_EMPTY: the native draws of 0x000 and 0x280 with no maths)
     (os.path.join(PC_SHADERS, name), "scn_" + name.replace(".", "_") + "_empty",
      ["-DPCR_RECORDS", "-DPCR_DRAWS_APART", "-DSCN_ND_EMPTY"]) for name in ["pcr_nd000.vert", "pcr_nd280.vert"]]
+# (a discarding decal run's own depth: the pixels it keeps alone, by the GPU's depth; pcr_prim.h's SCN_HOLES_ONLY)
+HOLES = (os.path.join(PC_SHADERS, "pcr_prim.frag"), "scn_pcr_prim_frag_holes",
+         ["-DPCR_RECORDS", "-DPCR_DRAWS_APART", "-DSCN_HOLES_ONLY"])
 # (the scene renderer's exact Z, pcr_common.h's: each of those but the bound again with PCR_EXACT_Z, as <symbol>_xz; the
 # placed native draws work out their triangles' planes in the vertex stage, pcr_nd000.vert's scn_corner)
 SCENE_AGAIN += [(path, symbol + "_xz", defines + ["-DPCR_EXACT_Z"]) for path, symbol, defines in SCENE_AGAIN
                 if not symbol.endswith("_empty")]
+SCENE_AGAIN.append(HOLES)
 # (the scene renderer never traces a pixel: its shaders without the trace, writing no memory, pcr_prim.h's SCN_NO_TRACE)
 SCENE_AGAIN = [(path, symbol, defines + ["-DSCN_NO_TRACE"]) for path, symbol, defines in SCENE_AGAIN]
 

@@ -43,6 +43,27 @@ typedef struct {
     int crt_curvature;     /* Hyllian's CRT on a curved tube (off) */
     int crt_scanlines;     /* Hyllian's CRT's scanline strength, percent (72, Hyllian's) */
     int crt_brightness;    /* Hyllian's CRT's brightness boost, percent, 100 to 200 (100) */
+    /* Retro (PORT_SCREEN_RETRO): the retro look's parts, each a setting of the player menu's */
+    int retro_pixels;         /* game pixels a block is wide and tall, 1 to 8 (1) */
+    int retro_bits;           /* bits a colour channel: 1 is two levels, 8 the picture's own (5) */
+    int retro_dither;         /* PORT_RETRO_DITHER_ (bayer 4x4) */
+    int retro_dither_amount;  /* how much of the dither pattern, percent, 0 to 100 (100) */
+    int retro_gray;           /* black and white (off) */
+    int retro_tint;           /* PORT_RETRO_TINT_ (none) */
+    int retro_gamma;          /* gamma as a percent of the picture's, 50 to 200 (100) */
+    int retro_contrast;       /* contrast, percent, 50 to 200 (100) */
+    int retro_saturation;     /* colour, percent, 0 to 200 (100) */
+    int retro_scanlines;      /* the dark gaps between the game's lines, percent (0) */
+    int retro_curvature;      /* a rounded screen with dark corners (off) */
+    int retro_vignette;       /* dark corners, percent (0) */
+    int retro_brightness;     /* light added back for what the mask and scanlines take away, percent, 100 to 200 (100) */
+    /* The tape's faults (a VHS cassette's), all off unless a preset turns them on */
+    int retro_vhs_chroma;     /* game pixels the colour comes apart at the picture's edges (0, off) */
+    int retro_vhs_wobble;     /* the slow wave that sways the picture sideways, percent (0) */
+    int retro_vhs_noise;      /* the tape's bright dashes, percent (0) */
+    int retro_vhs_cut;        /* the tracking band's strength, percent (0) */
+    int retro_vhs_slip;       /* how far the picture jumps now and then, percent of 10% of its height (0) */
+    int retro_vhs_bars;       /* the head switch strip's height, percent (0) */
     int widescreen;        /* the opt-in wide picture: PORT_SHAPE_ (port_options.widescreen; "off", "16:9", ...) */
     int widescreen_hud;    /* with it, the HUD's area: PORT_HUD_ (port_options.widescreen_hud; "corner", "16:9", ...) */
     int fov;               /* the 3D view's horizontal field, degrees at 4:3 (port_options.fov; 64, the game's) */
@@ -90,6 +111,7 @@ typedef struct {
                               PORT_ATTACK_TRACKING_AUTO (port_attack_tracking_scale; 100, the PS2's, by default) */
     int sidestep_room;     /* the percent of the PS2's room to sidestep an enemy's attack that its wind-up's turning
                               leaves (game/attack_tracking.h; 100, the PS2's, by default) */
+    int smith_jobs;        /* the smith's Receive lists every item he holds, with the time left (port_smith_jobs; off by default) */
     int instant_smith;     /* the smith restores and upgrades at once, for gold in place of the wait (port_instant_smith; off by default) */
     /* The overlay */
     int pause_when_open;

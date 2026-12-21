@@ -65,8 +65,7 @@
                          they are bound to)
        --scene-depth MODE the scene renderer's depth, the player menu's Depth: high (the default: the GS's
                          whole Z at each pixel, the layers over a surface settled by the stencil;
-                         also exact), medium (as high, the layers settled in one pass where nearer;
-                         also nearer), low (the GPU's own, interpolated; also gpu) or unsettled
+                         also exact), low (the GPU's own, interpolated; also gpu) or unsettled
                          (developers': as high, the layers left with the depth they were tested with)
        --native-lod MODE the mipmap level the renderer reads textures at: scale (the default: the
                          GS's level made finer by log2 of --native-scale, the detail of the larger
@@ -136,13 +135,13 @@
                          smaller, on linear light; present_scale.frag)
        --present-sharpen X
                          contrast-adaptive sharpening after the scaling, 0 (off) to 1
-       --screen-shader off|scanlines|crt|crt_curved|crt_hyllian
+       --screen-shader off|scanlines|crt|crt_curved|crt_hyllian|retro
                          the picture drawn like a CRT shows it (the Vulkan presenter's,
                          port/platform/present_vk_screen.cpp), whatever settings.json says
        --dump-present WxH
                          --dump-frames writes the picture as a WxH window shows it with the best
                          scaling (and --present-sharpen)
-       --frame-rate 30|60|120|144|240|N|monitor|unlocked
+       --frame-rate 30|40|45|60|120|144|240|N|monitor|unlocked
                          the opt-in higher frame rates: pictures between the game's 30 a second
                          in play, each drawn from the game's frame with the camera, the moving
                          models, the HUD, fades and scrolling textures moved to where they are at
@@ -350,16 +349,16 @@ static void usage(const char *program) {
             "          [--teleport [VBLANK:]MAP[:PLACE]] [--renderer scene|pc|gs]\n"
             "          [--presenter vulkan|sdl] [--native-scale auto|1-4] [--native-widescreen] [--no-native-widescreen]\n"
             "          [--antialias off|fxaa|smaa|smaa_t2x] [--flicker-filter]\n"
-            "          [--screen-shader off|scanlines|crt|crt_curved|crt_hyllian]\n"
+            "          [--screen-shader off|scanlines|crt|crt_curved|crt_hyllian|retro]\n"
             "          [--native-lod scale|ps2|full] [--native-aniso 1|2|4|8|16]\n"
             "          [--native-2d smooth|ps2] [--font sharp|ps2]\n"
             "          [--language en|fr|de|it|es|ja]\n"
-            "          [--glyphs auto|original|playstation|xbox|keyboard] [--scene-depth high|medium|low|unsettled]\n"
+            "          [--glyphs auto|original|playstation|xbox|keyboard] [--scene-depth high|low|unsettled]\n"
             "          [--native-layer-z tolerant|ps2]\n"
             "          [--native-wave-uvs ps2|gpu|cpu|late] [--sky modern|ps2] [--reflection-clip on|off]\n"
             "          [--arachnophobia on|off]\n"
             "          [--test-dma-wait]\n"
-            "          [--vu1 hle|interp|check] [--frame-rate 30|60|120|144|240|monitor|unlocked]\n"
+            "          [--vu1 hle|interp|check] [--frame-rate 30|40|45|60|120|144|240|monitor|unlocked]\n"
             "          [--draw-distance 1|1.5|2|4|max] [--draw-distance-sky ps2|push]\n",
             program, program);
     exit(2);
@@ -420,6 +419,7 @@ static void parse_options(int argc, char **argv) {
     port_options.item_categories = 0; /* (the same) */
     port_options.detailed_notices = 0; /* (the same) */
     port_options.instant_smith = 0;
+    port_options.smith_jobs = 0;
     port_options.attack_tracking = 100; /* (the PS2's) */
     port_options.sidestep_room = 100; /* (the PS2's) */
     port_options.fov = 64;
@@ -653,7 +653,7 @@ static void parse_options(int argc, char **argv) {
         } else if (strcmp(option, "--screen-shader") == 0) {
             port_options.screen_shader = port_screen_shader_from_name(value);
             if (port_options.screen_shader < 0) {
-                fprintf(stderr, "--screen-shader wants off, scanlines, crt, crt_curved or crt_hyllian, not %s\n", value);
+                fprintf(stderr, "--screen-shader wants off, scanlines, crt, crt_curved, crt_hyllian or retro, not %s\n", value);
                 exit(2);
             }
         } else if (strcmp(option, "--present-sharpen") == 0) {
@@ -675,7 +675,7 @@ static void parse_options(int argc, char **argv) {
                                                                        : atoi(value);
             if (port_options.frame_rate != PORT_FRAME_RATE_MONITOR && port_options.frame_rate != PORT_FRAME_RATE_UNLOCKED &&
                 (port_options.frame_rate < 30 || port_options.frame_rate >= PORT_FRAME_RATE_MONITOR)) {
-                fprintf(stderr, "--frame-rate wants 30 or more (30, 60, 120, 144, 240 ...), monitor or unlocked, not %s\n",
+                fprintf(stderr, "--frame-rate wants 30 or more (30, 40, 45, 60, 120, 144, 240 ...), monitor or unlocked, not %s\n",
                         value);
                 exit(2);
             }
@@ -1311,6 +1311,7 @@ int main(int argc, char **argv) {
                                           : system_language());
     port_disc_fixes_apply(); /* another release's data made the USA release's where it is not language */
     port_mods_open(port_options.mods); /* replacement files and text, read in place of the disc's */
+    port_state_take_build_id(); /* (before the plugins' hooks change the game's code: port/include/port/savestate.h) */
     port_mod_plugins_load(); /* the mods' plugins (port/include/port/mod_api.h) */
     open_save_folder();
     port_kernel_init();

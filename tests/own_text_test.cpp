@@ -1,6 +1,7 @@
 // Holyland's own words (port/include/port/own_text.h): a word looked up by its English in each language, the
 // English where a table lacks it, formats filled in from the translation, and the game font's codes of each release
-// (the European sheet's accented letters, the Japanese sheet's kana and kanji, the English when a letter is missing).
+// (the European sheet's accented letters, the Japanese sheet's kana and kanji, the English when a letter is missing),
+// and back: the game's own text as UTF-8.
 //
 //   own_text_test
 #include <cstdio>
@@ -102,12 +103,53 @@ void game_font() {
     check("a stray continuation byte: '?'", glyphs("\x81" "A", DISC_LANGUAGE_ENGLISH, OWN_TEXT_FONT_JAPANESE) == stray);
 }
 
+std::string game_text(const std::vector<unsigned short> &codes, OwnTextFont font, size_t size = 64) {
+    std::string out(size, '#');
+    size_t n = game_text_in(codes.data(), int(codes.size()), font, out.data(), size);
+    check("  ended where it says", n < size && out[n] == '\0');
+    out.resize(n);
+    return out;
+}
+
+void game_to_utf8() {
+    check("the game's text: ASCII, up to its end",
+          game_text({ascii('B'), ascii('o'), ascii('w'), 0xFFFF, ascii('x')}, OWN_TEXT_FONT_USA) == "Bow");
+    check("a line break is a space, padding nothing",
+          game_text({ascii('A'), 0x8000, ascii('B'), 0, 0}, OWN_TEXT_FONT_USA) == "A B");
+    check("European letters", game_text({0x0800 | (145 + 5), 0x0800 | (167 + 5), 0x0800 | 134, 0x0800 | 135, 0x0800 | 189},
+                                        OWN_TEXT_FONT_EUROPEAN) == "Ééß¡¿");
+    check("European whole cells, as a few names have: Œ, ’",
+          game_text({229, ascii('i'), ascii('l'), 252, 228 + 3, 150}, OWN_TEXT_FONT_EUROPEAN) == "Œil’");
+    check("Japanese: both pages, the full-width space and Latin",
+          game_text({75, 72, 75 + 290, 625, 1, ascii('A')}, OWN_TEXT_FONT_JAPANESE) == "あ　毒杖1A");
+    // (cells 245 to 249 of page 0 are empty; the second page ends at cell 625 + 22 * 25)
+    check("codes with no character: left out",
+          game_text({73, 245, 1176, 0x07FF, 0x08FF, 0x2300, 75}, OWN_TEXT_FONT_JAPANESE) == "あ");
+    check("a Japanese code in another font: left out",
+          game_text({75, ascii('A'), 0x0800 | 172}, OWN_TEXT_FONT_USA) == "A");
+    check("cut between characters, not inside one", game_text({75, 75, 75}, OWN_TEXT_FONT_JAPANESE, 9) == "ああ");
+    check("room for all of it exactly", game_text({75, 75, 75}, OWN_TEXT_FONT_JAPANESE, 10) == "あああ");
+
+    for (OwnTextFont font : {OWN_TEXT_FONT_USA, OWN_TEXT_FONT_EUROPEAN, OWN_TEXT_FONT_JAPANESE}) {
+        const char *text = font == OWN_TEXT_FONT_USA        ? "Crystal Vial, 50%"
+                           : font == OWN_TEXT_FONT_EUROPEAN ? "Épée à ¿ñ? Größe"
+                                                            : "アイテム　弓と矢、ABC";
+        check("there and back", game_text(glyphs(text, DISC_LANGUAGE_ENGLISH, font), font) == text);
+    }
+
+    char out[2] = {'x', 'y'};
+    unsigned short code = ascii('A');
+    check("no room: nothing written", game_text_in(&code, 1, OWN_TEXT_FONT_USA, out, 0) == 0 && out[0] == 'x');
+    check("no codes: empty", game_text_in(nullptr, 5, OWN_TEXT_FONT_USA, out, 2) == 0 && out[0] == '\0');
+}
+
 } // namespace
 
 int main() {
     words();
     formats();
     game_font();
+    game_to_utf8();
     std::printf("%d of %d checks failed\n", failed, checked);
     return failed != 0 ? 1 : 0;
 }

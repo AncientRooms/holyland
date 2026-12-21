@@ -7,6 +7,11 @@
                     "whole_frame": true, "seamless_scroll": true, "flicker_filter": false, "interlaced_menus": false,
                     "screen_shader": "off", "crt_mask": 1, "crt_curvature": false, "crt_scanlines": 72,
                     "crt_brightness": 100,
+                    "retro_pixels": 1, "retro_bits": 5, "retro_dither": 2, "retro_dither_amount": 100,
+                    "retro_gray": false, "retro_tint": 0, "retro_gamma": 100, "retro_contrast": 100,
+                    "retro_saturation": 100, "retro_scanlines": 0, "retro_curvature": false, "retro_vignette": 0,
+                    "retro_brightness": 100, "retro_vhs_chroma": 0, "retro_vhs_wobble": 0,
+                    "retro_vhs_noise": 0, "retro_vhs_cut": 0, "retro_vhs_slip": 0, "retro_vhs_bars": 0,
                     "widescreen": "off", "widescreen_hud": "corner", "fov": 64, "frame_rate": 30, "tearing": false,
                     "adaptive_sync": false,
                     "draw_distance": "1", "draw_distance_sky": "ps2",
@@ -17,12 +22,15 @@
                     "presenter": "vulkan", "scene_depth": "high"},
        "audio":    {"volume": 100, "mute": false},
        "controls": {"mouse_sensitivity": 1.0, "invert_y": false,
-                    "instant_mouse_look": false, "twin_stick": false, "instant_wasd_accel": false,
+                    "instant_mouse_look": false, "twin_stick": false, "stick_turn_speed": 100,
+                    "invert_stick_x": false, "invert_stick_y": false,
+                    "instant_wasd_accel": false, "controller_layout": "original", "trigger_press": 50,
                     "menu_mouse": ["cross", "circle", "cross"],
                     "bindings": {"square": ["key:Space", "mouse:left", "pad:x"]}},
        "mods":     {"game_speed": 1, "door_speed": 1, "myus_necklace": false, "no_hit_jolt": false, "auto_loot_gold": false,
                     "equipped_mark": false, "item_categories": false, "detailed_notices": false, "instant_smith": false,
-                    "attack_tracking": 100, "sidestep_room": 100},
+                    "smith_jobs": false,
+                    "attack_tracking": 0, "sidestep_room": 100, "hud_fade": "off"},
        "game":     {"language": "fr"},
        "overlay":  {"pause_when_open": false, "show_fps": false, "scale": 1.0, "save_slot": 0, "quick_slot": 0,
                     "cheats_shown": false, "setup_version": 1}
@@ -36,7 +44,13 @@
    layouts, "layout": "ps2" or "verdite", each with its own table ("bindings": {"ps2": {...}, "verdite":
    {...}}): such a file's changes in the layout it used are read into the one table, and the next save
    writes the new form without "layout" (or the gone "menu_side_keys"). Other keys this version does not
-   know are kept as they are. A missing or broken file means the defaults.
+   know are kept as they are.
+
+   A missing or empty file means the defaults, written out at once. A file that is not valid JSON is moved to
+   settings.json.bad (in place of an older one) and the defaults are used and written the same way, so the player's
+   text is kept and the menu's changes are saved again. A file that is there but cannot be read whole (another
+   program holds it), or a broken one that cannot be moved, means the defaults for this run and is never written
+   over.
 
    "version" is the file's: 2 from stage 4 (docs/port/STEP3.md), when the Vulkan presenter became the
    default. Every save writes every setting out, so a file from before (no "version") says
@@ -69,7 +83,9 @@
 #include "port/automap.h"
 #include "port/file_replace.h"
 #include "port/hands.h"
+#include "port/hud_fade.h"
 #include "port/controls.h"
+#include "port/controller_layouts.h"
 #include "port/scene_depth.h"
 #include "port/data_dir.h"
 #include "port/disc_release.h"
@@ -91,6 +107,25 @@ PortSettings port_settings = {
     .crt_curvature = 0,
     .crt_scanlines = 72,
     .crt_brightness = 100,
+    .retro_pixels = 1,
+    .retro_bits = 5,
+    .retro_dither = PORT_RETRO_DITHER_BAYER4,
+    .retro_dither_amount = 100,
+    .retro_gray = 0,
+    .retro_tint = PORT_RETRO_TINT_NONE,
+    .retro_gamma = 100,
+    .retro_contrast = 100,
+    .retro_saturation = 100,
+    .retro_scanlines = 0,
+    .retro_curvature = 0,
+    .retro_vignette = 0,
+    .retro_brightness = 100,
+    .retro_vhs_chroma = 0,
+    .retro_vhs_wobble = 0,
+    .retro_vhs_noise = 0,
+    .retro_vhs_cut = 0,
+    .retro_vhs_slip = 0,
+    .retro_vhs_bars = 0,
     .deinterlace = 1,
     .progressive = 1,
     .anti_blur = 1,
@@ -103,7 +138,8 @@ PortSettings port_settings = {
     .item_categories = 0,
     .detailed_notices = 0,
     .instant_smith = 0,
-    .attack_tracking = 100, /* (the PS2's) */
+    .smith_jobs = 0,
+    .attack_tracking = PORT_ATTACK_TRACKING_AUTO, /* (1x with a controller at the game's turn speed) */
     .sidestep_room = 100,   /* (the PS2's) */
     .fov = 64,
     .game_speed = 1.f,
@@ -156,7 +192,12 @@ int port_instant_smith(void) {
     return port_options.instant_smith != 0;
 }
 
-static int active;
+/* (the smith's Receive list: game/ui/trade.c, via port/host.h) */
+int port_smith_jobs(void) {
+    return port_options.smith_jobs != 0;
+}
+
+static int active; /* 1: settings.json is read and written; 2: read, but never written over (it could not be read) */
 static int found; /* a settings.json was there to read */
 static cJSON *document;
 static int dirty;
@@ -283,7 +324,14 @@ static void read_controls(const cJSON *controls) {
                             read_bool(controls, "invert_y", 0));
     port_controls_set_mouse_lead(read_bool(controls, "instant_mouse_look", 0));
     port_twin_stick_set(read_bool(controls, "twin_stick", 0));
+    port_twin_stick_set_view_speed((int)read_number(controls, "stick_turn_speed", PORT_TWIN_STICK_VIEW_SPEED_MIN,
+                                                    PORT_TWIN_STICK_VIEW_SPEED_MIN, PORT_TWIN_STICK_VIEW_SPEED_MAX));
+    port_right_stick_set_invert_x(read_bool(controls, "invert_stick_x", 0));
+    port_right_stick_set_invert_y(read_bool(controls, "invert_stick_y", 0));
     port_walk_keys_set_instant(read_bool(controls, "instant_wasd_accel", 0));
+    port_controls_set_layout(controller_layout_from_id(read_string(controls, "controller_layout"))); /* (-1: Original) */
+    port_controls_set_trigger_press((int)read_number(controls, "trigger_press", PORT_TRIGGER_PRESS_DEFAULT,
+                                                     PORT_TRIGGER_PRESS_MIN, PORT_TRIGGER_PRESS_MAX));
     for (i = 0; i < 3 && cJSON_IsArray(menu); i++) {
         const cJSON *item = cJSON_GetArrayItem(menu, i);
 
@@ -303,6 +351,18 @@ static void read_controls(const cJSON *controls) {
     }
 }
 
+/* 1 when the file held nothing but spaces and line ends (emptied by hand, or by a crash as it was written) */
+static int blank(const char *text, long size) {
+    long i;
+
+    for (i = 0; i < size; i++) {
+        if (text[i] != ' ' && text[i] != '\t' && text[i] != '\r' && text[i] != '\n') {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 int port_settings_active(void) {
     return active;
 }
@@ -319,8 +379,12 @@ void port_settings_load(void) {
     const char *aspect;
     int version;
     int migrated = 0;
+    const char *path;
+    const char *start;
     char *text = NULL;
-    long size = 0;
+    long size = -1;
+    int unread = 0; /* the file is there, but could not be read whole */
+    int fresh = 0;  /* no settings of the player's to keep: the defaults are written */
     FILE *file;
 
 #ifdef KF4_HAVE_SDL
@@ -332,29 +396,67 @@ void port_settings_load(void) {
     if (!active) {
         return;
     }
-    file = fopen(port_settings_path(), "rb");
+    path = port_settings_path();
+    errno = 0;
+    file = fopen(path, "rb");
     if (file != NULL) {
-        fseek(file, 0, SEEK_END);
-        size = ftell(file);
-        fseek(file, 0, SEEK_SET);
-        text = calloc(1, (size_t)(size > 0 ? size : 0) + 1);
-        if (text != NULL && size > 0 && fread(text, 1, (size_t)size, file) != (size_t)size) {
-            size = 0;
+        found = 1;
+        if (fseek(file, 0, SEEK_END) == 0) {
+            size = ftell(file);
+        }
+        if (size < 0 || fseek(file, 0, SEEK_SET) != 0) {
+            unread = 1;
+        } else {
+            text = calloc(1, (size_t)size + 1);
+            if (text == NULL || (size > 0 && fread(text, 1, (size_t)size, file) != (size_t)size)) {
+                unread = 1;
+            }
         }
         fclose(file);
-        found = 1;
+    } else if (errno == ENOENT) {
+        fresh = 1;
+    } else {
+        found = 1; /* there, but not ours to open: another program holds it, or its permissions keep us out */
+        unread = 1;
     }
-    document = text != NULL ? cJSON_Parse(text) : NULL;
-    free(text);
+    start = text;
+    if (start != NULL && (unsigned char)start[0] == 0xEF && (unsigned char)start[1] == 0xBB &&
+        (unsigned char)start[2] == 0xBF) {
+        start += 3; /* a text editor's UTF-8 mark, which cJSON does not skip */
+    }
+    document = start != NULL && !unread ? cJSON_Parse(start) : NULL;
     if (!cJSON_IsObject(document)) {
-        if (file != NULL) {
-            fprintf(stderr, "[settings] %s is not valid JSON: the defaults are used, and the file is left as it is\n",
-                    port_settings_path());
-            active = 2; /* not written over */
-        }
         cJSON_Delete(document);
         document = cJSON_CreateObject();
+        if (unread) {
+            /* what could not be read is not known to be broken: never written over */
+            fprintf(stderr, "[settings] cannot read %s: the defaults are used, and the file is left as it is\n",
+                    path);
+            active = 2;
+        } else if (!fresh && blank(text, size)) {
+            fprintf(stderr, "[settings] %s is empty: the defaults are used and written to it\n", path);
+            found = 0;
+            fresh = 1;
+        } else if (!fresh) {
+            char aside[1200];
+
+            /* the player's text is kept beside it, and the game goes on as on a first start, so the menu's changes
+               are saved again (until December 2026 a broken file was left alone and nothing was ever saved) */
+            snprintf(aside, sizeof(aside), "%s.bad", path);
+            if (port_replace_file(path, aside)) {
+                fprintf(stderr, "[settings] %s is not valid JSON: moved to %s, and the defaults are used and saved\n",
+                        path, aside);
+                found = 0;
+                fresh = 1;
+            } else {
+                fprintf(stderr, "[settings] %s is not valid JSON and cannot be moved to %s: the defaults are used, "
+                                "and the file is left as it is\n",
+                        path, aside);
+                active = 2;
+            }
+        }
     }
+    free(text);
 
     version = (int)read_number(document, "version", 1, 1, 1000000);
     display = cJSON_GetObjectItemCaseSensitive(document, "display");
@@ -406,6 +508,25 @@ void port_settings_load(void) {
     s->crt_curvature = read_bool(display, "crt_curvature", s->crt_curvature);
     s->crt_scanlines = (int)read_number(display, "crt_scanlines", s->crt_scanlines, 0, 100);
     s->crt_brightness = (int)read_number(display, "crt_brightness", s->crt_brightness, 100, 200);
+    s->retro_pixels = (int)read_number(display, "retro_pixels", s->retro_pixels, 1, 8);
+    s->retro_bits = (int)read_number(display, "retro_bits", s->retro_bits, 1, 8);
+    s->retro_dither = (int)read_number(display, "retro_dither", s->retro_dither, 0, PORT_RETRO_DITHER_COUNT - 1);
+    s->retro_dither_amount = (int)read_number(display, "retro_dither_amount", s->retro_dither_amount, 0, 100);
+    s->retro_gray = read_bool(display, "retro_gray", s->retro_gray);
+    s->retro_tint = (int)read_number(display, "retro_tint", s->retro_tint, 0, PORT_RETRO_TINT_COUNT - 1);
+    s->retro_gamma = (int)read_number(display, "retro_gamma", s->retro_gamma, 50, 200);
+    s->retro_contrast = (int)read_number(display, "retro_contrast", s->retro_contrast, 50, 200);
+    s->retro_saturation = (int)read_number(display, "retro_saturation", s->retro_saturation, 0, 200);
+    s->retro_scanlines = (int)read_number(display, "retro_scanlines", s->retro_scanlines, 0, 100);
+    s->retro_curvature = read_bool(display, "retro_curvature", s->retro_curvature);
+    s->retro_vignette = (int)read_number(display, "retro_vignette", s->retro_vignette, 0, 100);
+    s->retro_brightness = (int)read_number(display, "retro_brightness", s->retro_brightness, 100, 200);
+    s->retro_vhs_chroma = (int)read_number(display, "retro_vhs_chroma", s->retro_vhs_chroma, 0, 8);
+    s->retro_vhs_wobble = (int)read_number(display, "retro_vhs_wobble", s->retro_vhs_wobble, 0, 100);
+    s->retro_vhs_noise = (int)read_number(display, "retro_vhs_noise", s->retro_vhs_noise, 0, 100);
+    s->retro_vhs_cut = (int)read_number(display, "retro_vhs_cut", s->retro_vhs_cut, 0, 100);
+    s->retro_vhs_slip = (int)read_number(display, "retro_vhs_slip", s->retro_vhs_slip, 0, 100);
+    s->retro_vhs_bars = (int)read_number(display, "retro_vhs_bars", s->retro_vhs_bars, 0, 100);
     {
         /* a shape's name (port/include/port/widescreen.h), or from before the shapes true (16:9) or false */
         const cJSON *wide = cJSON_GetObjectItemCaseSensitive(display, "widescreen");
@@ -506,9 +627,6 @@ void port_settings_load(void) {
             }
         }
     }
-    if (port_scene_depth_locked()) {
-        s->scene_depth = PORT_SCENE_DEPTH_GPU; /* (a player build: port/include/port/scene_depth.h) */
-    }
     if (port_draw_distance_locked()) {
         s->draw_distance = PORT_DRAW_DISTANCE_1; /* (a player build: port/include/port/platform.h) */
     }
@@ -576,6 +694,7 @@ void port_settings_load(void) {
     s->detailed_notices = read_bool(cJSON_GetObjectItemCaseSensitive(document, "mods"), "detailed_notices",
         s->detailed_notices);
     s->instant_smith = read_bool(cJSON_GetObjectItemCaseSensitive(document, "mods"), "instant_smith", s->instant_smith);
+    s->smith_jobs = read_bool(cJSON_GetObjectItemCaseSensitive(document, "mods"), "smith_jobs", s->smith_jobs);
     s->attack_tracking = (int)read_number(cJSON_GetObjectItemCaseSensitive(document, "mods"), "attack_tracking",
         s->attack_tracking, 0, 400);
     if (s->attack_tracking != PORT_ATTACK_TRACKING_AUTO && s->attack_tracking < 100) {
@@ -587,6 +706,7 @@ void port_settings_load(void) {
     port_stats_settings_read(cJSON_GetObjectItemCaseSensitive(document, "mods")); /* the extended stats mod */
     port_automap_settings_read(cJSON_GetObjectItemCaseSensitive(document, "mods")); /* the automap mod */
     port_hands_settings_read(cJSON_GetObjectItemCaseSensitive(document, "mods")); /* the hands mod */
+    port_hud_fade_settings_read(cJSON_GetObjectItemCaseSensitive(document, "mods")); /* the HUD's fade when idle */
     {
         const char *language = read_string(cJSON_GetObjectItemCaseSensitive(document, "game"), "language");
         DiscLanguage known;
@@ -655,6 +775,7 @@ void port_settings_load(void) {
     port_options.item_categories = s->item_categories; /* (no command-line switch) */
     port_options.detailed_notices = s->detailed_notices; /* (no command-line switch) */
     port_options.instant_smith = s->instant_smith;
+    port_options.smith_jobs = s->smith_jobs;
     port_options.attack_tracking = s->attack_tracking; /* (no command-line switch) */
     port_options.sidestep_room = s->sidestep_room; /* (the same) */
     if (!port_options.show_fps_forced) {
@@ -724,7 +845,7 @@ void port_settings_load(void) {
         port_options.native_draw = s->native_draw ? PORT_ND_ACCEPTED : 0;
     }
     port_settings_apply_audio();
-    if (file == NULL) {
+    if (fresh) {
         dirty = 1; /* the first run writes the defaults, so the file is there to find */
     }
     if (controls_migrated && active == 1) {
@@ -737,7 +858,7 @@ void port_settings_load(void) {
                         "(--presenter sdl, or settings.json's display.presenter, goes back)\n",
                 s->presenter == PORT_PRESENTER_VULKAN ? "vulkan" : "sdl");
     }
-    fprintf(stderr, "[settings] %s%s\n", port_settings_path(), file == NULL ? " (new)" : "");
+    fprintf(stderr, "[settings] %s%s\n", path, fresh ? " (new)" : "");
     atexit(port_settings_save);
 }
 
@@ -776,7 +897,13 @@ static void write_controls(cJSON *controls) {
     put(controls, "invert_y", cJSON_CreateBool(port_controls_mouse_invert()));
     put(controls, "instant_mouse_look", cJSON_CreateBool(port_controls_mouse_lead()));
     put(controls, "twin_stick", cJSON_CreateBool(port_twin_stick_setting()));
+    put(controls, "stick_turn_speed", cJSON_CreateNumber(port_twin_stick_view_speed()));
+    put(controls, "invert_stick_x", cJSON_CreateBool(port_right_stick_invert_x()));
+    put(controls, "invert_stick_y", cJSON_CreateBool(port_right_stick_invert_y()));
     put(controls, "instant_wasd_accel", cJSON_CreateBool(port_walk_keys_instant_setting()));
+    put(controls, "controller_layout",
+        cJSON_CreateString(controller_layout_id((ControllerLayout)port_controls_layout())));
+    put(controls, "trigger_press", cJSON_CreateNumber(port_controls_trigger_press()));
     for (i = 0; i < 3; i++) {
         int menu_action = port_controls_menu_mouse(i);
 
@@ -816,7 +943,7 @@ void port_settings_save(void) {
     }
     dirty = 0;
     if (active == 2) {
-        return; /* a broken file is left for the player to mend */
+        return; /* a file that could not be read, or a broken one that could not be moved aside, is left alone */
     }
     put(document, "version", cJSON_CreateNumber(SETTINGS_VERSION));
     display = section("display");
@@ -846,6 +973,25 @@ void port_settings_save(void) {
     put(display, "crt_curvature", cJSON_CreateBool(s->crt_curvature));
     put(display, "crt_scanlines", cJSON_CreateNumber(s->crt_scanlines));
     put(display, "crt_brightness", cJSON_CreateNumber(s->crt_brightness));
+    put(display, "retro_pixels", cJSON_CreateNumber(s->retro_pixels));
+    put(display, "retro_bits", cJSON_CreateNumber(s->retro_bits));
+    put(display, "retro_dither", cJSON_CreateNumber(s->retro_dither));
+    put(display, "retro_dither_amount", cJSON_CreateNumber(s->retro_dither_amount));
+    put(display, "retro_gray", cJSON_CreateBool(s->retro_gray));
+    put(display, "retro_tint", cJSON_CreateNumber(s->retro_tint));
+    put(display, "retro_gamma", cJSON_CreateNumber(s->retro_gamma));
+    put(display, "retro_contrast", cJSON_CreateNumber(s->retro_contrast));
+    put(display, "retro_saturation", cJSON_CreateNumber(s->retro_saturation));
+    put(display, "retro_scanlines", cJSON_CreateNumber(s->retro_scanlines));
+    put(display, "retro_curvature", cJSON_CreateBool(s->retro_curvature));
+    put(display, "retro_vignette", cJSON_CreateNumber(s->retro_vignette));
+    put(display, "retro_brightness", cJSON_CreateNumber(s->retro_brightness));
+    put(display, "retro_vhs_chroma", cJSON_CreateNumber(s->retro_vhs_chroma));
+    put(display, "retro_vhs_wobble", cJSON_CreateNumber(s->retro_vhs_wobble));
+    put(display, "retro_vhs_noise", cJSON_CreateNumber(s->retro_vhs_noise));
+    put(display, "retro_vhs_cut", cJSON_CreateNumber(s->retro_vhs_cut));
+    put(display, "retro_vhs_slip", cJSON_CreateNumber(s->retro_vhs_slip));
+    put(display, "retro_vhs_bars", cJSON_CreateNumber(s->retro_vhs_bars));
     put(display, "widescreen", cJSON_CreateString(port_shape_choice(s->widescreen) != NULL
                                                       ? port_shape_choice(s->widescreen)->name
                                                       : port_shape_choice(PORT_SHAPE_4_3)->name));
@@ -888,12 +1034,14 @@ void port_settings_save(void) {
     put(section("mods"), "item_categories", cJSON_CreateBool(s->item_categories));
     put(section("mods"), "detailed_notices", cJSON_CreateBool(s->detailed_notices));
     put(section("mods"), "instant_smith", cJSON_CreateBool(s->instant_smith));
+    put(section("mods"), "smith_jobs", cJSON_CreateBool(s->smith_jobs));
     put(section("mods"), "attack_tracking", cJSON_CreateNumber(s->attack_tracking));
     port_mods_settings_write(section("mod_list")); /* the Mods page's choices (port/include/port/mods.h) */
     put(section("mods"), "sidestep_room", cJSON_CreateNumber(s->sidestep_room));
     port_stats_settings_write(section("mods")); /* the extended stats mod */
     port_automap_settings_write(section("mods")); /* the automap mod */
     port_hands_settings_write(section("mods")); /* the hands mod */
+    port_hud_fade_settings_write(section("mods")); /* the HUD's fade when idle */
     if (s->language[0] != 0) {
         put(section("game"), "language", cJSON_CreateString(s->language));
     }

@@ -58,43 +58,17 @@ extern SpritePacket *main_parts, *status_parts, *equip_parts, *item_parts, *reco
 
 /* ---- Names, from the game's own tables ---------------------------------------------------------- */
 
-/* The game's text code (docs GAME_DATA.md, "The text code"): 0x08xx a Latin character, 0x8000 a line
-   break, 0xFFFF the end; anything else (a Japanese glyph) shows as '?' */
-static void decode_text(const u16 *text, int most_codes, char *out, size_t size) {
-    size_t at = 0;
-    int i;
-
-    for (i = 0; i < most_codes && at + 1 < size; i++) {
-        u16 code = text[i];
-
-        if (code == 0xFFFF) {
-            break;
-        }
-        if (code == 0) {
-            continue;
-        }
-        if ((code & 0xFF00) == 0x0800) {
-            out[at++] = (char)((code & 0xFF) + 0x20);
-        } else if (code == 0x8000) {
-            out[at++] = ' ';
-        } else {
-            out[at++] = '?';
-        }
-    }
-    out[at] = 0;
-}
-
 static void item_name(int item, char *out, size_t size) {
     out[0] = 0;
     if (item >= 0 && item < ITEM_COUNT) {
-        decode_text((const u16 *)&item_name_defs[item], 0x30 / 2, out, size);
+        port_game_text((const u16 *)&item_name_defs[item], 0x30 / 2, out, size);
     }
 }
 
 static void spell_name(int id, char *out, size_t size) {
     out[0] = 0;
     if (id > 0 && id < 0x100) {
-        decode_text((const u16 *)&fx_table[id], 0x34 / 2, out, size);
+        port_game_text((const u16 *)&fx_table[id], 0x34 / 2, out, size);
     }
 }
 
@@ -133,6 +107,8 @@ static void add_timer(PortStatsSnapshot *s, int frames, const char *text, const 
     t->frames = frames;
 }
 
+static const char *const ailment_words[6] = {OWN_WORD("poison"), OWN_WORD("paralysis"), OWN_WORD("darkness"), OWN_WORD("curse"), OWN_WORD("slow"), OWN_WORD("magic seal")};
+
 /* An item's two data bonuses (Player_AddItemBonuses' kinds) as effects */
 static void bonus_effects(PortStatsSnapshot *s, int item, const u8 *kinds, const u8 *amounts) {
     char text[160];
@@ -143,32 +119,33 @@ static void bonus_effects(PortStatsSnapshot *s, int item, const u8 *kinds, const
 
         text[0] = 0;
         switch (kinds[i]) {
-        case 2:
-            snprintf(text, sizeof(text), port_own_text(OWN_WORD("Drains: Physical and Magic Power halved, -1 HP and -1 MP a second")));
+        case 2: /* worn_drain_active: Player_RecomputeStats halves both, Player_UpdateStatus takes 1 HP and 1 MP every 30 frames */
+            add_effect(s, item, OWN_WORD("Physical and Magic Power halved"));
+            snprintf(text, sizeof(text), port_own_text(OWN_WORD("HP and MP -1 a second")));
             break;
         case 3:
-            snprintf(text, sizeof(text), port_own_text(OWN_WORD("HP +%d every 5 seconds")), amount);
+            snprintf(text, sizeof(text), port_own_text(OWN_WORD("HP +%d every 5 s")), amount);
             break;
         case 4:
-            snprintf(text, sizeof(text), port_own_text(OWN_WORD("HP -%d every 5 seconds")), amount);
+            snprintf(text, sizeof(text), port_own_text(OWN_WORD("HP -%d every 5 s")), amount);
             break;
         case 5:
-            snprintf(text, sizeof(text), port_own_text(OWN_WORD("MP +%d every 5 seconds")), amount);
+            snprintf(text, sizeof(text), port_own_text(OWN_WORD("MP +%d every 5 s")), amount);
             break;
         case 6:
-            snprintf(text, sizeof(text), port_own_text(OWN_WORD("MP -%d every 5 seconds")), amount);
+            snprintf(text, sizeof(text), port_own_text(OWN_WORD("MP -%d every 5 s")), amount);
             break;
         case 7:
-            snprintf(text, sizeof(text), port_own_text(OWN_WORD("%d%% of the damage you deal comes back as HP")), amount);
+            snprintf(text, sizeof(text), port_own_text(OWN_WORD("%d%% of damage dealt heals HP")), amount);
             break;
         case 8:
-            snprintf(text, sizeof(text), port_own_text(OWN_WORD("%d%% of the damage you deal comes back as MP")), amount);
+            snprintf(text, sizeof(text), port_own_text(OWN_WORD("%d%% of damage dealt restores MP")), amount);
             break;
         case 9:
-            snprintf(text, sizeof(text), port_own_text(OWN_WORD("Physical Power +%d while worn")), amount);
+            snprintf(text, sizeof(text), port_own_text(OWN_WORD("Physical Power +%d")), amount);
             break;
         case 10:
-            snprintf(text, sizeof(text), port_own_text(OWN_WORD("Magic Power +%d while worn")), amount);
+            snprintf(text, sizeof(text), port_own_text(OWN_WORD("Magic Power +%d")), amount);
             break;
         }
         if (text[0]) {
@@ -180,18 +157,16 @@ static void bonus_effects(PortStatsSnapshot *s, int item, const u8 *kinds, const
 /* What the game code does for a particular item while it is held or worn (docs/port/EXTENDED_STATS.md lists
    each site): its text, or 0 when nothing. The Ancient set's is in ancient_effect (it takes the whole set). */
 static int item_code_effect(int item, char *text, size_t size) {
-    char school[PORT_STATS_NAME];
-
     text[0] = 0;
     switch (item) {
     case ITEM_FORTUNE: /* Player_AddExperience */
         snprintf(text, size, port_own_text(OWN_WORD("Experience gained x2")));
         break;
     case ITEM_WEAPON_FIRST + 0x11: /* Attack_HitEntity */
-        snprintf(text, size, port_own_text(OWN_WORD("Double damage against some creatures (most of them undead)")));
+        snprintf(text, size, port_own_text(OWN_WORD("Double damage to some creatures (mostly undead)")));
         break;
     case ITEM_WEAPON_FIRST + 0x24: /* Player_UpdateStatus */
-        snprintf(text, size, port_own_text(OWN_WORD("Every 20 s: 70%% chance to poison you (no defence)")));
+        snprintf(text, size, port_own_text(OWN_WORD("70%% chance every 20 s to poison you (ignores defence)")));
         break;
     case ITEM_WEAPON_FIRST + 0x2E: /* Attack_HitMapObject */
         snprintf(text, size, port_own_text(OWN_WORD("Can break magic barriers")));
@@ -210,10 +185,10 @@ static int item_code_effect(int item, char *text, size_t size) {
         break;
     case ITEM_SACRED_GLOVES: /* Player_RecomputeStats */
     case ITEM_LORD_MYUS_GLOVES:
-        snprintf(text, size, port_own_text(OWN_WORD("The weapon's weight counts 3/4")));
+        snprintf(text, size, port_own_text(OWN_WORD("Weapon weight x3/4")));
         break;
     case ITEM_BONE_HANDS:
-        snprintf(text, size, port_own_text(OWN_WORD("The weapon's weight counts twice")));
+        snprintf(text, size, port_own_text(OWN_WORD("Weapon weight x2")));
         break;
     case ITEM_SILVERY_GLOVES:
     case ITEM_POWER_BRACELET:
@@ -243,9 +218,9 @@ static int item_code_effect(int item, char *text, size_t size) {
     case ITEM_CLARITY_BRACELET:
         snprintf(text, size, port_own_text(OWN_WORD("Max MP x5 (up to 999)")));
         break;
-    case ITEM_ICE_ARMOR: /* Player_CastMagic, Player_HoldMagic: the first school of spells (ids 1 to 15) */
-        spell_name(1, school, sizeof(school));
-        snprintf(text, size, port_own_text(OWN_WORD("Cannot cast the school of %s")), school);
+    case ITEM_ICE_ARMOR: /* Player_CastMagic, Player_HoldMagic: the first school of spells (ids 1 to 15), the
+                            one the Fire Crystals teach (Player_LearnSpellInRow(0)) */
+        snprintf(text, size, port_own_text(OWN_WORD("Cannot cast Fire magic")));
         break;
     case ITEM_THIEVES_NECKLACE: /* the enemies' senses and reach (entity/entity_ai.c, entity_ai_choice.c) */
         snprintf(text, size, port_own_text(OWN_WORD("Enemies notice and reach you from half as far")));
@@ -263,7 +238,7 @@ static int item_code_effect(int item, char *text, size_t size) {
         snprintf(text, size, port_own_text(OWN_WORD("Breath under water lasts twice as long")));
         break;
     case ITEM_SACRIFICIAL_MASK: /* Player_Update: 451 frames on average, plus a 30-frame cooldown */
-        snprintf(text, size, port_own_text(OWN_WORD("Can cast magic on its own. ~16s")));
+        snprintf(text, size, port_own_text(OWN_WORD("Can cast magic on its own (about every 16 s)")));
         break;
     case ITEM_MYUS_NECKLACE: /* MapObject_DrawAll */
         snprintf(text, size, port_own_text(OWN_WORD("Some objects glow")));
@@ -294,9 +269,9 @@ static void fixed_effects(PortStatsSnapshot *s) {
     }
     /* Player_RecomputeStats; Player_Update */
     if (PLAYER_WEARS_ANCIENT_SET(p)) {
-        add_effect(s, ITEM_ANCIENT_SWORD, OWN_WORD("Whole Ancient set: its weight counts a third"));
+        add_effect(s, ITEM_ANCIENT_SWORD, OWN_WORD("Full Ancient set: set weight x1/3"));
     } else if (p->equipment[EQUIP_SHIELD] == ITEM_WORN_INDEX(ITEM_ANCIENT_SHIELD)) {
-        add_effect(s, ITEM_ANCIENT_SHIELD, OWN_WORD("Cannot run without the whole set"));
+        add_effect(s, ITEM_ANCIENT_SHIELD, OWN_WORD("Cannot run without the full Ancient set"));
     }
 }
 
@@ -327,7 +302,7 @@ static void timers(PortStatsSnapshot *s) {
             add_timer(s, p->magic_defence_bonus_timer[i], text, text);
         }
         if (p->ailment_attack_bonus[i] != 0) {
-            snprintf(text, sizeof(text), port_own_text(OWN_WORD("%s chance of the weapon +%d%%")), port_own_text(ailments[i]), p->ailment_attack_bonus[i]);
+            snprintf(text, sizeof(text), port_own_text(OWN_WORD("Weapon's %s chance +%d%%")), port_own_text(ailment_words[i]), p->ailment_attack_bonus[i]);
             snprintf(brief, sizeof(brief), port_own_text(OWN_WORD("%s hit +%d%%")), port_own_text(ailments[i]), p->ailment_attack_bonus[i]);
             add_timer(s, p->ailment_attack_bonus_timer[i], text, brief);
         }
@@ -339,7 +314,7 @@ static void timers(PortStatsSnapshot *s) {
     add_timer(s, p->power_seed_timer, OWN_WORD("Physical Power +10%"), OWN_WORD("Physical +10%"));
     add_timer(s, p->widda_needle_timer, OWN_WORD("Magic Power +10%"), OWN_WORD("Magic +10%"));
     if (p->rage_timer > 0) {
-        snprintf(text, sizeof(text), port_own_text(OWN_WORD("Physical Power +%d, Magic Power 1")), p->rage_power_bonus);
+        snprintf(text, sizeof(text), port_own_text(OWN_WORD("Physical Power +%d, Magic Power drops to 1")), p->rage_power_bonus);
         snprintf(brief, sizeof(brief), port_own_text(OWN_WORD("Rage, Physical +%d")), p->rage_power_bonus);
         add_timer(s, p->rage_timer, text, brief);
     }
@@ -691,7 +666,6 @@ static void track_menu(void) {
 }
 
 /* ---- The item under the menu's cursor: what it does ----------------------------------------------- */
-static const char *const ailment_words[6] = {OWN_WORD("poison"), OWN_WORD("paralysis"), OWN_WORD("darkness"), OWN_WORD("curse"), OWN_WORD("slow"), OWN_WORD("magic seal")};
 
 static void item_line(PortStatsMenu *m, const char *text) {
     if (text[0] != 0 && m->item_line_count < PORT_STATS_MENU_LINES) {
@@ -768,7 +742,7 @@ static void crystal_text(int school, int mp_gain, char *out, size_t size) {
         spell_name((school * 5 + slot) * 3 + 1, name, sizeof(name));
         snprintf(out, size, port_own_text(OWN_WORD("Teaches %s. Max MP +%d permanently")), name, mp_gain);
     } else {
-        snprintf(out, size, port_own_text(OWN_WORD("Max MP +%d permanently (all spells in this school known)")), mp_gain);
+        snprintf(out, size, port_own_text(OWN_WORD("No spell left to teach. Max MP +%d permanently")), mp_gain);
     }
 }
 
@@ -849,10 +823,15 @@ static void describe_carried(PortStatsMenu *m, int item) {
     case 1: /* MapObject_PlaceStoneOnMarker */
         item_line(m, OWN_WORD("Place in empty marker"));
         return;
+    case 3: /* the keys: a door or chest opens while one is carried (MapObject_UpdateClosedDoor), none takes it */
+        item_line(m, OWN_WORD("Key (not consumed)"));
+        return;
     case 4:
     case 5: /* MapObject_UseItem, on the object in front of the player */
         switch (item) {
         case 102: /* Icon of Fire */
+        case 103: /* Icon of Water: use_mode 1, but its altar's item script takes it (AddItem -1) */
+        case 149: /* Idol of Sorrow: the same */
             item_line(m, OWN_WORD("Quest item"));
             break;
         case 104: /* Release Rock (the pedestal keeps it) */
@@ -863,8 +842,11 @@ static void describe_carried(PortStatsMenu *m, int item) {
         case 107: /* Binding Crown */
             item_line(m, OWN_WORD("Used but retrievable key"));
             break;
+        case 130: /* Black Eye: use_mode 1, but the item script takes one each use, several in turn */
+            item_line(m, OWN_WORD("Consumed key (several needed)"));
+            break;
         default:
-            item_line(m, d->use_mode == 0 ? OWN_WORD("Use it facing what it is for (used up)") : OWN_WORD("Use it facing what it is for"));
+            item_line(m, d->use_mode == 0 ? OWN_WORD("Key item (consumed)") : OWN_WORD("Key item"));
             break;
         }
         return;
@@ -877,7 +859,7 @@ static void describe_carried(PortStatsMenu *m, int item) {
     case 8: /* "Nothing happened" */
         switch (item) {
         case 14: /* Crystal Vial */
-            item_line(m, OWN_WORD("Can fill with water."));
+            item_line(m, OWN_WORD("Can be filled with water"));
             break;
         case 100: /* Icon of Healing */
         case 101: /* Icon of Ice */
@@ -958,7 +940,11 @@ static void describe_equipment(PortStatsMenu *m, int item) {
     }
     if (mask != 0) {
         /* Player_AddItemBonuses: worn_ailment_defence, the sum capped at 100 (Player_RecomputeStats) */
-        ailment_list(mask, list, sizeof(list));
+        if (mask == 0x3F) {
+            snprintf(list, sizeof(list), "%s", port_own_text(OWN_WORD("every ailment")));
+        } else {
+            ailment_list(mask, list, sizeof(list));
+        }
         if (defence > 0) {
             snprintf(text, sizeof(text), port_own_text(OWN_WORD("Guards against %s %d%%")), list, defence > 100 ? 100 : defence);
         } else {
@@ -973,8 +959,10 @@ static void describe_equipment(PortStatsMenu *m, int item) {
         item_line(m, text);
     }
     if (ancient_piece(item)) { /* Player_RecomputeStats, Player_Update */
-        item_line(m, item == ITEM_ANCIENT_SHIELD ? OWN_WORD("Whole Ancient set: its weight counts a third; without it, no running")
-                                                 : OWN_WORD("Whole Ancient set: its weight counts a third"));
+        item_line(m, OWN_WORD("Full Ancient set: set weight x1/3"));
+        if (item == ITEM_ANCIENT_SHIELD) {
+            item_line(m, OWN_WORD("Cannot run without the full Ancient set"));
+        }
     }
 }
 
